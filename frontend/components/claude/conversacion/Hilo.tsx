@@ -269,8 +269,63 @@ const Suelto = memo(function Suelto({
     );
   }
   if (el.tipo === "sistema") return <Sistema el={el} acciones={acciones} clase={clase} estado={estado} />;
+  if (el.tipo === "comando") return <Comando el={el} clase={clase} />;
   return null;
 });
+
+/** Desde cuántas líneas la salida de un comando va plegada. */
+const LINEAS_PLEGAR = 14;
+
+/**
+ * Un comando `/` que mandó la persona: lo que escribió, en su globo y en mono,
+ * y debajo su salida (la tabla de `/context`, el aviso de un mod), plegada si es
+ * larga. Un comando que abre un turno se ve además con ese turno.
+ */
+function Comando({ el, clase }: { el: Extract<Elemento, { tipo: "comando" }>; clase: string }) {
+  const escrito = `/${el.nombre}${el.argumentos ? ` ${el.argumentos}` : ""}`;
+  const texto = el.error ?? el.salida;
+  const lineas = texto ? texto.split("\n").length : 0;
+  const larga = lineas > LINEAS_PLEGAR || (texto?.length ?? 0) > 1500;
+  let titulo: string;
+  if (el.estado === "corriendo") titulo = `Corriendo /${el.nombre}…`;
+  else if (el.estado === "error") titulo = el.error ? `/${el.nombre} no se pudo correr` : `/${el.nombre} no terminó`;
+  else titulo = texto ? `Salida de /${el.nombre}` : `/${el.nombre} terminó sin mostrar texto`;
+  return (
+    <>
+      <div className={`${s.tu} ${s.tuComando} ${clase}`} data-nav="" tabIndex={-1} aria-label={`Tú, comando ${escrito}, ${horaCorta(el.ts)}`}>
+        <p>
+          <code>{escrito}</code>
+        </p>
+        <span className={s.hora}>{horaCorta(el.ts)}</span>
+      </div>
+      <section
+        className={`${s.salidaCmd} ${el.estado === "error" ? s.salidaCmdError : ""} ${clase}`}
+        data-nav=""
+        tabIndex={-1}
+        aria-label={titulo}
+        aria-busy={el.estado === "corriendo"}
+      >
+        {texto && larga ? (
+          <details>
+            <summary>
+              <SquareTerminal className={s.ico} aria-hidden="true" />
+              {titulo} · {lineas} {lineas === 1 ? "línea" : "líneas"}
+            </summary>
+            <pre>{texto}</pre>
+          </details>
+        ) : (
+          <>
+            <h3>
+              {el.estado === "error" ? <TriangleAlert className={s.ico} aria-hidden="true" /> : <SquareTerminal className={s.ico} aria-hidden="true" />}
+              {titulo}
+            </h3>
+            {texto && <pre>{texto}</pre>}
+          </>
+        )}
+      </section>
+    </>
+  );
+}
 
 function Marca({ el, clase }: { el: Extract<Elemento, { tipo: "marca" }>; clase: string }) {
   let texto = el.texto;

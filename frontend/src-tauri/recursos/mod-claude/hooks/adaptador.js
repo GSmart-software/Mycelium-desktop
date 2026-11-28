@@ -41,6 +41,7 @@ import {
   HERRAMIENTAS_EDICION,
   argumentos,
   clasePaso,
+  comandoEscrito,
   nombreModelo,
   crearRelativizador,
   objetoPaso,
@@ -49,6 +50,7 @@ import {
   recortarEntrada,
   resumenPedido,
   resumenResultado,
+  salidaComando,
   salidaRecortada,
 } from "./pasos.js";
 
@@ -62,6 +64,16 @@ const ESPERA_PERMISO_MS = 15 * 60 * 1000;
 const ESPERA_ORDENES_PERMISO_MS = 1000;
 /** Cuánto espera `enviar_ahora` a que la sesión quede quieta tras cortar el turno. */
 const ESPERA_QUIETA_MS = 10_000;
+/**
+ * Un comando que no termina en este tiempo es casi siempre uno que abrió un
+ * diálogo en la terminal oculta (`/config`, `/permissions`…): se avisa con
+ * `espera_terminal`. Los de `COMANDOS_LENTOS` tardan sin preguntar nada.
+ */
+const ESPERA_COMANDO_MS = 4_000;
+/** Comandos que tardan sin abrir un diálogo (`/compact` resume la conversación: 5–30 s). */
+const COMANDOS_LENTOS = new Set(["compact"]);
+/** Cuánto después de correr un comando se reconoce el pedido que manda al modelo (un skill). */
+const VIGENCIA_COMANDO_MS = 15_000;
 /** Lo mínimo entre dos lecturas de consumo seguidas. */
 const INTERVALO_CONSUMO_MS = 1000;
 /** Tope de lo que se lee de un archivo para la diferencia (el motor corta en 4 MiB). */
@@ -131,6 +143,16 @@ const st = {
   consumoClave: "",
   limitesAvisados: new Set(),
   comandosClave: "",
+  /** Los nombres de `$.command.list()` de la última lectura (para reconocer un comando escrito). */
+  comandosNombres: null,
+  /** El comando que corre desde la pestaña, hasta que `$.command.run` resuelve (uno a la vez). */
+  comandoCorriendo: null,
+  /**
+   * El último comando que corrió la pestaña y hasta cuándo vale: el pedido que
+   * mande al modelo (un skill: `prompt.submit` con `command`) no lleva otro globo
+   * del usuario, porque el comando ya se mostró.
+   */
+  comandoReciente: null,
   /** El plan de TaskCreate/TaskUpdate, si Claude usa esas herramientas en vez de TodoWrite. */
   tareas: new Map(),
   /** El modelo elegido en el panel para esta sesión (alias o id); `null`: el de Claude Code. */
@@ -185,6 +207,12 @@ export const register = (on) => {
     let texto = null;
     try {
       if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
+      // El pedido de un comando que corrió la pestaña: ya se ve como comando.
+      const reciente = st.comandoReciente;
+      if (e.command && reciente && reciente.nombre === e.command.name && Date.now() <= reciente.hasta) {
+        st.comandoReciente = null;
+        texto = "";
+      }
       // El turno empieza antes de que `next(e)` resuelva: el texto se deja listo.
       // Uno que la persona no escribió (el aviso de un subagente que terminó, por
       // ejemplo) abre un turno sin mensaje del usuario: queda en "".
@@ -948,6 +976,7 @@ async function emitirComandos($, forzar) {
   try {
     const lista = await $.command.list();
     modsComandos(mods, lista);
+    st.comandosNombres = new Set(lista.map((c) => c.name));
     const comandos = lista.map((c) => ({
       nombre: c.name,
       ...(c.description ? { descripcion: c.description } : {}),
@@ -1004,14 +1033,104 @@ function esperarQuieta($) {
 
 async function enviar($, orden) {
   const adjuntos = Array.isArray(orden.adjuntos) && orden.adjuntos.length ? orden.adjuntos : undefined;
+  // Un comando escrito a mano (`/context`, `/progreso tablero`) no va como
+  // mensaje: `$.prompt.submit` no acepta comandos y el texto le llegaría al
+  // modelo tal cual. Se corre con `$.command.run`, como desde el autocompletado.
+  const escrito = comandoEscrito(orden.texto ?? "");
+  if (escrito) {
+    const argumentos = textoConAdjuntos(escrito.argumentos ?? "", adjuntos);
+    return correrComando($, { id: orden.id, nombre: escrito.nombre, argumentos });
+  }
   const compuesto = textoConAdjuntos(orden.texto ?? "", adjuntos);
   st.envio = { compuesto, texto: orden.texto ?? "", adjuntos };
-  const r = await $.prompt.submit({ text: compuesto, asUser: true });
+  let r;
+  try {
+    r = await $.prompt.submit({ text: compuesto, asUser: true });
+  } catch (err) {
+    st.envio = null;
+    return { ok: false, error: errorDeEnvio(compuesto, err) };
+  }
   if (r.drop !== undefined) {
     st.envio = null;
     return { ok: false, error: r.drop };
   }
   return { ok: true };
+}
+
+/** Lo que dice la persona cuando `$.prompt.submit` falla. */
+function errorDeEnvio(texto, err) {
+  // El motor toma como comando todo texto que empieza con «/» y no lo acepta
+  // como mensaje (una ruta como `/tmp/x.md`, un comando mal escrito).
+  if (/^\s*\//.test(texto)) return "Claude Code toma como comando todo mensaje que empieza con «/». Si es una ruta, escríbela después de alguna palabra.";
+  return String(err?.message ?? err);
+}
+
+/** Si `nombre` es un comando de la sesión: `true`, `false`, o `null` si no se pudo leer la lista. */
+async function existeComando($, nombre) {
+  if (!st.comandosNombres?.has(nombre)) {
+    // La lista cambia (un skill nuevo, un mod que se cargó): se vuelve a leer.
+    try {
+      st.comandosNombres = new Set((await $.command.list()).map((c) => c.name));
+    } catch {
+      return null;
+    }
+  }
+  return st.comandosNombres.has(nombre);
+}
+
+/**
+ * Corre un comando `/` (orden `comando`, o un `enviar` cuyo texto es un
+ * comando). En la conversación se ve con `comando_inicio` y `comando_fin` (su
+ * salida), salvo con `silencioso` (volver a abrir el panel de un mod). Un
+ * comando que abre un turno (un skill, `/compact`) se ve además con sus eventos
+ * de siempre.
+ */
+async function correrComando($, orden) {
+  const nombre = String(orden.nombre ?? "").replace(/^\//, "").trim();
+  const argumentos = typeof orden.argumentos === "string" && orden.argumentos.trim() ? orden.argumentos.trim() : undefined;
+  if (!nombre) return { ok: false, error: "Falta el nombre del comando." };
+  // `/model` guarda el modelo como predeterminado del usuario para todas las
+  // sesiones y, a mitad de una conversación, abre un diálogo de confirmación
+  // en la terminal oculta. El panel cambia el modelo con la orden `modelo`.
+  if (nombre === "model") return { ok: false, error: "Para cambiar el modelo usa el selector de modelo de la pestaña: /model cambia el predeterminado de todas tus sesiones." };
+  const existe = await existeComando($, nombre);
+  if (existe === false) return { ok: false, error: `No existe el comando /${nombre}.` };
+  // Si es el de un mod y abre un panel, es el que lo vuelve a abrir (el
+  // `command.run` de un comando que corre este mod no pasa por sus hooks).
+  modsComando(mods, { command: nombre, args: argumentos });
+  const id = `cmd:${orden.id ?? Date.now()}`;
+  const visible = orden.silencioso !== true;
+  if (visible) emitir({ tipo: "comando_inicio", comando: id, nombre, ...(argumentos ? { argumentos } : {}), ...(orden.id ? { orden: orden.id } : {}) });
+  const corriendo = { id, nombre, terminado: false };
+  st.comandoCorriendo = corriendo;
+  if (visible) st.comandoReciente = { nombre, hasta: Date.now() + VIGENCIA_COMANDO_MS };
+  $.clock.after(ESPERA_COMANDO_MS, () => {
+    if (corriendo.terminado || st.turno !== null || !visible || COMANDOS_LENTOS.has(nombre)) return;
+    emitir({ tipo: "espera_terminal", detalle: `El comando /${nombre} espera una respuesta en la terminal. Ábrela con «Ver la terminal», respóndelo y vuelve: la sesión sigue aquí.` });
+  });
+  let r;
+  let error;
+  try {
+    r = await $.command.run({ command: nombre, ...(argumentos ? { args: argumentos } : {}) });
+  } catch (err) {
+    error = String(err?.message ?? err) || `No se pudo correr /${nombre}.`;
+  }
+  corriendo.terminado = true;
+  if (st.comandoCorriendo === corriendo) st.comandoCorriendo = null;
+  // Sin texto (un comando que dibuja en la terminal, como `/context`), lo que le
+  // deja al modelo es lo mismo dicho en Markdown: es lo que se muestra.
+  const salida = salidaComando(r?.text) ?? salidaComando(Array.isArray(r?.context) ? r.context.join("\n\n") : undefined);
+  if (!error && typeof r?.exitCode === "number" && r.exitCode !== 0) error = salida ?? `/${nombre} terminó con el código ${r.exitCode}.`;
+  if (visible) {
+    emitir({
+      tipo: "comando_fin",
+      comando: id,
+      ok: !error,
+      ...(salida ? { salida } : {}),
+      ...(error ? { error } : {}),
+    });
+  }
+  return error ? { ok: false, error } : { ok: true };
 }
 
 /** Corta el turno en curso; los permisos que esperaban se niegan (cortar es no permitir). */
@@ -1024,6 +1143,7 @@ async function manejarOrden($, orden) {
   switch (orden?.orden) {
     case "enviar":
       if (st.turno !== null) return { ok: false, error: "Claude está trabajando: la sesión no está quieta." };
+      if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
       return enviar($, orden);
     case "interrumpir":
       await cortarTurno($);
@@ -1053,18 +1173,9 @@ async function manejarOrden($, orden) {
       informarModelo(modelo, true);
       return { ok: true };
     }
-    case "comando": {
-      const nombre = String(orden.nombre).replace(/^\//, "");
-      // `/model` guarda el modelo como predeterminado del usuario para todas las
-      // sesiones y, a mitad de una conversación, abre un diálogo de confirmación
-      // en la terminal oculta. El panel cambia el modelo con la orden `modelo`.
-      if (nombre === "model") return { ok: false, error: "Para cambiar el modelo usa la orden «modelo»: /model cambia el predeterminado del usuario." };
-      // Si es el de un mod y abre un panel, es el que lo vuelve a abrir (el
-      // `command.run` de un comando que corre este mod no pasa por sus hooks).
-      modsComando(mods, { command: nombre, args: orden.argumentos });
-      const r = await $.command.run({ command: nombre, ...(orden.argumentos ? { args: orden.argumentos } : {}) });
-      return { ok: r?.exitCode === undefined || r.exitCode === 0, ...(r?.exitCode ? { error: r.text } : {}) };
-    }
+    case "comando":
+      if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
+      return correrComando($, orden);
     case "pedir_comandos":
       await emitirComandos($, true);
       return { ok: true };

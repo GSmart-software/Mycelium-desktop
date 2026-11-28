@@ -1,8 +1,8 @@
 import { create } from "zustand";
-import type { EventoSesion, IdSesion, OrdenSesion } from "@/lib/ia/sesion/protocolo";
+import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/reductor";
-import { EVENTO_TAURI, EVENTO_TAURI_FIN } from "@/lib/ia/sesion/canal";
+import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS } from "@/lib/ia/sesion/canal";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
@@ -104,8 +104,13 @@ type Estado = {
    * una sesión. Devuelve con qué soltarlo.
    */
   suscribirMods: (sesion: IdSesion, quien: string) => () => void;
-  /** Corre un comando `/` de la sesión (abrir el panel de un mod). */
-  correrComando: (sesion: IdSesion, nombre: string, argumentos?: string) => Promise<boolean>;
+  /**
+   * Corre un comando `/` de la sesión. Se ve en la conversación, salvo con
+   * `silencioso` (volver a abrir el panel de un mod).
+   */
+  correrComando: (sesion: IdSesion, nombre: string, argumentos?: string, opciones?: { silencioso?: boolean }) => Promise<boolean>;
+  /** El adaptador respondió a órdenes (`panel-claude-respuestas`): los fallos de lo que mandó la persona se ven. */
+  respuestas: (sesion: IdSesion, respuestas: RespuestaOrden[]) => void;
 };
 
 // ── Persistencia (localStorage: comodidad de esta máquina) ──────────────────
@@ -150,6 +155,15 @@ function vistaNueva(sesion: IdSesion): VistaSesion {
 
 /** Sesiones a las que ya se les mandó el primero de la cola y todavía no arrancaron. */
 const saliendo = new Map<IdSesion, number>();
+
+/**
+ * Las órdenes que mandó la persona (`enviar`, `enviar_ahora`, un `comando`
+ * visible) y esperan respuesta: si el adaptador no puede, el motivo se ve en la
+ * conversación y el texto vuelve al compositor. Id de la orden → de qué sesión y
+ * qué texto era.
+ */
+const vigiladas = new Map<string, { sesion: IdSesion; texto: string; adjuntos: string[] }>();
+const MAX_VIGILADAS = 200;
 
 /** Quién mira los mods de cada sesión (la franja, la vista «Mods»). */
 const miranMods = new Map<IdSesion, Set<string>>();
@@ -199,14 +213,34 @@ export const usePanelClaude = create<Estado>()((set, get) => {
       simularOrden(sesion, orden);
       return true;
     }
+    vigilar(sesion, orden);
     try {
       await panelClaude.ordenar(sesion, orden);
       if (get().errores[sesion]) set((s) => ({ errores: { ...s.errores, [sesion]: undefined } }));
       return true;
     } catch (e) {
+      vigiladas.delete(orden.id);
       set((s) => ({ errores: { ...s.errores, [sesion]: `No se pudo enviar la orden: ${String(e)}` } }));
       return false;
     }
+  };
+
+  /** Recuerda una orden de la persona hasta su respuesta (ver `vigiladas`). */
+  const vigilar = (sesion: IdSesion, orden: OrdenSesion) => {
+    let texto: string | null = null;
+    let adjuntos: string[] = [];
+    if (orden.orden === "enviar" || orden.orden === "enviar_ahora") {
+      texto = orden.texto;
+      adjuntos = orden.adjuntos ?? [];
+    } else if (orden.orden === "comando" && !orden.silencioso) {
+      texto = `/${orden.nombre.replace(/^\//, "")}${orden.argumentos ? ` ${orden.argumentos}` : ""}`;
+    }
+    if (texto === null) return;
+    if (vigiladas.size >= MAX_VIGILADAS) {
+      const primera = vigiladas.keys().next().value;
+      if (primera !== undefined) vigiladas.delete(primera);
+    }
+    vigiladas.set(orden.id, { sesion, texto, adjuntos });
   };
 
   /** Lo mínimo para que una sesión de demostración responda a lo que se hace en la pestaña. */
@@ -474,10 +508,31 @@ export const usePanelClaude = create<Estado>()((set, get) => {
       };
     },
 
-    correrComando: async (sesion, nombre, argumentos) => {
+    correrComando: async (sesion, nombre, argumentos, opciones) => {
       const v = get().sesiones[sesion];
       if (!v || !v.capacidades.includes("comandos") || v.estado === "terminada") return false;
-      return ordenar(sesion, { orden: "comando", id: nuevoId(), nombre, ...(argumentos ? { argumentos } : {}) });
+      return ordenar(sesion, {
+        orden: "comando",
+        id: nuevoId(),
+        nombre,
+        ...(argumentos ? { argumentos } : {}),
+        ...(opciones?.silencioso ? { silencioso: true } : {}),
+      });
+    },
+
+    respuestas: (sesion, respuestas) => {
+      for (const r of respuestas) {
+        const vigilada = r?.orden_id ? vigiladas.get(r.orden_id) : undefined;
+        if (!vigilada || vigilada.sesion !== sesion) continue;
+        vigiladas.delete(r.orden_id);
+        if (r.ok) continue;
+        get().aplicarLocal(sesion, [{ tipo: "local_orden_fallida", sesion, ts: Date.now(), orden: r.orden_id, error: r.error }]);
+        // Lo que escribió vuelve al compositor, si está vacío: corregir un comando mal escrito es más fácil.
+        const b = get().borradores[sesion];
+        if (!b || (!b.texto.trim() && b.adjuntos.length === 0)) {
+          get().fijarBorrador(sesion, { texto: vigilada.texto, adjuntos: vigilada.adjuntos });
+        }
+      }
     },
   };
   return estado;
@@ -502,6 +557,11 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
     await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] }>(EVENTO_TAURI, ({ payload }) => {
       if (!payload?.sesion || !Array.isArray(payload.eventos)) return;
       usePanelClaude.getState().aplicar(payload.sesion, payload.eventos);
+    });
+    // Las respuestas a las órdenes (las de los botones de los mods las sigue también `pulsarModsStore`).
+    await ventana.listen<{ sesion: IdSesion; respuestas: RespuestaOrden[] }>(EVENTO_TAURI_RESPUESTAS, ({ payload }) => {
+      if (!payload?.sesion || !Array.isArray(payload.respuestas) || vigiladas.size === 0) return;
+      usePanelClaude.getState().respuestas(payload.sesion, payload.respuestas);
     });
     await ventana.listen<{ sesion: IdSesion; codigo?: number | null }>(EVENTO_TAURI_FIN, ({ payload }) => {
       if (!payload?.sesion) return;

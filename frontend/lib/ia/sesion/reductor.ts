@@ -51,7 +51,13 @@ export type EventoLocal =
    * Se volvió a lanzar el proceso (*Retomar*): la vista deja de estar terminada y
    * espera el `hola` del adaptador nuevo, como una sesión que arranca.
    */
-  | { tipo: "local_relanzada"; sesion: string; ts: number };
+  | { tipo: "local_relanzada"; sesion: string; ts: number }
+  /**
+   * El adaptador respondió que no pudo con una orden de la pestaña (`enviar`,
+   * `enviar_ahora`, `comando`): un mensaje del sistema con el motivo. Si la orden
+   * es la de un comando que ya se ve en la conversación, su error ya está ahí.
+   */
+  | { tipo: "local_orden_fallida"; sesion: string; ts: number; orden: string; error?: string };
 
 export type EventoReductor = EventoSesion | EventoLocal;
 
@@ -84,6 +90,10 @@ type Indice = {
   abiertos: Set<number>;
   /** Id del permiso → la posición de su compuerta. */
   compuertas: Map<IdPermiso, number>;
+  /** Id del comando → la posición de su elemento. */
+  comandos: Map<string, number>;
+  /** Las órdenes cuyo comando ya está en la conversación. */
+  ordenesComando: Set<string>;
 };
 
 /** El índice de cada vista, por su lista de elementos (ver `indiceDe`). */
@@ -111,6 +121,8 @@ function indiceDe(v: VistaSesion): Indice {
     globos: new Map(),
     abiertos: new Set(),
     compuertas: new Map(),
+    comandos: new Map(),
+    ordenesComando: new Set(),
   };
   for (const p of Object.values(v.pasos)) indexarPaso(idx, p);
   v.elementos.forEach((e, i) => indexarElemento(idx, i, e));
@@ -134,6 +146,9 @@ function indexarElemento(idx: Indice, i: number, e: Elemento) {
     else idx.abiertos.add(i);
   } else if (e.tipo === "permiso" && !idx.compuertas.has(e.id)) {
     idx.compuertas.set(e.id, i);
+  } else if (e.tipo === "comando") {
+    idx.comandos.set(e.id, i);
+    if (e.orden) idx.ordenesComando.add(e.orden);
   }
 }
 
@@ -184,14 +199,15 @@ function pendientesPropios(b: Borrador, c: Ctx): IdPermiso[] {
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
-const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod"]);
+const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida"]);
 
 /** Los eventos que este reductor sabe aplicar; los demás (de un adaptador más nuevo) solo mueven `actualizada`. */
 const CONOCIDOS = new Set([
   "hola", "titulo", "modelo", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
   "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
-  "aviso_visto", "chau", "local_aviso", "local_enviar_ahora", "local_relanzada",
+  "aviso_visto", "chau", "comando_inicio", "comando_fin",
+  "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida",
 ]);
 
 /** Aplica un evento a la vista. Es `reducirTodos` con un solo evento. */
@@ -297,6 +313,52 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       b.interrumpido = undefined;
       break;
     }
+
+    case "comando_inicio": {
+      if (c.idx.comandos.has(evento.comando)) break; // repetido
+      const dia = fechaLocal(evento.ts);
+      if (b.ultimoDia !== dia) {
+        b.ultimoDia = dia;
+        agregarElemento(b, c, { tipo: "marca", id: `dia:${dia}:${b.elementos.length}`, texto: dia, ts: evento.ts, clase: "dia" });
+      }
+      agregarElemento(b, c, {
+        tipo: "comando",
+        id: evento.comando,
+        nombre: evento.nombre,
+        ...(evento.argumentos ? { argumentos: evento.argumentos } : {}),
+        ts: evento.ts,
+        estado: "corriendo",
+        ...(evento.orden ? { orden: evento.orden } : {}),
+      });
+      b.error = undefined;
+      b.interrumpido = undefined;
+      break;
+    }
+
+    case "comando_fin": {
+      const i = c.idx.comandos.get(evento.comando);
+      const e = i === undefined ? undefined : b.elementos[i];
+      if (i === undefined || e?.tipo !== "comando") break; // sin inicio no se sabe cuál fue
+      cambiarElemento(b, c, i, {
+        ...e,
+        estado: evento.ok ? "ok" : "error",
+        fin: evento.ts,
+        ...(evento.salida ? { salida: evento.salida } : {}),
+        ...(evento.error ? { error: evento.error } : {}),
+      });
+      break;
+    }
+
+    case "local_orden_fallida":
+      if (c.idx.ordenesComando.has(evento.orden)) break; // su error ya se ve en el comando
+      agregarElemento(b, c, {
+        tipo: "sistema",
+        id: `orden:${evento.orden}`,
+        nivel: "error",
+        texto: evento.error ? `No se pudo: ${evento.error}` : "El servicio no pudo hacer lo que le pediste.",
+        ts: evento.ts,
+      });
+      break;
 
     case "turno_inicio":
       if (agente) {
@@ -690,6 +752,11 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       for (const i of c.idx.compuertas.values()) {
         const e = b.elementos[i];
         if (e.tipo === "permiso" && e.estado === "pendiente") cambiarElemento(b, c, i, { ...e, estado: "negado", resuelto: evento.ts });
+      }
+      // Un comando que no terminó (esperaba en la terminal) se queda sin salida.
+      for (const i of c.idx.comandos.values()) {
+        const e = b.elementos[i];
+        if (e.tipo === "comando" && e.estado === "corriendo") cambiarElemento(b, c, i, { ...e, estado: "error", fin: evento.ts });
       }
       b.turnoActual = undefined;
       b.esperaTerminal = undefined;

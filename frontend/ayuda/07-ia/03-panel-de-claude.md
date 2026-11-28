@@ -66,6 +66,11 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   **Negar**. Nada se aprueba solo.
 - **Interrumpir**: el botón redondo del campo, o **Esc**.
 - **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno.
+- **Comandos**: escribe `/` para ver la lista, o escribe el comando entero (`/context`,
+  `/compact`, el de un skill o un mod, con sus argumentos) y envíalo. Se ve como tu mensaje, y
+  debajo su salida, plegada si es larga. Si el comando abre un diálogo en la terminal, la
+  conversación te avisa para que lo respondas allí. El modelo se cambia con el selector de la
+  cabecera, no con `/model`.
 
 Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
 modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
