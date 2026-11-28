@@ -167,8 +167,25 @@ export type EventoSesion =
   | (Base & { tipo: "permiso_resuelto"; permiso: IdPermiso; decision: "permitir" | "negar"; por: "usuario" | "regla" | "terminal" })
   /** Claude espera algo que no pasa por los hooks: se responde en la terminal cruda. */
   | (Base & { tipo: "espera_terminal"; detalle?: string })
-  | (Base & { tipo: "agente_inicio"; agente: IdAgente; padre_paso?: IdPaso; tipo_agente: string; tarea: string; transcripcion?: string })
-  | (Base & { tipo: "agente_fin"; agente: IdAgente; ok: boolean; pasos?: number; duracion_ms?: number })
+  | (Base & {
+      tipo: "agente_inicio";
+      agente: IdAgente;
+      padre_paso?: IdPaso;
+      tipo_agente: string;
+      tarea: string;
+      transcripcion?: string;
+      /** El encargo completo que le dio Claude (el `prompt` de la llamada a Agent), recortado. */
+      encargo?: string;
+    })
+  | (Base & {
+      tipo: "agente_fin";
+      agente: IdAgente;
+      ok: boolean;
+      pasos?: number;
+      duracion_ms?: number;
+      /** La transcripción del subagente, como la informa el motor al terminar (`agent-*.jsonl`). */
+      transcripcion?: string;
+    })
   | (Base & { tipo: "reintento"; intento: number; maximo?: number; a_las?: number; motivo?: string })
   | (Base & { tipo: "error"; mensaje: string; codigo?: string })
   | (Base & { tipo: "limite_alcanzado"; ventana: string; vuelve?: string })

@@ -61,6 +61,10 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "externalBin": ["binaries/mycelium-mcp"],
+    "resources": {
+      "recursos/mod-claude/.claude-plugin/plugin.json": "recursos/mod-claude/.claude-plugin/plugin.json",
+      "recursos/mod-claude/hooks/*": "recursos/mod-claude/hooks/"
+    },
     "fileAssociations": [
       {
         "ext": ["md"],
