@@ -215,3 +215,16 @@ export function planDeTodoWrite(todos) {
     ...(t.activeForm ? { forma_activa: String(t.activeForm) } : {}),
   }));
 }
+
+/**
+ * Un nombre legible para un modelo: `claude-sonnet-5-5` → «Sonnet 5.5», `opus` →
+ * «Opus». Lo que no se reconoce va tal cual.
+ */
+export function nombreModelo(modelo) {
+  const texto = String(modelo);
+  const capital = (p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+  const id = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?(\[1m\])?$/i.exec(texto);
+  if (id) return `${capital(id[1])} ${id[2]}${id[3] ? `.${id[3]}` : ""}${id[4] ? " (1M)" : ""}`;
+  if (/^(opus|sonnet|haiku|fable)$/i.test(texto)) return capital(texto);
+  return texto;
+}
