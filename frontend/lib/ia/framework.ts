@@ -200,6 +200,13 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   el del foco la deja a la vista ahí sin mover el foco (`DEF-188`). En la
  *   sección «Paneles y pantalla dividida» de `mycelium-operar`.
  *   **Minor**: la IA gana una forma nueva de elegir el panel.
+ * - 2.8.0 — **el tablero del panel de Claude** (`FUN-XL-06`): `mycelium_tablero`
+ *   (`leer`, `decidir`, `anotar`, `fijar`, `desfijar`, `pendiente`, `completar`,
+ *   `proponer`) para la memoria de trabajo de la sesión del panel. Cuándo anotar
+ *   sin abusar, que es de corto plazo y lo durable va al vault, y que la IA no
+ *   escribe sola en el vault desde el tablero (propone), en la sección «El
+ *   tablero de la sesión» de `mycelium-operar`.
+ *   **Minor**: la IA gana una herramienta nueva.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin
 // cargar este módulo, `FUN-M-58`): al subir de versión, se cambia allá.

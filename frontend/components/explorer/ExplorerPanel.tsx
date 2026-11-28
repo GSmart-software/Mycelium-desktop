@@ -47,6 +47,8 @@ import { useShallow } from "zustand/react/shallow";
 import { collectFromDataTransfer } from "@/lib/import";
 import { useAuthStore } from "@/stores/authStore";
 import { useImportStore } from "@/stores/importStore";
+import { useTableroDestino, tableroEnPunto } from "@/lib/tableroSoltar";
+import { useTablero } from "@/stores/tableroStore";
 import { allLeaves, useTabsStore } from "@/stores/tabsStore";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { refrescarVault } from "@/lib/vaultWatch";
@@ -503,6 +505,7 @@ export function ExplorerPanel() {
     useTabsStore.getState().setDraggingNota(null);
     useTabsStore.getState().setNotaDropTarget(null);
     useConsolaDestino.getState().fijar(null);
+    useTableroDestino.getState().fijar(null);
   }
 
   function onDragStart(event: DragStartEvent) {
@@ -530,7 +533,10 @@ export function ExplorerPanel() {
     // en vez del previo de abrir la nota ahí.
     const consola = consolaObjetivoEnPunto(x, y);
     useConsolaDestino.getState().fijar(consola);
-    if (esNota) useTabsStore.getState().setNotaDropTarget(consola ? null : paneObjetivoEnPunto(x, y));
+    // `FUN-XL-06`: sobre los Fijados del tablero de Claude, «Suelta para fijar».
+    const tablero = esNota && !consola ? tableroEnPunto(x, y) : null;
+    useTableroDestino.getState().fijar(tablero);
+    if (esNota) useTabsStore.getState().setNotaDropTarget(consola || tablero ? null : paneObjetivoEnPunto(x, y));
   }
 
   function onDragEnd(event: DragEndEvent) {
@@ -546,6 +552,14 @@ export function ExplorerPanel() {
       const relativa = dragged.slice(dragged.indexOf(":") + 1);
       const absoluta = rutaDeVault(relativa);
       if (absoluta) void escribirRutasEnConsola(consola, [absoluta]);
+      limpiarDragNota();
+      return;
+    }
+
+    // Soltar una nota en los Fijados del tablero de Claude la fija (`FUN-XL-06`).
+    const tablero = dragged.startsWith("nota:") ? tableroEnPunto(fin.x, fin.y) : null;
+    if (tablero) {
+      useTablero.getState().fijarNota(tablero, dragged.slice("nota:".length));
       limpiarDragNota();
       return;
     }

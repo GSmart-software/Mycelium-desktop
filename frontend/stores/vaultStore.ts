@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api } from "@/lib/api";
+import { avisarCambioDeRuta } from "@/lib/seguirRutas";
 import { EVENTO_ALIAS, avisarRecarga } from "@/lib/eventos";
 import {
   SIN_REPARACION,
@@ -236,6 +237,8 @@ function seguirCarpetaDeBandeja(de: string, a: string): void {
  */
 function seguirLienzosBloqueados(tipo: "nota" | "carpeta", de: string, a: string): void {
   if (de === a) return;
+  // Los demás que guardan rutas (los fijados del tablero de Claude, `FUN-XL-06`).
+  avisarCambioDeRuta(tipo, de, a);
   const prefs = usePrefsVaultStore.getState();
   const lista = prefs.prefs.lienzosBloqueados;
   const nueva = tipo === "nota" ? seguirRenombre(lista, de, a) : seguirCarpeta(lista, de, a);

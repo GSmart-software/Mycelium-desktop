@@ -20,6 +20,7 @@
  *    actividad con Deshacer. Ignorar no hace nada.
  */
 import { select } from "@/lib/db/client";
+import { avisarCambioDeRuta } from "@/lib/seguirRutas";
 import { enTandas, marcadores } from "@/lib/db/ftsIndice";
 import { esMovimientoPropio } from "@/lib/db/vaultFs";
 import type { CambioVault } from "@/lib/arbolVivo";
@@ -134,6 +135,8 @@ export async function prepararRenombres(vaultRuta: string, cambios: readonly Cam
 /** El paso 2: un aviso por renombre, con las dos formas de aceptar. */
 export function ofrecerRenombres(ofertas: readonly OfertaRenombre[]): void {
   for (const o of ofertas) {
+    // Lo que guarda rutas sigue a la nota aunque no se reparen los enlaces (`FUN-XL-06`).
+    avisarCambioDeRuta("nota", o.de.id, o.a.id);
     const md = extensionDeRuta(o.a.id).toLowerCase() === ".md";
     avisar(
       textoOferta(o.de.titulo, o.a.titulo, o.enlaces, o.notas),

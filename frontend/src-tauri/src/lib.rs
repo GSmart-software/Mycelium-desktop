@@ -24,6 +24,7 @@ mod prefs_vault;
 mod recordatorios;
 mod recordatorios_personales;
 mod reposo;
+mod tablero_claude;
 mod rutas_soltadas;
 mod terminal;
 mod vault_config;
@@ -269,6 +270,8 @@ pub fn run() {
             prefs_vault::escribir_estado_vault,
             prefs_vault::agregar_estado_vault,
             prefs_vault::borrar_estado_vault,
+            tablero_claude::tablero_claude_leer,
+            tablero_claude::tablero_claude_escribir,
             diccionarios::diccionarios_manifiesto,
             diccionarios::diccionarios_listar,
             diccionarios::diccionarios_descargar,

@@ -40,12 +40,15 @@
  *     vez del número (`FUN-S-44`, `lib/posicionPaneles.ts`).
  * 12. **Las bandejas** (`FUN-S-40`): leer la del vault y la personal, y quitar
  *     entradas por el camino de la app (`lib/mcpBandeja.ts`).
+ * 13. **El tablero del panel de Claude** (`FUN-XL-06`): `mycelium_tablero`,
+ *     la memoria de trabajo de la sesión que llama (`lib/mcpTablero.ts`).
  */
 import { invoke } from "@tauri-apps/api/core";
 import { seRegistra, type Atendido, type Objetivo, type Resultado } from "@/lib/actividadIa";
 import { confirmarIa, retirarConfirmacion } from "@/lib/confirmar";
 import * as archivos from "@/lib/mcpArchivos";
 import { bandeja, FalloBandeja } from "@/lib/mcpBandeja";
+import { tablero, FalloTablero } from "@/lib/mcpTablero";
 import { FalloArchivos, mensajeRechazo, type Atendible } from "@/lib/mcpArchivos";
 import * as calendario from "@/lib/mcpCalendario";
 import { FalloCalendario } from "@/lib/mcpCalendario";
@@ -179,7 +182,8 @@ async function contestar(pedido: Pedido): Promise<void> {
       e instanceof FalloDiccionario ||
       e instanceof FalloIndice ||
       e instanceof FalloSesiones ||
-      e instanceof FalloBandeja
+      e instanceof FalloBandeja ||
+      e instanceof FalloTablero
         ? { ok: false, error: { codigo: e.codigo, mensaje: e.message, datos: e.datos } }
         : { ok: false, error: { codigo: "INVALIDO", mensaje: `Falló en Mycelium: ${String(e)}`, datos: null } };
   }
@@ -277,6 +281,8 @@ async function atender(pedido: Pedido, sesionId: string | null): Promise<Atendid
       // Quitar es reversible (Deshacer): no pregunta, pero pasa por el mismo
       // circuito que las demás escrituras.
       return conPermiso(pedido.op, await bandeja(args), sesionId);
+    case "tablero":
+      return tablero(args);
     case "buscar":
       return indice.buscar(args);
     case "enlaces":
