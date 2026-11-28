@@ -79,6 +79,7 @@ fn habla_mcp_de_punta_a_punta() {
             "mycelium_reservar",
             "mycelium_diagnosticos",
             "mycelium_bandeja",
+            "mycelium_tablero",
         ]
     );
     for t in lista["result"]["tools"].as_array().unwrap() {
