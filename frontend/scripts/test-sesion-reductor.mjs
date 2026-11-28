@@ -307,6 +307,120 @@ test("formatos: duraciones y frases", () => {
   assert.equal(F.tituloDeRuta("docs/Bandeja de entrada.md"), "Bandeja de entrada");
 });
 
+// ── Identidad y costo: el reductor es lineal (auditoría de eficiencia, 2026-11-28) ──
+
+const B = await import(await fuente("../components/claude/conversacion/bloques.ts"));
+
+/** Una sesión con dos turnos terminados, un agente y un turno en curso escribiendo. */
+const sesionLarga = () => [
+  hola(),
+  { tipo: "mensaje_usuario", sesion: "s1", ts: T0 + 1, turno: "t1", texto: "Uno" },
+  { tipo: "turno_inicio", sesion: "s1", ts: T0 + 2, turno: "t1" },
+  { tipo: "pensando", sesion: "s1", ts: T0 + 3, turno: "t1" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 4, turno: "t1", paso: "p1", herramienta: "Read", clase: "leer", objeto: "a.md" },
+  { tipo: "paso_fin", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "p1", ok: true },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 6, turno: "t1", paso: "p2", herramienta: "Task", clase: "agente" },
+  { tipo: "agente_inicio", sesion: "s1", ts: T0 + 7, agente: "a1", tipo_agente: "Explore", tarea: "buscar", padre_paso: "p2" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 8, turno: "t1", paso: "ap1", herramienta: "Read", clase: "leer", objeto: "b.md", agente: "a1" },
+  { tipo: "agente_fin", sesion: "s1", ts: T0 + 9, agente: "a1", ok: true },
+  { tipo: "paso_fin", sesion: "s1", ts: T0 + 10, turno: "t1", paso: "p2", ok: true },
+  { tipo: "texto", sesion: "s1", ts: T0 + 11, turno: "t1", bloque: "b1", delta: "Listo", fin: true },
+  { tipo: "turno_fin", sesion: "s1", ts: T0 + 12, turno: "t1", motivo: "terminado" },
+  { tipo: "mensaje_usuario", sesion: "s1", ts: T0 + 13, turno: "t2", texto: "Dos" },
+  { tipo: "turno_inicio", sesion: "s1", ts: T0 + 14, turno: "t2" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 15, turno: "t2", paso: "p3", herramienta: "Bash", clase: "ejecutar", objeto: "ls" },
+  { tipo: "paso_fin", sesion: "s1", ts: T0 + 16, turno: "t2", paso: "p3", ok: true },
+  { tipo: "texto", sesion: "s1", ts: T0 + 17, turno: "t2", bloque: "b2", delta: "Escri" },
+];
+
+test("un delta de texto no cambia la referencia de pasos, agentes ni de los elementos anteriores", () => {
+  const v = aplicar(sesionLarga());
+  const w = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 18, turno: "t2", bloque: "b2", delta: "biendo" });
+  assert.equal(w.pasos, v.pasos, "un texto no toca los pasos");
+  assert.equal(w.agentes, v.agentes);
+  assert.equal(w.ordenAgentes, v.ordenAgentes);
+  assert.equal(w.permisosPendientes, v.permisosPendientes);
+  assert.notEqual(w.elementos, v.elementos, "la lista cambia: React tiene que enterarse");
+  const ultimo = w.elementos.length - 1;
+  for (let i = 0; i < ultimo; i++) assert.equal(w.elementos[i], v.elementos[i], `el elemento ${i} conserva su identidad`);
+  assert.equal(w.elementos[ultimo].texto, "Escribiendo");
+  // Y la vista de antes queda como estaba.
+  assert.equal(v.elementos[ultimo].texto, "Escri");
+});
+
+test("un paso_fin reemplaza solo su paso; los demás conservan la identidad", () => {
+  const v = aplicar(sesionLarga().slice(0, -2));
+  const w = R.reducir(v, { tipo: "paso_fin", sesion: "s1", ts: T0 + 16, turno: "t2", paso: "p3", ok: true });
+  assert.notEqual(w.pasos, v.pasos);
+  assert.notEqual(w.pasos.p3, v.pasos.p3);
+  for (const id of ["p1", "p2", "ap1"]) assert.equal(w.pasos[id], v.pasos[id], id);
+  assert.equal(w.elementos, v.elementos, "terminar un paso no cambia la conversación");
+});
+
+test("reducirTodos da lo mismo que reducir evento por evento, y no toca la vista que entra", () => {
+  for (const eventos of [sesionDemo("s1", T0), sesionLarga()]) {
+    const base = nueva();
+    const foto = JSON.stringify(base);
+    let uno = base;
+    for (const e of eventos) uno = R.reducir(uno, e);
+    const todos = R.reducirTodos(base, eventos);
+    assert.deepEqual(todos, uno);
+    assert.equal(JSON.stringify(base), foto);
+    // Una mitad, y después la otra sobre esa: igual.
+    const mitad = R.reducirTodos(base, eventos.slice(0, 10));
+    const fotoMitad = JSON.stringify(mitad);
+    assert.deepEqual(R.reducirTodos(mitad, eventos.slice(10)), uno);
+    assert.equal(JSON.stringify(mitad), fotoMitad, "la vista intermedia no se modificó");
+  }
+});
+
+test("reducir dos veces la misma vista vieja (una rama) da lo correcto en las dos", () => {
+  const v = aplicar(sesionLarga());
+  const a = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 18, turno: "t2", bloque: "b2", delta: "!", fin: true });
+  const b = R.reducir(v, { tipo: "paso_inicio", sesion: "s1", ts: T0 + 18, turno: "t2", paso: "p4", herramienta: "Read", clase: "leer", objeto: "c.md" });
+  assert.equal(a.elementos.at(-1).texto, "Escri!");
+  assert.equal(a.elementos.at(-1).completo, true);
+  assert.equal(b.elementos.at(-2).completo, true, "el paso cierra el globo abierto de su rama");
+  assert.equal(b.estado, "ejecutando");
+  assert.equal(v.elementos.at(-1).completo, false, "la vista vieja sigue igual");
+  // Y seguir la rama `a` después de haber reducido `b` sigue bien.
+  const a2 = R.reducir(a, { tipo: "turno_fin", sesion: "s1", ts: T0 + 19, turno: "t2", motivo: "terminado" });
+  assert.equal(a2.estado, "quieta");
+  assert.equal(a2.pasos.p4, undefined);
+});
+
+test("una vista armada a mano (spread de otra) se sigue reduciendo bien", () => {
+  const v = aplicar(sesionLarga());
+  const copia = { ...v, cola: [{ id: "m", texto: "x", adjuntos: [], creado: T0 }] };
+  const w = R.reducir(copia, { tipo: "turno_fin", sesion: "s1", ts: T0 + 19, turno: "t2", motivo: "terminado" });
+  assert.equal(w.elementos.filter((e) => e.tipo === "ia" && !e.completo).length, 0);
+  assert.equal(w.estado, "quieta");
+  assert.equal(w.cola, copia.cola);
+});
+
+test("los bloques: un delta solo cambia el bloque del turno en curso", () => {
+  const v = aplicar(sesionLarga());
+  const antes = B.enBloques(v.elementos, v.pasos);
+  const w = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 18, turno: "t2", bloque: "b2", delta: "biendo" });
+  const despues = B.enBloques(w.elementos, w.pasos);
+  assert.equal(despues.length, antes.length);
+  const ctx = { abrir: () => {}, primerasEdiciones: new Set() };
+  const props = (vista, bloque) => ({ bloque, vista, ctx, acciones: ctx, clase: "" });
+  for (let i = 0; i < despues.length - 1; i++) {
+    assert.equal(despues[i], antes[i], `el bloque ${i} es el mismo objeto`);
+    if (despues[i].tipo === "turno") assert.ok(B.turnoIgual(props(v, antes[i]), props(w, despues[i])), `el turno ${i} no se redibuja`);
+  }
+  const ultimo = despues.length - 1;
+  assert.notEqual(despues[ultimo], antes[ultimo]);
+  assert.ok(!B.turnoIgual(props(v, antes[ultimo]), props(w, despues[ultimo])), "el turno en curso sí");
+  // Un agente que cambia redibuja el turno que lo lanzó, no los demás.
+  const x = R.reducir(w, { tipo: "agente_inicio", sesion: "s1", ts: T0 + 20, agente: "a1", tipo_agente: "Explore", tarea: "otra vez" });
+  const bx = B.enBloques(x.elementos, x.pasos);
+  const iT1 = bx.findIndex((b) => b.tipo === "turno" && b.turno === "t1" && b.elementos.some((e) => e.tipo === "pasos"));
+  assert.equal(bx[iT1], despues[iT1]);
+  assert.ok(!B.turnoIgual(props(w, despues[iT1]), props(x, bx[iT1])), "el rastro muestra el agente: se redibuja");
+});
+
 // ── La interfaz de los otros mods (`ui_mod`, spec § 10.1) ───────────────────
 
 const fixtureMods = async (nombre) =>

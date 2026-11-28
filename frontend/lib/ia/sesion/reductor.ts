@@ -20,8 +20,15 @@
  *   empezó (la del paso, la del permiso…), no un cronómetro.
  *
  * Inmutable: devuelve una vista nueva y deja igual lo que no cambió (los
- * elementos que no se tocaron conservan su identidad, para que React no los
- * vuelva a dibujar). Un evento de otra sesión devuelve la misma vista.
+ * elementos, los pasos y los agentes que no se tocaron conservan su identidad,
+ * y también las colecciones enteras que el evento no tocó: un delta de texto
+ * no cambia `pasos`). Un evento de otra sesión devuelve la misma vista.
+ *
+ * Lineal: cada evento copia solo lo que toca, y una lista de eventos
+ * (`reducirTodos`, redibujar desde el registro) se aplica sobre un borrador
+ * privado que entrega una sola vista al final. Lo que antes salía de recorrer
+ * la vista entera (los pasos en curso, el globo de un bloque, la compuerta de
+ * un permiso) sale de un índice que se mantiene aparte (`Indice`).
  *
  * Además de los eventos del protocolo, entiende dos **eventos locales**
  * (`EventoLocal`) que aplica el store cuando la pestaña hace algo que el
@@ -29,7 +36,7 @@
  * registro de Rust; al redibujar desde él se pierden y está bien: son ayudas
  * para leer el turno en curso.
  */
-import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdTurno, ItemPlan } from "./protocolo";
+import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdPermiso, IdTurno, ItemPlan } from "./protocolo";
 import type { Actividad, Elemento, FilaMod, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
 import { modsVacios, vistaVacia } from "./modelo";
 import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
@@ -48,34 +55,191 @@ export type EventoLocal =
 
 export type EventoReductor = EventoSesion | EventoLocal;
 
+// ── El borrador: copia al escribir, con índices ─────────────────────────────
+
 type Borrador = VistaSesion;
 
-function clonar(v: VistaSesion): Borrador {
-  return {
-    ...v,
-    elementos: v.elementos.slice(),
-    pasos: { ...v.pasos },
-    agentes: { ...v.agentes },
-    ordenAgentes: v.ordenAgentes.slice(),
-    permisosPendientes: v.permisosPendientes.slice(),
+/**
+ * Lo que el reductor sabe de una vista sin recorrerla: qué pasos siguen en
+ * curso, dónde está cada globo y cada compuerta. Se arma una vez (O(n)) la
+ * primera vez que se reduce una vista y después se mantiene evento a evento.
+ * Vive fuera de la vista (React no lo ve, no se guarda) y vale solo para los
+ * objetos `pasos` y `elementos` para los que se armó: si alguien reduce una
+ * vista vieja, o una que se armó a mano, se vuelve a armar.
+ */
+type Indice = {
+  pasos: Record<IdPaso, Paso>;
+  elementos: Elemento[];
+  /** Orden de llegada de cada paso: desempata como lo hacía `Object.values` (a igual `inicio`, gana el último). */
+  orden: Map<IdPaso, number>;
+  enCurso: Set<IdPaso>;
+  /** Los pasos `plan` de la sesión (sin agente) que todavía no tienen el plan colgado. */
+  planSinPlan: Set<IdPaso>;
+  hayPlan: boolean;
+  /** Id del aviso → el paso que lo muestra. */
+  avisos: Map<string, IdPaso>;
+  /** Id del globo → su posición en `elementos` (los elementos no se quitan ni se reordenan). */
+  globos: Map<string, number>;
+  /** Posiciones de los globos que siguen escribiéndose. */
+  abiertos: Set<number>;
+  /** Id del permiso → la posición de su compuerta. */
+  compuertas: Map<IdPermiso, number>;
+};
+
+/** El índice de cada vista, por su lista de elementos (ver `indiceDe`). */
+const indices = new WeakMap<Elemento[], Indice>();
+
+/** Qué colecciones de la vista ya se copiaron en esta pasada (se copian una sola vez, al primer cambio). */
+type Ctx = { idx: Indice; elementos: boolean; pasos: boolean; agentes: boolean; pendientes: boolean };
+
+/** El índice de la vista: el que dejó la pasada anterior o, si no es de estos objetos, uno nuevo. */
+function indiceDe(v: VistaSesion): Indice {
+  const previo = indices.get(v.elementos);
+  if (previo && previo.pasos === v.pasos && previo.elementos === v.elementos) {
+    // Se lo lleva esta pasada: si la vista vieja se vuelve a reducir, se arma otro.
+    indices.delete(v.elementos);
+    return previo;
+  }
+  const idx: Indice = {
+    pasos: v.pasos,
+    elementos: v.elementos,
+    orden: new Map(),
+    enCurso: new Set(),
+    planSinPlan: new Set(),
+    hayPlan: false,
+    avisos: new Map(),
+    globos: new Map(),
+    abiertos: new Set(),
+    compuertas: new Map(),
   };
+  for (const p of Object.values(v.pasos)) indexarPaso(idx, p);
+  v.elementos.forEach((e, i) => indexarElemento(idx, i, e));
+  return idx;
+}
+
+function indexarPaso(idx: Indice, p: Paso) {
+  if (!idx.orden.has(p.id)) idx.orden.set(p.id, idx.orden.size);
+  if (p.estado === "en_curso") idx.enCurso.add(p.id);
+  else idx.enCurso.delete(p.id);
+  if (p.clase === "plan" && !p.plan && !p.agente) idx.planSinPlan.add(p.id);
+  else idx.planSinPlan.delete(p.id);
+  if (p.plan) idx.hayPlan = true;
+  if (p.aviso && !idx.avisos.has(p.aviso.id)) idx.avisos.set(p.aviso.id, p.id);
+}
+
+function indexarElemento(idx: Indice, i: number, e: Elemento) {
+  if (e.tipo === "ia") {
+    idx.globos.set(e.id, i);
+    if (e.completo) idx.abiertos.delete(i);
+    else idx.abiertos.add(i);
+  } else if (e.tipo === "permiso" && !idx.compuertas.has(e.id)) {
+    idx.compuertas.set(e.id, i);
+  }
+}
+
+/** La lista de elementos del borrador, copiada la primera vez que se va a cambiar. */
+function elementosPropios(b: Borrador, c: Ctx): Elemento[] {
+  if (!c.elementos) {
+    b.elementos = b.elementos.slice();
+    c.elementos = true;
+  }
+  return b.elementos;
+}
+
+function agregarElemento(b: Borrador, c: Ctx, e: Elemento) {
+  const lista = elementosPropios(b, c);
+  lista.push(e);
+  indexarElemento(c.idx, lista.length - 1, e);
+}
+
+/** Reemplaza el elemento de esa posición (los demás conservan su identidad). */
+function cambiarElemento(b: Borrador, c: Ctx, i: number, e: Elemento) {
+  elementosPropios(b, c)[i] = e;
+  indexarElemento(c.idx, i, e);
+}
+
+/** Guarda un paso (nuevo o reemplazado); el mapa se copia una sola vez por pasada. */
+function ponerPaso(b: Borrador, c: Ctx, p: Paso) {
+  if (!c.pasos) {
+    b.pasos = { ...b.pasos };
+    c.pasos = true;
+  }
+  b.pasos[p.id] = p;
+  indexarPaso(c.idx, p);
+}
+
+function agentesPropios(b: Borrador, c: Ctx) {
+  if (c.agentes) return;
+  b.agentes = { ...b.agentes };
+  b.ordenAgentes = b.ordenAgentes.slice();
+  c.agentes = true;
+}
+
+function pendientesPropios(b: Borrador, c: Ctx): IdPermiso[] {
+  if (!c.pendientes) {
+    b.permisosPendientes = b.permisosPendientes.slice();
+    c.pendientes = true;
+  }
+  return b.permisosPendientes;
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
 const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod"]);
 
+/** Los eventos que este reductor sabe aplicar; los demás (de un adaptador más nuevo) solo mueven `actualizada`. */
+const CONOCIDOS = new Set([
+  "hola", "titulo", "modelo", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
+  "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
+  "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
+  "aviso_visto", "chau", "local_aviso", "local_enviar_ahora", "local_relanzada",
+]);
+
+/** Aplica un evento a la vista. Es `reducirTodos` con un solo evento. */
 export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion {
-  if (evento.sesion !== vista.id) return vista;
-  // Lo que dibujan los otros mods va aparte (`reducirMods`): no toca la sesión.
-  if (evento.tipo === "ui_mod") return vista;
-  const b = clonar(vista);
+  return reducirTodos(vista, [evento]);
+}
+
+/**
+ * Aplica una lista de eventos en orden y entrega **una** vista nueva: los
+ * aplica sobre un borrador privado que copia cada colección (elementos, pasos,
+ * agentes) solo la primera vez que la cambia. Así redibujar miles de eventos
+ * desde el registro es lineal, y un evento suelto (un delta de texto) cuesta
+ * lo que toca, no lo que mide la sesión.
+ *
+ * Identidad: lo que no cambió conserva su referencia (los `memo` dependen de
+ * eso) y la vista que entra no se toca. Si ningún evento es de esta sesión
+ * (u todos son `ui_mod`), devuelve la misma vista.
+ */
+export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReductor[]): VistaSesion {
+  let b: Borrador | undefined;
+  let c: Ctx | undefined;
+  for (const evento of eventos) {
+    if (evento.sesion !== vista.id) continue;
+    // Lo que dibujan los otros mods va aparte (`reducirMods`): no toca la sesión.
+    if (evento.tipo === "ui_mod") continue;
+    if (!b || !c) {
+      b = { ...vista };
+      c = { idx: indiceDe(vista), elementos: false, pasos: false, agentes: false, pendientes: false };
+    }
+    aplicar(b, c, evento);
+  }
+  if (!b || !c) return vista;
+  c.idx.pasos = b.pasos;
+  c.idx.elementos = b.elementos;
+  indices.set(b.elementos, c.idx);
+  return b;
+}
+
+function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
   b.actualizada = evento.ts;
+  // Un evento que esta pestaña no conoce (un adaptador más nuevo): se ignora.
+  if (!CONOCIDOS.has(evento.tipo)) return;
   const agente = "agente" in evento ? (evento.agente ?? undefined) : undefined;
 
   // La espera en la terminal termina en cuanto la sesión hace otra cosa.
   if (b.esperaTerminal && !INFORMATIVOS.has(evento.tipo) && evento.tipo !== "espera_terminal" && !agente) {
     b.esperaTerminal = undefined;
-    resolverSistemas(b, "terminal");
+    resolverSistemas(b, c, "terminal");
   }
 
   switch (evento.tipo) {
@@ -100,7 +264,7 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       if (evento.disponibles?.length) b.modelos = evento.disponibles;
       if (antes && antes !== evento.modelo) {
         const nombre = b.modelos.find((m) => m.id === evento.modelo)?.nombre ?? evento.modelo;
-        b.elementos.push({
+        agregarElemento(b, c, {
           tipo: "marca",
           id: `modelo:${evento.ts}:${b.elementos.length}`,
           texto: `Modelo cambiado a ${nombre} · /model`,
@@ -119,9 +283,9 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       const dia = fechaLocal(evento.ts);
       if (b.ultimoDia !== dia) {
         b.ultimoDia = dia;
-        b.elementos.push({ tipo: "marca", id: `dia:${dia}:${b.elementos.length}`, texto: dia, ts: evento.ts, clase: "dia" });
+        agregarElemento(b, c, { tipo: "marca", id: `dia:${dia}:${b.elementos.length}`, texto: dia, ts: evento.ts, clase: "dia" });
       }
-      b.elementos.push({
+      agregarElemento(b, c, {
         tipo: "usuario",
         id: `u:${evento.turno}:${b.elementos.length}`,
         turno: evento.turno,
@@ -136,7 +300,7 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
     case "turno_inicio":
       if (agente) {
-        tocarAgente(b, agente, evento.ts);
+        tocarAgente(b, c, agente, evento.ts);
         break;
       }
       b.turnoActual = evento.turno;
@@ -150,19 +314,24 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
     case "pensando": {
       if (agente) {
-        const a = tocarAgente(b, agente, evento.ts);
+        const a = tocarAgente(b, c, agente, evento.ts);
         a.actividad = { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos };
         break;
       }
       asegurarTurno(b, evento.turno, evento.ts);
-      cerrarReintento(b, evento.ts);
-      const abierto = Object.values(b.pasos).find(
-        (p) => p.especial === "pensar" && p.estado === "en_curso" && !p.agente,
-      );
+      cerrarReintento(b, c, evento.ts);
+      let abierto = false;
+      for (const id of c.idx.enCurso) {
+        const p = b.pasos[id];
+        if (p.especial === "pensar" && !p.agente) {
+          abierto = true;
+          break;
+        }
+      }
       if (!abierto) {
         const id = `pensar:${evento.turno}:${evento.ts}`;
-        b.pasos[id] = { id, turno: evento.turno, herramienta: "", clase: "otro", inicio: evento.ts, estado: "en_curso", especial: "pensar" };
-        agregarPaso(b.elementos, evento.turno, id);
+        ponerPaso(b, c, { id, turno: evento.turno, herramienta: "", clase: "otro", inicio: evento.ts, estado: "en_curso", especial: "pensar" });
+        agregarPaso(b, c, evento.turno, id);
       }
       b.ultimoAvance = evento.ts;
       break;
@@ -170,8 +339,8 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
     case "texto": {
       if (agente) {
-        const a = tocarAgente(b, agente, evento.ts);
-        a.elementos = escribirTexto(a.elementos ?? [], evento.turno, evento.bloque, evento.delta, evento.fin, evento.ts, agente, `${agente}:`);
+        const a = tocarAgente(b, c, agente, evento.ts);
+        a.elementos = escribirTextoEn(a.elementos ?? [], evento.turno, evento.bloque, evento.delta, evento.fin, evento.ts, agente, `${agente}:`);
         a.actividad = evento.fin
           ? { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos }
           : a.actividad?.clase === "escribiendo"
@@ -180,9 +349,9 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
         break;
       }
       asegurarTurno(b, evento.turno, evento.ts);
-      cerrarPensar(b, evento.ts);
-      cerrarReintento(b, evento.ts);
-      b.elementos = escribirTexto(b.elementos, evento.turno, evento.bloque, evento.delta, evento.fin, evento.ts, undefined, "");
+      cerrarPensar(b, c, evento.ts);
+      cerrarReintento(b, c, evento.ts);
+      escribirGlobo(b, c, evento.turno, evento.bloque, evento.delta, evento.fin, evento.ts);
       if (evento.fin) b.ultimoAvance = evento.ts;
       break;
     }
@@ -200,10 +369,10 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
         agente,
       };
       if (agente) {
-        const a = tocarAgente(b, agente, evento.ts);
-        b.pasos[paso.id] = paso;
+        const a = tocarAgente(b, c, agente, evento.ts);
+        ponerPaso(b, c, paso);
         a.pasos += 1;
-        a.elementos = agregarPaso((a.elementos ?? []).slice(), evento.turno, paso.id);
+        a.elementos = agregarPasoEn((a.elementos ?? []).slice(), evento.turno, paso.id);
         a.actividad = {
           verbo: gerundio(evento.clase),
           objeto: evento.objeto ?? (evento.clase === "mcp" || evento.clase === "otro" ? evento.herramienta : undefined),
@@ -217,31 +386,30 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
         break;
       }
       asegurarTurno(b, evento.turno, evento.ts);
-      cerrarPensar(b, evento.ts);
-      cerrarReintento(b, evento.ts);
-      cerrarTextosAbiertos(b);
+      cerrarPensar(b, c, evento.ts);
+      cerrarReintento(b, c, evento.ts);
+      cerrarTextosAbiertos(b, c);
       // Un paso que ya existía (el adaptador lo repite) se actualiza sin duplicarlo en el rastro.
       const previo = b.pasos[paso.id];
-      b.pasos[paso.id] = previo ? { ...previo, ...paso, agentes: previo.agentes, plan: previo.plan } : paso;
-      if (!previo) agregarPaso(b.elementos, evento.turno, paso.id);
+      ponerPaso(b, c, previo ? { ...previo, ...paso, agentes: previo.agentes, plan: previo.plan } : paso);
+      if (!previo) agregarPaso(b, c, evento.turno, paso.id);
       break;
     }
 
     case "paso_fin": {
       const previo = b.pasos[evento.paso];
       if (!previo) break; // sin inicio no se sabe qué fue: se ignora
-      const actualizado: Paso = {
+      ponerPaso(b, c, {
         ...previo,
         fin: evento.ts,
         estado: evento.negado ? "negado" : evento.ok ? "ok" : "error",
         resumen: evento.resumen ?? previo.resumen,
         salida: evento.salida ?? previo.salida,
         diferencia: evento.diferencia ?? previo.diferencia,
-      };
-      b.pasos[evento.paso] = actualizado;
+      });
       const ag = agente ?? previo.agente;
       if (ag) {
-        const a = tocarAgente(b, ag, evento.ts);
+        const a = tocarAgente(b, c, ag, evento.ts);
         if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
           a.actividad = { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos };
         }
@@ -255,15 +423,14 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       b.plan = evento.items;
       asegurarTurno(b, evento.turno, evento.ts);
       const posicion = posicionDelPlan(evento.items);
-      const yaHabia = Object.values(b.pasos).some((p) => p.plan);
-      const info = { total: evento.items.length, posicion, primero: !yaHabia };
+      const info = { total: evento.items.length, posicion, primero: !c.idx.hayPlan };
       // Si TodoWrite llegó como paso, el plan se le cuelga; si no, un paso propio.
-      const candidato = buscarUltimo(b, (p) => p.clase === "plan" && p.turno === evento.turno && !p.plan && !p.agente);
+      const candidato = buscarUltimo(b, c, c.idx.planSinPlan, (p) => p.turno === evento.turno);
       if (candidato) {
-        b.pasos[candidato.id] = { ...candidato, plan: info };
+        ponerPaso(b, c, { ...candidato, plan: info });
       } else {
         const id = `plan:${evento.turno}:${evento.ts}`;
-        b.pasos[id] = {
+        ponerPaso(b, c, {
           id,
           turno: evento.turno,
           herramienta: "TodoWrite",
@@ -273,9 +440,9 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
           estado: "ok",
           especial: "plan",
           plan: info,
-        };
-        cerrarPensar(b, evento.ts);
-        agregarPaso(b.elementos, evento.turno, id);
+        });
+        cerrarPensar(b, c, evento.ts);
+        agregarPaso(b, c, evento.turno, id);
       }
       b.ultimoAvance = evento.ts;
       break;
@@ -283,11 +450,11 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
     case "permiso_pedido": {
       asegurarTurno(b, evento.turno, evento.ts);
-      cerrarPensar(b, evento.ts);
-      cerrarTextosAbiertos(b);
-      if (!b.permisosPendientes.includes(evento.permiso)) b.permisosPendientes.push(evento.permiso);
-      if (!b.elementos.some((e) => e.tipo === "permiso" && e.id === evento.permiso)) {
-        b.elementos.push({
+      cerrarPensar(b, c, evento.ts);
+      cerrarTextosAbiertos(b, c);
+      if (!b.permisosPendientes.includes(evento.permiso)) pendientesPropios(b, c).push(evento.permiso);
+      if (!c.idx.compuertas.has(evento.permiso)) {
+        agregarElemento(b, c, {
           tipo: "permiso",
           id: evento.permiso,
           turno: evento.turno,
@@ -299,28 +466,39 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
         });
       }
       if (agente) {
-        const a = tocarAgente(b, agente, evento.ts);
+        const a = tocarAgente(b, c, agente, evento.ts);
         a.estado = "esperando_permiso";
       }
       break;
     }
 
     case "permiso_resuelto": {
-      b.permisosPendientes = b.permisosPendientes.filter((p) => p !== evento.permiso);
+      if (b.permisosPendientes.includes(evento.permiso)) {
+        b.permisosPendientes = b.permisosPendientes.filter((p) => p !== evento.permiso);
+        c.pendientes = true;
+      }
       let delAgente: IdAgente | undefined;
-      b.elementos = b.elementos.map((e) => {
-        if (e.tipo !== "permiso" || e.id !== evento.permiso) return e;
+      const i = c.idx.compuertas.get(evento.permiso);
+      const e = i === undefined ? undefined : b.elementos[i];
+      if (i !== undefined && e?.tipo === "permiso") {
         delAgente = e.agente;
-        return {
+        cambiarElemento(b, c, i, {
           ...e,
           estado: evento.decision === "permitir" ? "permitido" : "negado",
           por: evento.por,
           resuelto: evento.ts,
-        };
-      });
+        });
+      }
       if (delAgente && b.agentes[delAgente]?.estado === "esperando_permiso") {
-        const a = tocarAgente(b, delAgente, evento.ts);
-        const otro = b.elementos.some((e) => e.tipo === "permiso" && e.agente === delAgente && e.estado === "pendiente");
+        const a = tocarAgente(b, c, delAgente, evento.ts);
+        let otro = false;
+        for (const j of c.idx.compuertas.values()) {
+          const x = b.elementos[j];
+          if (x.tipo === "permiso" && x.agente === delAgente && x.estado === "pendiente") {
+            otro = true;
+            break;
+          }
+        }
         if (!otro) a.estado = "trabajando";
       }
       b.ultimoAvance = evento.ts;
@@ -329,8 +507,8 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
     case "espera_terminal":
       b.esperaTerminal = { desde: evento.ts, detalle: evento.detalle };
-      cerrarTextosAbiertos(b);
-      b.elementos.push({
+      cerrarTextosAbiertos(b, c);
+      agregarElemento(b, c, {
         tipo: "sistema",
         id: `terminal:${evento.ts}:${b.elementos.length}`,
         nivel: "aviso",
@@ -343,6 +521,7 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       break;
 
     case "agente_inicio": {
+      agentesPropios(b, c);
       const previo = b.agentes[evento.agente];
       const a: VistaAgente = {
         ...(previo ?? { id: evento.agente, pasos: 0 }),
@@ -361,13 +540,13 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       if (evento.padre_paso && b.pasos[evento.padre_paso]) {
         const p = b.pasos[evento.padre_paso];
         const lista = p.agentes ?? [];
-        if (!lista.includes(evento.agente)) b.pasos[evento.padre_paso] = { ...p, agentes: [...lista, evento.agente] };
+        if (!lista.includes(evento.agente)) ponerPaso(b, c, { ...p, agentes: [...lista, evento.agente] });
       }
       break;
     }
 
     case "agente_fin": {
-      const a = tocarAgente(b, evento.agente, evento.ts);
+      const a = tocarAgente(b, c, evento.agente, evento.ts);
       a.estado = evento.ok ? "terminado" : "error";
       a.fin = evento.ts;
       a.pasos = evento.pasos ?? a.pasos;
@@ -398,8 +577,8 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       const turno = b.turnoActual ?? "sin-turno";
       const id = b.reintento?.paso ?? `reintento:${turno}:${evento.ts}`;
       const texto = evento.motivo ?? "La API no respondió.";
-      if (!b.pasos[id]) agregarPaso(b.elementos, turno, id);
-      b.pasos[id] = {
+      if (!b.pasos[id]) agregarPaso(b, c, turno, id);
+      ponerPaso(b, c, {
         id,
         turno,
         herramienta: "",
@@ -409,15 +588,15 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
         especial: "reintento",
         texto,
         resumen: `Reintento ${evento.intento}${evento.maximo ? ` de ${evento.maximo}` : ""}`,
-      };
+      });
       b.reintento = { intento: evento.intento, maximo: evento.maximo, aLas: evento.a_las, motivo: evento.motivo, desde: evento.ts, paso: id };
       break;
     }
 
     case "error":
       b.error = { mensaje: evento.mensaje, codigo: evento.codigo, ts: evento.ts };
-      cerrarReintento(b, evento.ts, true);
-      b.elementos.push({
+      cerrarReintento(b, c, evento.ts, true);
+      agregarElemento(b, c, {
         tipo: "sistema",
         id: `error:${evento.ts}:${b.elementos.length}`,
         nivel: "error",
@@ -431,7 +610,7 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
     case "limite_alcanzado":
       if (!b.limite || b.limite.ventana !== evento.ventana) {
         b.limite = { ventana: evento.ventana, vuelve: evento.vuelve, ts: evento.ts };
-        b.elementos.push(sistemaLimite(evento.ventana, evento.vuelve, evento.ts, b.elementos.length));
+        agregarElemento(b, c, sistemaLimite(evento.ventana, evento.vuelve, evento.ts, b.elementos.length));
       }
       break;
 
@@ -440,7 +619,7 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       const lleno = evento.consumo.limites.find((l) => l.usado >= 100);
       if (lleno && !b.limite) {
         b.limite = { ventana: lleno.ventana, vuelve: lleno.reinicia, ts: evento.ts };
-        b.elementos.push(sistemaLimite(lleno.ventana, lleno.reinicia, evento.ts, b.elementos.length));
+        agregarElemento(b, c, sistemaLimite(lleno.ventana, lleno.reinicia, evento.ts, b.elementos.length));
       } else if (b.limite) {
         const mismo = evento.consumo.limites.find((l) => l.ventana === b.limite?.ventana);
         if (mismo && mismo.usado < 100) b.limite = undefined;
@@ -453,20 +632,21 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       const ms = evento.duracion_ms ?? Math.max(0, evento.ts - inicio);
       const interrumpido = evento.motivo === "interrumpido";
       // Lo que quedó en curso se cierra: el razonamiento, los textos, los pasos.
-      for (const p of Object.values(b.pasos)) {
-        if (p.agente || p.estado !== "en_curso") continue;
-        if (p.especial === "pensar") b.pasos[p.id] = { ...p, estado: "ok", fin: evento.ts };
-        else if (p.especial === "reintento") b.pasos[p.id] = { ...p, estado: "error", fin: evento.ts };
-        else if (p.especial === "aviso") b.pasos[p.id] = { ...p, estado: "ok", aviso: p.aviso && { ...p.aviso, estado: "no_visto" } };
+      for (const id of [...c.idx.enCurso]) {
+        const p = b.pasos[id];
+        if (p.agente) continue;
+        if (p.especial === "pensar") ponerPaso(b, c, { ...p, estado: "ok", fin: evento.ts });
+        else if (p.especial === "reintento") ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts });
+        else if (p.especial === "aviso") ponerPaso(b, c, { ...p, estado: "ok", aviso: p.aviso && { ...p.aviso, estado: "no_visto" } });
         else if (p.turno === evento.turno || interrumpido)
-          b.pasos[p.id] = { ...p, estado: "error", fin: evento.ts, cortado: true, paraEnviar: interrumpido && b.paraEnviar };
+          ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts, cortado: true, paraEnviar: interrumpido && b.paraEnviar });
       }
-      cerrarTextosAbiertos(b);
+      cerrarTextosAbiertos(b, c);
       if (evento.motivo === "terminado") {
-        b.elementos.push({ tipo: "marca", id: `fin:${evento.turno}`, texto: `Turno terminado · ${duracion(ms)}`, ts: evento.ts, clase: "fin" });
+        agregarElemento(b, c, { tipo: "marca", id: `fin:${evento.turno}`, texto: `Turno terminado · ${duracion(ms)}`, ts: evento.ts, clase: "fin" });
       } else if (interrumpido) {
         const enviar = b.paraEnviar === true;
-        b.elementos.push({
+        agregarElemento(b, c, {
           tipo: "marca",
           id: `int:${evento.turno}`,
           texto: enviar ? "Interrumpido para enviar tu mensaje" : "Interrumpido por ti",
@@ -485,27 +665,36 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
     }
 
     case "aviso_visto": {
-      const p = Object.values(b.pasos).find((x) => x.aviso?.id === evento.aviso);
-      if (p?.aviso) b.pasos[p.id] = { ...p, estado: "ok", fin: evento.ts, aviso: { ...p.aviso, estado: "visto" } };
+      const id = c.idx.avisos.get(evento.aviso);
+      const p = id === undefined ? undefined : b.pasos[id];
+      if (p?.aviso) ponerPaso(b, c, { ...p, estado: "ok", fin: evento.ts, aviso: { ...p.aviso, estado: "visto" } });
       break;
     }
 
     case "chau":
       b.terminada = evento.ts;
-      cerrarTextosAbiertos(b);
-      for (const p of Object.values(b.pasos)) {
-        if (p.estado === "en_curso") b.pasos[p.id] = { ...p, estado: "error", fin: evento.ts, cortado: true };
+      cerrarTextosAbiertos(b, c);
+      for (const id of [...c.idx.enCurso]) {
+        const p = b.pasos[id];
+        ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts, cortado: true });
       }
       for (const id of b.ordenAgentes) {
         const a = b.agentes[id];
-        if (a.estado === "trabajando" || a.estado === "esperando_permiso") b.agentes[id] = { ...a, estado: "error", fin: evento.ts };
+        if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
+          agentesPropios(b, c);
+          b.agentes[id] = { ...a, estado: "error", fin: evento.ts };
+        }
       }
       b.permisosPendientes = [];
-      b.elementos = b.elementos.map((e) => (e.tipo === "permiso" && e.estado === "pendiente" ? { ...e, estado: "negado", resuelto: evento.ts } : e));
+      c.pendientes = true;
+      for (const i of c.idx.compuertas.values()) {
+        const e = b.elementos[i];
+        if (e.tipo === "permiso" && e.estado === "pendiente") cambiarElemento(b, c, i, { ...e, estado: "negado", resuelto: evento.ts });
+      }
       b.turnoActual = undefined;
       b.esperaTerminal = undefined;
       b.reintento = undefined;
-      b.elementos.push({
+      agregarElemento(b, c, {
         tipo: "sistema",
         id: `chau:${evento.ts}`,
         nivel: "info",
@@ -518,7 +707,7 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
     case "local_aviso": {
       const turno = b.turnoActual ?? "sin-turno";
       const id = `aviso:${evento.aviso}`;
-      b.pasos[id] = {
+      ponerPaso(b, c, {
         id,
         turno,
         herramienta: "",
@@ -528,8 +717,8 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
         especial: "aviso",
         texto: evento.texto,
         aviso: { id: evento.aviso, estado: "pendiente" },
-      };
-      agregarPaso(b.elementos, turno, id);
+      });
+      agregarPaso(b, c, turno, id);
       break;
     }
 
@@ -542,14 +731,9 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
       b.conectada = false;
       b.actividad = { verbo: "Conectando", desde: evento.ts, tono: "quieta", clase: "conectando" };
       break;
-
-    default:
-      // Un evento que esta pestaña no conoce (un adaptador más nuevo): se ignora.
-      return { ...vista, actualizada: (evento as { ts: number }).ts };
   }
 
-  recalcular(b);
-  return b;
+  recalcular(b, c);
 }
 
 /**
@@ -605,13 +789,6 @@ export function reducirMods(mods: VistaMods | undefined, evento: EventoReductor)
   return m;
 }
 
-/** Aplica una lista de eventos en orden. */
-export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReductor[]): VistaSesion {
-  let v = vista;
-  for (const e of eventos) v = reducir(v, e);
-  return v;
-}
-
 // ── Ayudas del reductor ─────────────────────────────────────────────────────
 
 /** Un turno que llega sin `turno_inicio` (una transcripción, un evento perdido) igual abre el turno. */
@@ -626,7 +803,8 @@ function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
 }
 
 /** El agente, copiado para modificarlo (lo crea si llegó un evento suyo antes de su inicio). */
-function tocarAgente(b: Borrador, id: IdAgente, ts: number): VistaAgente {
+function tocarAgente(b: Borrador, c: Ctx, id: IdAgente, ts: number): VistaAgente {
+  agentesPropios(b, c);
   const previo = b.agentes[id];
   const a: VistaAgente = previo
     ? { ...previo }
@@ -636,8 +814,19 @@ function tocarAgente(b: Borrador, id: IdAgente, ts: number): VistaAgente {
   return a;
 }
 
-/** Agrega un paso al rastro del final, o abre uno nuevo si lo último no es un rastro de ese turno. */
-function agregarPaso(lista: Elemento[], turno: IdTurno, paso: IdPaso): Elemento[] {
+/** Agrega un paso al rastro del final de la conversación, o abre uno nuevo si lo último no es un rastro de ese turno. */
+function agregarPaso(b: Borrador, c: Ctx, turno: IdTurno, paso: IdPaso) {
+  const i = b.elementos.length - 1;
+  const ultimo = b.elementos[i];
+  if (ultimo?.tipo === "pasos" && ultimo.turno === turno) {
+    cambiarElemento(b, c, i, { ...ultimo, pasos: [...ultimo.pasos, paso] });
+  } else {
+    agregarElemento(b, c, { tipo: "pasos", id: `r:${paso}`, turno, pasos: [paso] });
+  }
+}
+
+/** Lo mismo sobre una lista suelta (la conversación en vivo de un subagente), que se modifica. */
+function agregarPasoEn(lista: Elemento[], turno: IdTurno, paso: IdPaso): Elemento[] {
   const ultimo = lista[lista.length - 1];
   if (ultimo?.tipo === "pasos" && ultimo.turno === turno) {
     lista[lista.length - 1] = { ...ultimo, pasos: [...ultimo.pasos, paso] };
@@ -647,8 +836,21 @@ function agregarPaso(lista: Elemento[], turno: IdTurno, paso: IdPaso): Elemento[
   return lista;
 }
 
-/** Suma un delta al globo de su bloque (o lo crea). */
-function escribirTexto(
+/** Suma un delta al globo de su bloque en la conversación (o lo crea), sin recorrerla. */
+function escribirGlobo(b: Borrador, c: Ctx, turno: IdTurno, bloque: string, delta: string, fin: boolean | undefined, ts: number) {
+  const id = `ia:${turno}:${bloque}`;
+  const i = c.idx.globos.get(id);
+  const e = i === undefined ? undefined : b.elementos[i];
+  if (i !== undefined && e?.tipo === "ia") {
+    cambiarElemento(b, c, i, { ...e, texto: e.texto + delta, completo: e.completo || fin === true });
+    return;
+  }
+  if (!delta && fin) return; // un cierre de un bloque vacío no dibuja un globo vacío
+  agregarElemento(b, c, { tipo: "ia", id, turno, texto: delta, completo: fin === true, ts, agente: undefined });
+}
+
+/** Suma un delta al globo de su bloque en una lista suelta (la de un subagente), o lo crea. */
+function escribirTextoEn(
   lista: Elemento[],
   turno: IdTurno,
   bloque: string,
@@ -671,27 +873,37 @@ function escribirTexto(
   return [...lista, { tipo: "ia", id, turno, texto: delta, completo: fin === true, ts, agente }];
 }
 
-function cerrarPensar(b: Borrador, ts: number) {
-  for (const p of Object.values(b.pasos)) {
-    if (p.especial === "pensar" && p.estado === "en_curso" && !p.agente) b.pasos[p.id] = { ...p, estado: "ok", fin: ts };
+function cerrarPensar(b: Borrador, c: Ctx, ts: number) {
+  let abiertos: Paso[] | undefined;
+  for (const id of c.idx.enCurso) {
+    const p = b.pasos[id];
+    if (p.especial === "pensar" && !p.agente) (abiertos ??= []).push(p);
   }
+  if (abiertos) for (const p of abiertos) ponerPaso(b, c, { ...p, estado: "ok", fin: ts });
 }
 
-function cerrarReintento(b: Borrador, ts: number, fallo = false) {
+function cerrarReintento(b: Borrador, c: Ctx, ts: number, fallo = false) {
   if (!b.reintento) return;
   const p = b.pasos[b.reintento.paso];
-  if (p) b.pasos[p.id] = { ...p, estado: fallo ? "error" : "ok", fin: ts };
+  if (p) ponerPaso(b, c, { ...p, estado: fallo ? "error" : "ok", fin: ts });
   b.reintento = undefined;
 }
 
 /** Un globo sin `fin` se da por completo cuando la IA pasa a otra cosa. */
-function cerrarTextosAbiertos(b: Borrador) {
-  if (!b.elementos.some((e) => e.tipo === "ia" && !e.completo)) return;
-  b.elementos = b.elementos.map((e) => (e.tipo === "ia" && !e.completo ? { ...e, completo: true } : e));
+function cerrarTextosAbiertos(b: Borrador, c: Ctx) {
+  if (!c.idx.abiertos.size) return;
+  for (const i of [...c.idx.abiertos]) {
+    const e = b.elementos[i];
+    if (e.tipo === "ia") cambiarElemento(b, c, i, { ...e, completo: true });
+  }
 }
 
-function resolverSistemas(b: Borrador, clase: "terminal") {
-  b.elementos = b.elementos.map((e) => (e.tipo === "sistema" && e.clase === clase && !e.resuelto ? { ...e, resuelto: true } : e));
+/** Da por resueltos los mensajes del sistema de esa clase (pasa una vez por espera: no hace falta índice). */
+function resolverSistemas(b: Borrador, c: Ctx, clase: "terminal") {
+  for (let i = 0; i < b.elementos.length; i++) {
+    const e = b.elementos[i];
+    if (e.tipo === "sistema" && e.clase === clase && !e.resuelto) cambiarElemento(b, c, i, { ...e, resuelto: true });
+  }
 }
 
 function sistemaLimite(ventana: string, vuelve: string | undefined, ts: number, n: number): Elemento {
@@ -706,9 +918,14 @@ function sistemaLimite(ventana: string, vuelve: string | undefined, ts: number, 
   };
 }
 
-function buscarUltimo(b: Borrador, cond: (p: Paso) => boolean): Paso | undefined {
+/** El paso de `ids` que cumple `cond` y empezó último (a igual inicio, el que llegó último). */
+function buscarUltimo(b: Borrador, c: Ctx, ids: Iterable<IdPaso>, cond: (p: Paso) => boolean): Paso | undefined {
   let mejor: Paso | undefined;
-  for (const p of Object.values(b.pasos)) if (cond(p) && (!mejor || p.inicio >= mejor.inicio)) mejor = p;
+  for (const id of ids) {
+    const p = b.pasos[id];
+    if (!p || !cond(p)) continue;
+    if (!mejor || p.inicio > mejor.inicio || (p.inicio === mejor.inicio && (c.idx.orden.get(p.id) ?? 0) > (c.idx.orden.get(mejor.id) ?? 0))) mejor = p;
+  }
   return mejor;
 }
 
@@ -729,7 +946,7 @@ const msDe = (iso: string | undefined): number | undefined => {
  * orden es la prioridad: lo que pide al usuario primero, después lo que está
  * pasando, y al final la quietud.
  */
-function recalcular(b: Borrador) {
+function recalcular(b: Borrador, c: Ctx) {
   const fijar = (estado: VistaSesion["estado"], a: Actividad) => {
     b.estado = estado;
     // La misma actividad conserva su identidad (no hace falta redibujar la línea).
@@ -770,7 +987,8 @@ function recalcular(b: Borrador) {
   }
   const pendiente = b.permisosPendientes[0];
   if (pendiente) {
-    const el = b.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente);
+    const i = c.idx.compuertas.get(pendiente);
+    const el = i === undefined ? undefined : b.elementos[i];
     if (el && el.tipo === "permiso") {
       fijar("esperando_permiso", {
         verbo: "Esperando tu permiso",
@@ -833,7 +1051,7 @@ function recalcular(b: Borrador) {
     return;
   }
   if (b.turnoActual) {
-    const enCurso = buscarUltimo(b, (p) => p.estado === "en_curso" && !p.agente && p.especial !== "aviso" && p.especial !== "reintento");
+    const enCurso = buscarUltimo(b, c, c.idx.enCurso, (p) => !p.agente && p.especial !== "aviso" && p.especial !== "reintento");
     if (enCurso && enCurso.especial === "pensar") {
       fijar("pensando", { verbo: "Pensando", desde: enCurso.inicio, tono: "normal", clase: "pensando", destino: { tipo: "paso", id: enCurso.id } });
       return;
@@ -850,7 +1068,9 @@ function recalcular(b: Borrador) {
       });
       return;
     }
-    const escribiendo = [...b.elementos].reverse().find((e) => e.tipo === "ia" && !e.completo);
+    let ultimoAbierto = -1;
+    for (const i of c.idx.abiertos) if (i > ultimoAbierto) ultimoAbierto = i;
+    const escribiendo = ultimoAbierto >= 0 ? b.elementos[ultimoAbierto] : undefined;
     if (escribiendo && escribiendo.tipo === "ia") {
       fijar("escribiendo", { verbo: "Escribiendo la respuesta", desde: escribiendo.ts, tono: "normal", clase: "escribiendo" });
       return;
