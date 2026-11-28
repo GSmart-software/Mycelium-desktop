@@ -1,0 +1,196 @@
+/**
+ * El protocolo de sesiones de IA de Mycelium (`FUN-XL-06`).
+ *
+ * Es el idioma común entre la pestaña de conversación y **cualquier** servicio de
+ * IA ([[La IA de Mycelium no depende de un solo servicio]]): la pestaña solo
+ * entiende esto, y un **adaptador** por servicio traduce en los dos sentidos. Para
+ * Claude Code el adaptador es el mod que Mycelium instala en el vault
+ * (`.claude/skills/mycelium-panel/`): corre dentro de Claude Code y manda estos
+ * eventos, no «lo que Claude le da».
+ *
+ * Reglas del contrato:
+ * - **Versionado**: `PROTOCOLO_VERSION`. Un campo nuevo opcional no sube la mayor;
+ *   quitar o cambiar el sentido de uno, sí. Lo desconocido se ignora (un adaptador
+ *   más nuevo no rompe una pestaña más vieja).
+ * - **Capacidades**: el adaptador declara qué sabe hacer en `hola`; la pestaña
+ *   monta solo los bloques cuya capacidad está.
+ * - **Observar es gratis**: todo lo que viaja aquí son eventos que ya ocurren en
+ *   la sesión; ninguno lo escribe el modelo ni cuesta tokens.
+ * - **Rutas** relativas al vault con `/` cuando el objeto es del vault; absolutas
+ *   si no lo es (la pestaña decide si es un `[[enlace]]`).
+ * - **Horas** en milisegundos desde la época (`Date.now()`).
+ *
+ * Solo tipos: no importa nada ni tiene efectos.
+ */
+
+export const PROTOCOLO_VERSION = "1.0.0";
+
+/** Lo que un adaptador puede declarar (spec § 4.0). */
+export type Capacidad =
+  | "conversacion" // mensajes de las dos partes, con streaming
+  | "herramientas" // pasos del proceso (tool.call)
+  | "cambios" // diferencias de las ediciones
+  | "estado" // estado de la sesión (quieta, trabajando…)
+  | "consumo" // contexto, límites, tokens, costo
+  | "permisos" // pedir y responder permisos desde la pestaña
+  | "escribir" // enviar mensajes
+  | "interrumpir" // cortar el turno
+  | "avisar" // inyectar un aviso en el turno sin cortarlo (a confirmar)
+  | "modelo" // ver y cambiar el modelo
+  | "comandos" // listar y correr comandos `/`
+  | "tareas" // el plan nativo (TodoWrite)
+  | "agentes" // subagentes
+  | "sesiones" // listar sesiones anteriores y retomarlas
+  | "avisos"; // reintentos, errores, límites
+
+/** Identificadores. */
+export type IdSesion = string;
+export type IdTurno = string;
+export type IdPaso = string; // una herramienta (tool_use id)
+export type IdAgente = string;
+export type IdPermiso = string;
+
+/** Qué clase de herramienta es un paso: decide el nodo y el verbo (spec § 4.2). */
+export type ClasePaso =
+  | "leer"
+  | "buscar"
+  | "editar" // Edit, MultiEdit
+  | "escribir" // Write (crear o reemplazar)
+  | "ejecutar" // Bash
+  | "web" // WebFetch, WebSearch
+  | "plan" // TodoWrite
+  | "agente" // lanzar un subagente (Task/Agent)
+  | "mcp" // herramienta de un servidor MCP
+  | "otro";
+
+/** Una diferencia de una edición, ya calculada por el adaptador. */
+export type Diferencia = {
+  ruta: string;
+  /** Líneas con su marca; `numero` es el de la línea en el archivo nuevo (o viejo si se quitó). */
+  lineas: { tipo: "+" | "-" | " "; texto: string; numero?: number }[];
+  agregadas: number;
+  quitadas: number;
+};
+
+export type ItemPlan = { texto: string; estado: "pendiente" | "en_curso" | "hecho"; forma_activa?: string };
+
+export type LimiteUso = {
+  /** `cinco_horas`, `semana` u otro que informe el servicio (se muestra con su nombre). */
+  ventana: "cinco_horas" | "semana" | string;
+  /** 0–100, puede pasar de 100. */
+  usado: number;
+  /** ISO 8601. */
+  reinicia?: string;
+};
+
+export type Consumo = {
+  /** Porcentaje del contexto usado, 0–100. */
+  contexto?: number;
+  tokens?: number;
+  /** Costo estimado en dólares (no es la factura). */
+  costo_usd?: number;
+  /** Vacío hasta la primera respuesta del servicio. */
+  limites: LimiteUso[];
+};
+
+export type ComandoDisponible = {
+  nombre: string; // sin la barra
+  descripcion?: string;
+  origen: "servicio" | "skill" | "plugin" | "propio";
+  argumentos?: string;
+};
+
+export type ModeloDisponible = { id: string; nombre: string; descripcion?: string };
+
+/** Lo que pide un permiso, para mostrarlo en la compuerta (spec § 4.5). */
+export type PedidoPermiso = {
+  herramienta: string;
+  clase: ClasePaso;
+  /** Una línea legible: el comando, la ruta, la URL. */
+  resumen: string;
+  /** Si es una edición, la diferencia propuesta. */
+  diferencia?: Diferencia;
+  entrada?: unknown;
+};
+
+// ── Adaptador → Mycelium ─────────────────────────────────────────────────────
+
+type Base = { sesion: IdSesion; ts: number };
+
+export type EventoSesion =
+  /** Primer evento de una conexión. */
+  | (Base & {
+      tipo: "hola";
+      protocolo: string;
+      servicio: string; // "claude-code"
+      version_servicio?: string;
+      version_adaptador: string;
+      capacidades: Capacidad[];
+      cwd?: string;
+      modelo?: string;
+      titulo?: string;
+    })
+  | (Base & { tipo: "titulo"; titulo: string })
+  | (Base & { tipo: "modelo"; modelo: string; disponibles?: ModeloDisponible[] })
+  | (Base & { tipo: "comandos"; comandos: ComandoDisponible[] })
+  /** El usuario (o la pestaña) mandó un mensaje; abre un turno. */
+  | (Base & { tipo: "mensaje_usuario"; turno: IdTurno; texto: string; adjuntos?: string[] })
+  | (Base & { tipo: "turno_inicio"; turno: IdTurno; agente?: IdAgente })
+  /** Texto de la IA: `delta` va sumando; `fin` cierra ese bloque de texto (un globo). */
+  | (Base & { tipo: "texto"; turno: IdTurno; bloque: string; delta: string; fin?: boolean; agente?: IdAgente })
+  | (Base & { tipo: "pensando"; turno: IdTurno; agente?: IdAgente })
+  | (Base & {
+      tipo: "paso_inicio";
+      turno: IdTurno;
+      paso: IdPaso;
+      herramienta: string;
+      clase: ClasePaso;
+      /** Ruta o patrón sobre el que actúa, el comando, la URL. */
+      objeto?: string;
+      entrada?: unknown;
+      agente?: IdAgente;
+    })
+  | (Base & {
+      tipo: "paso_fin";
+      turno: IdTurno;
+      paso: IdPaso;
+      ok: boolean;
+      /** Resumen corto del resultado: «salió con 0», «12 coincidencias». */
+      resumen?: string;
+      salida?: string; // recortada por el adaptador
+      diferencia?: Diferencia;
+      negado?: boolean;
+      agente?: IdAgente;
+    })
+  | (Base & { tipo: "plan"; turno: IdTurno; items: ItemPlan[] })
+  | (Base & { tipo: "permiso_pedido"; turno: IdTurno; permiso: IdPermiso; paso?: IdPaso; pedido: PedidoPermiso; agente?: IdAgente })
+  | (Base & { tipo: "permiso_resuelto"; permiso: IdPermiso; decision: "permitir" | "negar"; por: "usuario" | "regla" | "terminal" })
+  /** Claude espera algo que no pasa por los hooks: se responde en la terminal cruda. */
+  | (Base & { tipo: "espera_terminal"; detalle?: string })
+  | (Base & { tipo: "agente_inicio"; agente: IdAgente; padre_paso?: IdPaso; tipo_agente: string; tarea: string; transcripcion?: string })
+  | (Base & { tipo: "agente_fin"; agente: IdAgente; ok: boolean; pasos?: number; duracion_ms?: number })
+  | (Base & { tipo: "reintento"; intento: number; maximo?: number; a_las?: number; motivo?: string })
+  | (Base & { tipo: "error"; mensaje: string; codigo?: string })
+  | (Base & { tipo: "limite_alcanzado"; ventana: string; vuelve?: string })
+  | (Base & { tipo: "consumo"; consumo: Consumo })
+  | (Base & { tipo: "turno_fin"; turno: IdTurno; motivo: "terminado" | "interrumpido" | "error"; duracion_ms?: number })
+  | (Base & { tipo: "aviso_visto"; aviso: string })
+  | (Base & { tipo: "chau"; motivo?: string });
+
+export type TipoEvento = EventoSesion["tipo"];
+
+// ── Mycelium → adaptador ─────────────────────────────────────────────────────
+
+export type OrdenSesion =
+  | { orden: "enviar"; id: string; texto: string; adjuntos?: string[] }
+  | { orden: "interrumpir"; id: string }
+  /** Cortar el turno y, con la sesión quieta, enviar (spec § 4.9). */
+  | { orden: "enviar_ahora"; id: string; texto: string; adjuntos?: string[] }
+  | { orden: "avisar"; id: string; aviso: string; texto: string }
+  | { orden: "responder_permiso"; id: string; permiso: IdPermiso; decision: "permitir" | "negar"; siempre?: boolean; motivo?: string }
+  | { orden: "comando"; id: string; nombre: string; argumentos?: string }
+  | { orden: "pedir_comandos"; id: string }
+  | { orden: "pedir_consumo"; id: string };
+
+/** Respuesta del adaptador a una orden (por el mismo canal de eventos). */
+export type RespuestaOrden = { orden_id: string; ok: boolean; error?: string };

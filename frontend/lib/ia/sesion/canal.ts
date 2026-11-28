@@ -1,0 +1,51 @@
+/**
+ * El canal entre un adaptador y Mycelium (`FUN-XL-06`). Solo constantes y tipos:
+ * lo implementan `src-tauri/src/panel_claude/` (el lado de Mycelium) y el mod
+ * `src-tauri/recursos/mod-claude/` (el adaptador de Claude Code).
+ *
+ * ## Cómo arranca una sesión
+ *
+ * Mycelium lanza Claude Code **normal**, en un PTY oculto con cwd en el vault:
+ *
+ *   claude --session-id <uuid> --plugin-dir <recursos>/mod-claude [--resume <uuid>]
+ *
+ * con estas variables de entorno (`ENTORNO`): la URL del servidor local, un token
+ * por sesión y el id. El mod **solo se activa si están las tres**: en una consola
+ * cualquiera no hace nada. El mod va dentro de la app, no en el vault: no hay que
+ * instalar nada ni puede quedar viejo respecto de Mycelium.
+ *
+ * ## El servidor (Rust)
+ *
+ * HTTP/1.1 en `127.0.0.1`, puerto efímero, uno para toda la app. Cada pedido
+ * lleva `Authorization: Bearer <token>`; el token identifica la sesión (y su
+ * ventana). Sin token válido: 401 y nada más. Cuerpos JSON, tope `TOPE_CUERPO`.
+ *
+ * | Ruta | Método | Cuerpo | Respuesta |
+ * |---|---|---|---|
+ * | `/eventos` | POST | `EventoSesion[]` (en lote, en orden) | 204 |
+ * | `/ordenes?espera=<ms>` | GET | — | `OrdenSesion[]`: espera hasta `espera` (máx. `ESPERA_MAX_MS`) a que haya alguna; vacío si no hubo |
+ * | `/respuestas` | POST | `RespuestaOrden[]` | 204 |
+ *
+ * Rust no interpreta los eventos: los reemite a la ventana dueña de la sesión
+ * como el evento Tauri `EVENTO_TAURI` con `{ sesion, eventos }`, y además los
+ * agrega al registro de la sesión (`<datos de la app>/panel-claude/<uuid>.jsonl`)
+ * para poder redibujarla al reabrir la pestaña o reiniciar la app.
+ */
+
+export const ENTORNO = {
+  url: "MYCELIUM_PANEL_URL",
+  token: "MYCELIUM_PANEL_TOKEN",
+  sesion: "MYCELIUM_PANEL_SESION",
+  /** Ruta absoluta del vault, para que el mod relativice las rutas. */
+  vault: "MYCELIUM_PANEL_VAULT",
+} as const;
+
+export const RUTAS = { eventos: "/eventos", ordenes: "/ordenes", respuestas: "/respuestas" } as const;
+
+export const ESPERA_MAX_MS = 25_000;
+export const TOPE_CUERPO = 4 * 1024 * 1024;
+
+/** Evento Tauri con el que llegan los eventos a la ventana: `{ sesion, eventos: EventoSesion[] }`. */
+export const EVENTO_TAURI = "panel-claude-eventos";
+/** Evento Tauri cuando el proceso de una sesión termina: `{ sesion, codigo }`. */
+export const EVENTO_TAURI_FIN = "panel-claude-fin";
