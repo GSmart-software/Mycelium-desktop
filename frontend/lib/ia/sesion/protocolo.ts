@@ -41,7 +41,8 @@ export type Capacidad =
   | "tareas" // el plan nativo (TodoWrite)
   | "agentes" // subagentes
   | "sesiones" // listar sesiones anteriores y retomarlas
-  | "avisos"; // reintentos, errores, límites
+  | "avisos" // reintentos, errores, límites
+  | "mods"; // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod` (prueba de FUN-XL-06)
 
 /** Identificadores. */
 export type IdSesion = string;
@@ -116,6 +117,15 @@ export type PedidoPermiso = {
 // ── Adaptador → Mycelium ─────────────────────────────────────────────────────
 
 type Base = { sesion: IdSesion; ts: number };
+
+/**
+ * Un nodo del árbol de dibujo de un mod (el `RenderElement` de Claude Code, como
+ * dato): `Box`, `Text`, `Button`… con sus props e hijos, y en un botón de quién
+ * es. `engine` marca el lugar de lo que dibuja el propio motor: se ignora.
+ */
+export type ArbolMod =
+  | string
+  | { type: string; props?: Record<string, unknown>; children?: ArbolMod[]; press?: { mod: string }; ref?: number };
 
 export type EventoSesion =
   /** Primer evento de una conexión. */
@@ -192,6 +202,26 @@ export type EventoSesion =
   | (Base & { tipo: "consumo"; consumo: Consumo })
   | (Base & { tipo: "turno_fin"; turno: IdTurno; motivo: "terminado" | "interrumpido" | "error"; duracion_ms?: number })
   | (Base & { tipo: "aviso_visto"; aviso: string })
+  /**
+   * Lo que dibujan los otros mods del servicio, como árbol de datos (capacidad
+   * `mods`; prueba de factibilidad). `banda`: la franja sobre el prompt, una
+   * fila por mod; `panel`: el panel de un mod que está a la vista. Sale solo
+   * cuando el dibujo cambió. Los botones llevan `press.mod` y su `props.key`.
+   */
+  | (Base & {
+      tipo: "ui_mod";
+      sitio: "banda" | "panel";
+      superficie: string;
+      vista?: { columns: number; rows: number; isFullscreen?: boolean };
+      columnas?: number;
+      filas?: { mod: string; arbol: ArbolMod }[];
+      trabajando?: boolean;
+      plegada?: boolean;
+      panel?: string;
+      mod?: string;
+      arbol?: ArbolMod;
+      ubicacion?: string;
+    })
   | (Base & { tipo: "chau"; motivo?: string });
 
 export type TipoEvento = EventoSesion["tipo"];
