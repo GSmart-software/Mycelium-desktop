@@ -14,7 +14,7 @@ import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } fro
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
-import { enBloques, claveDe, turnoIgual } from "./bloques";
+import { enBloques, claveDe, turnoIgual, type Bloque } from "./bloques";
 import s from "./Conversacion.module.css";
 
 export type AccionesHilo = {
