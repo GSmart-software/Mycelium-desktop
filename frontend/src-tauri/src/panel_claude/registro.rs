@@ -82,9 +82,11 @@ pub fn agregar(dir: &Path, sesion: &str, eventos: &[Value]) -> std::io::Result<(
 
 /// Si un evento va al registro. `ui_mod` (lo que dibujan los otros mods) no:
 /// es el presente, llega cada segundo mientras la pestaña lo mira y el
-/// adaptador lo vuelve a mandar entero al suscribirse.
+/// adaptador lo vuelve a mandar entero al suscribirse. Tampoco las pulsaciones
+/// de sus botones (`mods_pulsar_*`): no son algo que pasó en la conversación.
 pub fn se_registra(e: &Value) -> bool {
-    e.get("tipo").and_then(Value::as_str) != Some("ui_mod")
+    let tipo = e.get("tipo").and_then(Value::as_str).unwrap_or("");
+    tipo != "ui_mod" && !tipo.starts_with("mods_pulsar_")
 }
 
 /// Los eventos registrados de una sesión. Una línea rota (un corte a mitad de
@@ -141,6 +143,8 @@ mod tests {
         agregar(&d, "s", &[json!({"tipo":"chau"}), json!({"tipo":"ui_mod","sitio":"banda"})]).unwrap();
         // Lo que dibujan los mods no se registra.
         agregar(&d, "s", &[json!({"tipo":"ui_mod","sitio":"panel"})]).unwrap();
+        // Ni las pulsaciones de sus botones.
+        agregar(&d, "s", &[json!({"tipo":"mods_pulsar_fin","pulsar":"p","ok":true})]).unwrap();
         // Una línea cortada no rompe la lectura.
         std::fs::OpenOptions::new().append(true).open(ruta_registro(&d, "s")).unwrap().write_all(b"{\"tipo\":").unwrap();
         let ev = leer(&d, "s").unwrap();

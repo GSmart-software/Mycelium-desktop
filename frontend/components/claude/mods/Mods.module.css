@@ -42,7 +42,7 @@
   display: inline;
 }
 
-/* Un `Button`: se ve como botón, pero se pulsa en la terminal (por ahora). */
+/* Un `Button`: se pulsa desde aquí si la sesión sabe hacerlo (`mods_pulsar`). */
 .boton {
   display: inline-flex;
   align-items: baseline;
@@ -70,8 +70,23 @@
   cursor: default;
 }
 
-.boton:not(:disabled):hover {
+.boton:not(:disabled):not([aria-disabled='true']):hover {
   background: var(--mic-bg-hover);
+}
+
+.boton:not(:disabled) {
+  cursor: pointer;
+}
+
+.boton[aria-disabled='true'] {
+  cursor: default;
+}
+
+/* El que se está pulsando: marcado y quieto (nada animado), hasta que el mod responde. */
+.boton[data-pulsando] {
+  background: var(--mic-bg-hover);
+  border-color: var(--mic-accent);
+  border-style: dashed;
 }
 
 .boton:focus-visible {
@@ -392,4 +407,45 @@
   padding: 0 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--mic-text-primary) 8%, transparent);
+}
+
+/* ── El aviso de una pulsación que no llegó (se va solo, o con la ×) ── */
+
+.avisoPulsar {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 10px 4px 12px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--mic-text-primary);
+  background: var(--mic-bg-hover);
+  border-left: 2px solid var(--mic-accent);
+}
+
+.avisoPulsar > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.avisoCerrar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--mic-radius-sm);
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+.avisoCerrar:hover {
+  background: var(--mic-bg-surface);
+  color: var(--mic-text-primary);
+}
+
+.avisoCerrar:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
 }

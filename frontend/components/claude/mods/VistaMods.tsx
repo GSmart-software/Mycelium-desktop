@@ -9,8 +9,9 @@
  *   lo abrió, si el adaptador lo vio, o el único del mod). Si no hay un comando
  *   claro, se explica.
  * - Se suscribe a los mods mientras está montada (es decir, a la vista).
- * - Solo lectura: los botones se pulsan en la terminal cruda por ahora. Sin
- *   región viva: se redibuja cada pocos segundos.
+ * - Los botones del panel **a la vista** se pulsan desde aquí si la sesión sabe
+ *   hacerlo (`mods_pulsar`); los de los demás, no (la terminal no los dibuja):
+ *   primero hay que abrirlo. Sin región viva: se redibuja cada pocos segundos.
  */
 import { PanelRightClose, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -18,8 +19,10 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { PanelMod } from "@/lib/ia/sesion/modelo";
 import { horaCorta } from "@/lib/ia/sesion/formato";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePulsarMods } from "@/stores/pulsarModsStore";
 import { comoAbrir, textoComando } from "./abrir";
-import { DibujoMod } from "./DibujoMod";
+import { AvisoPulsar, usePulsarEnSesion } from "./AvisoPulsar";
+import { DibujoMod, type PulsarMod } from "./DibujoMod";
 import s from "./Mods.module.css";
 
 export type PropsVistaMods = {
@@ -36,6 +39,7 @@ export default function VistaMods({ sesion, selector, onPlegar, cajon, onCerrar 
   const viva = usePanelClaude((x) => x.sesiones[sesion]?.estado !== "terminada");
 
   useEffect(() => usePanelClaude.getState().suscribirMods(sesion, "vista"), [sesion]);
+  const onPulsar = usePulsarEnSesion(sesion);
 
   const paneles = mods?.paneles ?? [];
   return (
@@ -60,9 +64,11 @@ export default function VistaMods({ sesion, selector, onPlegar, cajon, onCerrar 
         )}
       </div>
       <p className={s.memo}>
-        Lo que tus mods dibujan en la terminal de Claude. Solo lectura: sus botones se pulsan en la terminal cruda por
-        ahora.
+        {onPulsar
+          ? "Lo que tus mods dibujan en la terminal de Claude. Los botones del panel a la vista se pulsan desde aquí."
+          : "Lo que tus mods dibujan en la terminal de Claude. Sus botones se pulsan en la terminal cruda."}
       </p>
+      <AvisoPulsar sesion={sesion} sitio="panel" />
       <div className={s.cuerpo}>
         {paneles.length === 0 ? (
           <p className={s.vacio}>
@@ -70,15 +76,16 @@ export default function VistaMods({ sesion, selector, onPlegar, cajon, onCerrar 
             aparece aquí.
           </p>
         ) : (
-          paneles.map((p) => <PanelDeMod key={p.id} sesion={sesion} panel={p} viva={viva} />)
+          paneles.map((p) => <PanelDeMod key={p.id} sesion={sesion} panel={p} viva={viva} onPulsar={onPulsar} />)
         )}
       </div>
     </aside>
   );
 }
 
-function PanelDeMod({ sesion, panel, viva }: { sesion: IdSesion; panel: PanelMod; viva: boolean }) {
+function PanelDeMod({ sesion, panel, viva, onPulsar }: { sesion: IdSesion; panel: PanelMod; viva: boolean; onPulsar?: PulsarMod }) {
   const comandos = usePanelClaude((x) => x.sesiones[sesion]?.comandos);
+  const pulsando = usePulsarMods((x) => x.pulsando[sesion]);
   const [abriendo, setAbriendo] = useState(false);
   useEffect(() => {
     if (panel.aLaVista) setAbriendo(false);
@@ -120,7 +127,16 @@ function PanelDeMod({ sesion, panel, viva }: { sesion: IdSesion; panel: PanelMod
       </div>
       {panel.arbol !== undefined && (
         <div className={s.lienzo}>
-          <DibujoMod arbol={panel.arbol} mod={panel.mod} sitio="panel" panel={panel.id} />
+          <DibujoMod
+            arbol={panel.arbol}
+            mod={panel.mod}
+            sitio="panel"
+            panel={panel.id}
+            // Solo el panel a la vista se dibuja en la terminal: el resto no se puede pulsar.
+            onPulsar={panel.aLaVista && viva ? onPulsar : undefined}
+            motivo={onPulsar && !panel.aLaVista ? "Ábrelo para pulsar sus botones" : undefined}
+            pulsando={pulsando ? (pulsando.sitio === "panel" && pulsando.panel === panel.id ? pulsando.boton : "") : undefined}
+          />
         </div>
       )}
       {!panel.aLaVista && viva && como.tipo === "varios" && (

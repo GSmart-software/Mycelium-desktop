@@ -298,7 +298,9 @@ export const usePanelClaude = create<Estado>()((set, get) => {
           return nuevos === previos || !nuevos ? s : { mods: { ...s.mods, [sesion]: nuevos } };
         });
       }
-      const resto = deMods.length ? eventos.filter((e) => e.tipo !== "ui_mod") : eventos;
+      // Las pulsaciones de sus botones (`mods_pulsar_*`) las sigue `pulsarModsStore`.
+      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_");
+      const resto = eventos.some(aparte) ? eventos.filter((e) => !aparte(e)) : eventos;
       if (resto.length) cambiarVista(sesion, (v) => resto.reduce<VistaSesion>((x, e) => reducir(x, e), v));
       // Un adaptador que vuelve a saludar (retomar) no sabe que alguien miraba.
       if (miranMods.get(sesion)?.size && resto.some((e) => e.tipo === "hola")) {

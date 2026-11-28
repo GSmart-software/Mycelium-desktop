@@ -42,7 +42,8 @@ export type Capacidad =
   | "agentes" // subagentes
   | "sesiones" // listar sesiones anteriores y retomarlas
   | "avisos" // reintentos, errores, límites
-  | "mods"; // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod`; se pide con `mods_suscribir`
+  | "mods" // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod`; se pide con `mods_suscribir`
+  | "mods_pulsar"; // pulsar los botones de esos mods desde la pestaña (`mods_pulsar`); sin ella, se dibujan deshabilitados
 
 /** Identificadores. */
 export type IdSesion = string;
@@ -244,6 +245,26 @@ export type EventoSesion =
       cerrado?: boolean;
       comando?: { nombre: string; argumentos?: string };
     })
+  /**
+   * Pulsar un botón de otro mod (orden `mods_pulsar`, capacidad `mods_pulsar`).
+   * El adaptador le prestó al `Button` la acción del motor `accion` y ya se
+   * dibujó armado: Mycelium (Rust) escribe en la terminal el atajo que la
+   * persona tiene para esa acción, si está en su lista cerrada
+   * (`panel_claude/pulsar.rs`); si no, le manda `mods_pulsar_cancelar`.
+   * `acorde` es el que el adaptador conoció al arrancar (informativo).
+   * Lo consume Rust; la pestaña lo ignora.
+   */
+  | (Base & { tipo: "mods_pulsar_listo"; pulsar: string; accion: string; acorde?: string })
+  /**
+   * Cómo terminó una pulsación (`pulsar` = el `id` de la orden). `error`:
+   * `no_esta` (el botón no se dibujó en ese sitio), `sin_acuse` (se armó pero
+   * el atajo no llegó: un diálogo abierto en la terminal), `sin_atajo` (la
+   * persona dejó la acción sin un atajo que Mycelium sepa escribir), `fallo: …`
+   * (el dibujo ya era otro), u otro texto.
+   */
+  | (Base & { tipo: "mods_pulsar_fin"; pulsar: string; ok: boolean; error?: string })
+  /** El atajo cayó en otro botón armado antes: no corrió, y la pulsación sigue en pie. */
+  | (Base & { tipo: "mods_pulsar_desvio"; pulsar: string; mod: string; elemento: string })
   | (Base & { tipo: "chau"; motivo?: string });
 
 export type TipoEvento = EventoSesion["tipo"];
@@ -274,11 +295,18 @@ export type OrdenSesion =
   | { orden: "mods_suscribir"; id: string; activo: boolean }
   /**
    * Pulsar el botón `boton` (la `key` del `Button`) del mod `mod`, en la franja
-   * o en un panel (`panel`: su id). **Solo contrato**: el adaptador todavía no
-   * sabe hacerlo (Claude Code no tiene una forma de pulsar el botón de otro mod)
-   * y responde `ok: false`; los botones se pulsan en la terminal cruda.
+   * o en un panel (`panel`: su id; solo el que está a la vista). Solo con la
+   * capacidad `mods_pulsar`. Una a la vez. La respuesta dice si se armó
+   * (`ocupado`: hay otra en curso; `no_a_la_vista`: ese panel no se dibuja
+   * ahora; `sin_atajo`); el resultado llega en `mods_pulsar_fin` con
+   * `pulsar` = `id`, en unos 0,3–0,5 s (o 3 s, con `no_esta` / `sin_acuse`).
    */
   | { orden: "mods_pulsar"; id: string; mod: string; sitio: "banda" | "panel"; panel?: string; boton: string }
+  /**
+   * La manda **Rust**, no la pestaña: no pudo escribir el atajo de la pulsación
+   * `pulsar` (`error`: `sin_atajo`). El adaptador la termina con ese error.
+   */
+  | { orden: "mods_pulsar_cancelar"; id: string; pulsar: string; error?: string }
   | { orden: "pedir_consumo"; id: string };
 
 /** Respuesta del adaptador a una orden (por el mismo canal de eventos). */

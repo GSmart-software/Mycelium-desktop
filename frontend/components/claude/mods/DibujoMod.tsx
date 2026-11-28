@@ -4,9 +4,11 @@
  * árbol que llega del adaptador, traducido por `traducir.ts`, como React.
  *
  * - En fuente monoespaciada: las medidas de un mod son columnas de terminal.
- * - **Solo lectura** por ahora: un botón se dibuja deshabilitado, con «Se pulsa
- *   en la terminal cruda por ahora». Si llega `onPulsar` (cuando haya forma de
- *   pulsar el botón de otro mod, la orden `mods_pulsar`), se habilita.
+ * - **Botones**: con `onPulsar` (la sesión sabe pulsarlos, capacidad
+ *   `mods_pulsar`) se habilitan y un clic manda `mods_pulsar`. El que se está
+ *   pulsando (`pulsando`, su clave) queda marcado, sin animación, y mientras
+ *   tanto ningún otro responde (una pulsación a la vez). Sin `onPulsar`, se
+ *   dibujan deshabilitados, con `motivo` (o «Se pulsa en la terminal cruda»).
  * - Lo que la pestaña no sabe mostrar (`Client`, `Raster`…) deja un aviso
  *   discreto en su lugar, una sola vez por dibujo.
  */
@@ -18,9 +20,9 @@ import s from "./Mods.module.css";
 export type PulsarMod = (mod: string, sitio: "banda" | "panel", boton: string, panel?: string) => void;
 
 export const AVISO_DESCONOCIDO = "Este mod dibuja algo que Mycelium todavía no sabe mostrar";
-export const TITULO_BOTON = "Se pulsa en la terminal cruda por ahora";
+export const TITULO_BOTON = "Se pulsa en la terminal cruda";
 
-type Contexto = { sitio: "banda" | "panel"; panel?: string; onPulsar?: PulsarMod };
+type Contexto = { sitio: "banda" | "panel"; panel?: string; onPulsar?: PulsarMod; pulsando?: string; motivo?: string };
 
 function dibujar(nodos: NodoDibujo[], ctx: Contexto): ReactNode[] {
   return nodos.map((n, i) => {
@@ -40,8 +42,10 @@ function dibujar(nodos: NodoDibujo[], ctx: Contexto): ReactNode[] {
           </span>
         );
       case "boton": {
-        const pulsar = ctx.onPulsar;
+        const pulsar = n.clave ? ctx.onPulsar : undefined;
         const atajo = n.atajo ? ` (en la terminal, tecla ${n.atajo})` : "";
+        const esEste = ctx.pulsando !== undefined && ctx.pulsando === n.clave;
+        const espera = ctx.pulsando !== undefined;
         return (
           <button
             key={i}
@@ -49,9 +53,12 @@ function dibujar(nodos: NodoDibujo[], ctx: Contexto): ReactNode[] {
             className={n.plano ? `${s.boton} ${s.plano}` : s.boton}
             style={n.estilo as CSSProperties}
             disabled={!pulsar}
-            title={pulsar ? n.etiqueta : `${TITULO_BOTON}${atajo}`}
+            aria-disabled={pulsar && espera ? true : undefined}
+            aria-busy={esEste || undefined}
+            data-pulsando={esEste ? "" : undefined}
+            title={pulsar ? (esEste ? "Pulsando…" : n.etiqueta || undefined) : (ctx.motivo ?? `${TITULO_BOTON}${atajo}`)}
             aria-label={n.etiqueta || undefined}
-            onClick={pulsar ? () => pulsar(n.mod, ctx.sitio, n.clave, ctx.panel) : undefined}
+            onClick={pulsar && !espera ? () => pulsar(n.mod, ctx.sitio, n.clave, ctx.panel) : undefined}
           >
             {dibujar(n.hijos, ctx)}
           </button>
@@ -81,16 +88,23 @@ export type PropsDibujoMod = {
   sitio: "banda" | "panel";
   panel?: string;
   onPulsar?: PulsarMod;
+  /**
+   * Con una pulsación en curso en la sesión: la clave del botón, si es de este
+   * dibujo, o `""` si es de otro. `undefined`: ninguna en curso.
+   */
+  pulsando?: string;
+  /** Por qué los botones no se pueden pulsar desde aquí (sin `onPulsar`). */
+  motivo?: string;
   className?: string;
 };
 
 /** Un árbol de un mod. Memorizado: solo se vuelve a dibujar si su árbol cambió. */
-export const DibujoMod = memo(function DibujoMod({ arbol, mod, sitio, panel, onPulsar, className }: PropsDibujoMod) {
+export const DibujoMod = memo(function DibujoMod({ arbol, mod, sitio, panel, onPulsar, pulsando, motivo, className }: PropsDibujoMod) {
   const nodos = useMemo(() => traducir(arbol, mod), [arbol, mod]);
   const raros = useMemo(() => desconocidos(nodos), [nodos]);
   return (
     <div className={className ? `${s.dibujo} ${className}` : s.dibujo}>
-      {dibujar(nodos, { sitio, panel, onPulsar })}
+      {dibujar(nodos, { sitio, panel, onPulsar, pulsando, motivo })}
       {raros.length > 0 && (
         <p className={s.raro} title={raros.join(", ")}>
           {AVISO_DESCONOCIDO}.

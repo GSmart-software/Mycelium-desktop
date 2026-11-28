@@ -39,6 +39,7 @@ mod arbol;
 pub mod canal;
 mod lanzar;
 pub mod proyectos;
+mod pulsar;
 mod registro;
 
 use std::collections::HashMap;
@@ -207,6 +208,11 @@ impl Emisor for EmisorTauri {
             }
         }
         eventos.retain(Value::is_object);
+        for e in &eventos {
+            if e.get("tipo").and_then(Value::as_str) == Some("mods_pulsar_listo") {
+                pulsar_en_terminal(&self.app, sesion, e);
+            }
+        }
         if let Ok(dir) = dir_datos(&self.app) {
             let _ = registro::agregar(&dir, sesion, &eventos);
             let estado = self.app.state::<PanelState>();
@@ -229,6 +235,49 @@ impl Emisor for EmisorTauri {
             let _ = self.app.emit_to(r.as_str(), EVENTO_RESPUESTAS, json!({ "sesion": sesion, "respuestas": respuestas }));
         }
     }
+}
+
+// ── Pulsar los botones de otros mods (ver `pulsar.rs`) ─────────────────────
+
+/// Margen entre que el adaptador devolvió el árbol con el botón armado y que se
+/// escribe el atajo: el motor lo dibuja después de que el hook responde. Las
+/// pruebas pulsaron aun sin margen; este cubre una máquina cargada.
+const MARGEN_PULSAR: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// `mods_pulsar_listo { pulsar, accion }`: el adaptador armó el botón de otro
+/// mod con `accion`. Se escribe en el PTY el acorde que la persona tiene para
+/// esa acción (leído ahora de `keybindings.json`, por si lo cambió durante la
+/// sesión), si está en la lista cerrada. Si no hay forma, no se escribe nada y
+/// el adaptador recibe `mods_pulsar_cancelar` (que termina en `mods_pulsar_fin`
+/// con `sin_atajo`). El resultado de una pulsación llega como `mods_pulsar_fin`.
+///
+/// En otro hilo: aquí se está dentro del manejo de `/eventos`, y el canal y el
+/// PTY tienen sus candados.
+fn pulsar_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
+    let Some(id) = evento.get("pulsar").and_then(Value::as_str).map(str::to_string) else {
+        return;
+    };
+    let accion = evento.get("accion").and_then(Value::as_str).unwrap_or("app:diffFileListDown").to_string();
+    let app = app.clone();
+    let sesion = sesion.to_string();
+    std::thread::spawn(move || {
+        let usuario = pulsar::leer_atajos(proyectos::dir_claude().as_deref());
+        let bytes = pulsar::acorde_de(&accion, usuario.as_ref()).and_then(|a| pulsar::bytes_de(&a));
+        let estado = app.state::<PanelState>();
+        let Some(bytes) = bytes else {
+            if let Some(c) = canal_de(&estado) {
+                let _ = c.encolar(
+                    &sesion,
+                    json!({ "orden": "mods_pulsar_cancelar", "id": format!("cancelar-{id}"), "pulsar": id, "error": "sin_atajo" }),
+                );
+            }
+            return;
+        };
+        std::thread::sleep(MARGEN_PULSAR);
+        if let Some(v) = bloquear(&estado.0.vivas).get_mut(&sesion) {
+            let _ = v.writer.write_all(bytes.as_bytes()).and_then(|_| v.writer.flush());
+        };
+    });
 }
 
 /// El servidor, levantándolo si es la primera vez. Devuelve el canal y el puerto.
@@ -350,6 +399,9 @@ pub async fn claude_sesion_crear(
     cmd.env("MYCELIUM_PANEL_TOKEN", &token);
     cmd.env("MYCELIUM_PANEL_SESION", &id);
     cmd.env("MYCELIUM_PANEL_VAULT", &vault);
+    // Con qué acción del motor (y su atajo) se pulsan los botones de otros mods.
+    let atajos = pulsar::leer_atajos(proyectos::dir_claude().as_deref());
+    cmd.env("MYCELIUM_PANEL_ATAJOS", pulsar::atajos_para_entorno(atajos.as_ref()));
 
     let lanzado = (|| -> Result<_, String> {
         let par = native_pty_system()

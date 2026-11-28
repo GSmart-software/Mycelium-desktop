@@ -22,8 +22,8 @@
  * - **Con qué comando se abrió** un panel: el último `command.run` de ese mod
  *   antes de su primer dibujo, para que la pestaña lo vuelva a abrir.
  *
- * Pulsar el botón de otro mod no tiene API (spec § 10.1): `mods_pulsar` está en
- * el contrato y responde que todavía no se puede.
+ * - **Pulsar un botón** de otro mod (`mods_pulsar`, capacidad `mods_pulsar`):
+ *   ver «Pulsar los botones de otros mods», abajo.
  */
 
 /** Lo mínimo entre dos envíos. */
@@ -33,11 +33,26 @@ const VENTANA_COMANDO_MS = 15_000;
 /** Paneles cerrados que se recuerdan (para no crecer sin tope). */
 const TOPE_PANELES = 24;
 
-/** El JSON de un dibujo, sin lo que cambia en cada dibujo y no le sirve a Mycelium. */
+/**
+ * Las acciones del motor que se le pueden prestar a un botón para pulsarlo, en
+ * orden de preferencia. Sus atajos los resuelve Mycelium con los de la persona
+ * (`MYCELIUM_PANEL_ATAJOS`, `panel_claude/pulsar.rs`).
+ */
+export const ACCIONES_PRESTABLES = ["app:diffFileListDown", "app:diffFileListUp"];
+/** Cuánto se espera, desde la orden, a que el botón se dibuje armado y se pulse. */
+export const PULSAR_PLAZO_MS = 3000;
+
+/**
+ * El JSON de un dibujo, sin lo que cambia en cada dibujo y no le sirve a
+ * Mycelium. Una acción de las que se prestan tampoco viaja: no se distingue la
+ * prestada de la propia del mod una vez que el motor copia el árbol, y a la
+ * pestaña no le sirve ninguna de las dos.
+ */
 function serializar(valor) {
   return JSON.stringify(valor, (k, v) => {
     if (k === "press" && v && typeof v === "object") return { mod: v.plugin };
     if (k === "part" || k === "hover") return undefined;
+    if (k === "action" && ACCIONES_PRESTABLES.includes(v)) return undefined;
     return v;
   });
 }
@@ -67,6 +82,10 @@ export function crearMods(emitir) {
     comandoDe: new Map(),
     /** Los últimos comandos de cada mod: mod → { nombre, argumentos, ts }. */
     ultimoComando: new Map(),
+    /** Las acciones que se pueden prestar y su atajo: acción → acorde (de Mycelium). */
+    atajos: {},
+    /** La pulsación en curso (`mods_pulsar`), o null: una a la vez. */
+    pulsar: null,
   };
 }
 
@@ -228,4 +247,206 @@ export function modsComando(m, e) {
 export function modsComandos(m, lista) {
   m.comandoDe.clear();
   for (const c of lista) if (c.plugin) m.comandoDe.set(c.name, c.plugin);
+}
+
+// ── Pulsar los botones de otros mods (orden `mods_pulsar`) ─────────────────
+//
+// No hay API para pulsar el Button de otro mod: su `onPress` vive en el entorno
+// de ese mod y el motor solo lo corre desde una superficie (una tecla, un clic,
+// o un `ui_press` de una superficie remota, que en una sesión interactiva no
+// existe). Pero este adaptador está en la cadena de `ui.render` de los otros
+// mods y lo que devuelve es lo que se dibuja: al Button pedido le presta
+// `action`, una acción del motor cuyo atajo «lo pulsa desde el prompt», sin foco
+// ni Tab. Cuando el árbol armado sale del hook avisa `mods_pulsar_listo` y
+// Mycelium escribe ese atajo en el PTY: el motor levanta un `ui.press` genuino
+// con el handle del otro mod, y su `onPress` corre como si lo hubiera tocado la
+// persona. El hook de `ui.press` sirve de acuse y desarma con otro dibujo.
+//
+// Las acciones prestables tienen atajo por defecto (ctrl+down / ctrl+up) y su
+// manejador del motor solo existe en la lista de archivos del diff: en el prompt
+// no hacen nada más. Si el Button ya trae una de ellas como `action` propia, se
+// respeta y se usa esa. Una pulsación a la vez.
+//
+// Fin (`mods_pulsar_fin`, `error`): `no_esta` (el botón no se dibujó en ese
+// sitio), `sin_acuse` (se armó pero el atajo no llegó: un diálogo abierto en la
+// terminal), `sin_atajo` (la persona dejó la acción sin un atajo que Mycelium
+// pueda escribir), `fallo: …` (el dibujo ya era otro). La orden misma responde
+// `ocupado` (hay otra en curso) o `no_a_la_vista` (su panel no es el que la
+// terminal dibuja).
+
+/** `MYCELIUM_PANEL_ATAJOS`: `{ acción: acorde }` de las acciones que se pueden prestar. */
+export function modsAtajos(m, texto) {
+  m.atajos = {};
+  if (!texto) return;
+  try {
+    const v = JSON.parse(texto);
+    if (!v || typeof v !== "object") return;
+    for (const a of ACCIONES_PRESTABLES) if (typeof v[a] === "string" && v[a]) m.atajos[a] = v[a];
+  } catch {
+    // Sin atajos: no se declara `mods_pulsar`.
+  }
+}
+
+/** Si el adaptador puede pulsar botones (capacidad `mods_pulsar`). */
+export function modsPuedePulsar(m) {
+  return Object.keys(m.atajos).length > 0;
+}
+
+/**
+ * La dirección de un Button (`e.element` en `ui.press`): su `key`, o su
+ * `label`, o su único hijo de texto, como la resuelve el motor.
+ */
+export function direccion(n) {
+  const p = n?.props ?? {};
+  if (typeof p.key === "string") return p.key;
+  if (typeof p.label === "string") return p.label;
+  const h = n?.children ?? p.children;
+  if (typeof h === "string") return h;
+  if (Array.isArray(h) && h.length === 1 && typeof h[0] === "string") return h[0];
+  return undefined;
+}
+
+/** Recorre un árbol de dibujo; `f(nodo)` devuelve true para cortar. */
+function recorrer(n, f) {
+  if (!n || typeof n !== "object") return false;
+  if (Array.isArray(n)) return n.some((x) => recorrer(x, f));
+  if (f(n)) return true;
+  return recorrer(n.children, f) || recorrer(n.props?.children, f);
+}
+
+/** Las acciones prestables que ya usa algún botón dibujado (que no sea el de la pulsación `p`). */
+function accionesEnUso(m, p) {
+  const usadas = new Set();
+  const mirar = (arbol) =>
+    recorrer(arbol, (n) => {
+      const a = n.type === "Button" ? n.props?.action : undefined;
+      if (typeof a === "string" && ACCIONES_PRESTABLES.includes(a) && !(direccion(n) === p.boton && n.press?.plugin === p.mod)) usadas.add(a);
+      return false;
+    });
+  for (const f of m.banda?.filas ?? []) mirar(f?.tree);
+  const panel = m.aLaVista ? m.paneles.get(m.aLaVista) : undefined;
+  if (panel) mirar(panel.arbol);
+  return usadas;
+}
+
+function sitioCoincide(p, sitio, e) {
+  if (e.plugin !== p.mod || sitio !== p.sitio) return false;
+  return sitio === "banda" || !p.panel || p.panel === e.requestId;
+}
+
+/**
+ * En `ui.render` de la fila de un mod en la franja (`banda`) o de su `Pane`
+ * (`panel`): devuelve el árbol con el Button pedido armado, o el mismo `r` si no
+ * hay pulsación para él. Nunca tira: ante cualquier problema, `r` intacto.
+ */
+export function modsArmar(m, sitio, e, r) {
+  const p = m.pulsar;
+  if (!p || !r || p.fase === "fin") return r;
+  try {
+    if (!sitioCoincide(p, sitio, e)) return r;
+    let hallado = null;
+    const copiar = (n) => {
+      if (!n || typeof n !== "object") return n;
+      if (Array.isArray(n)) return n.map(copiar);
+      const c = { ...n };
+      if (n.props) c.props = { ...n.props };
+      if (n.children) c.children = copiar(n.children);
+      if (n.props?.children) c.props.children = copiar(n.props.children);
+      if (!hallado && n.type === "Button" && direccion(n) === p.boton && n.press?.plugin === p.mod) hallado = c;
+      return c;
+    };
+    const armado = copiar(r);
+    if (!hallado) return r;
+    if (!p.accion) {
+      const propia = hallado.props?.action;
+      if (typeof propia === "string" && m.atajos[propia]) {
+        p.accion = propia;
+      } else {
+        const usadas = accionesEnUso(m, p);
+        p.accion = ACCIONES_PRESTABLES.find((a) => m.atajos[a] && !usadas.has(a)) ?? ACCIONES_PRESTABLES.find((a) => m.atajos[a]) ?? null;
+      }
+      if (!p.accion) return r;
+    }
+    hallado.props = { ...(hallado.props ?? {}), action: p.accion };
+    if (p.fase === "armando") {
+      p.fase = "listo";
+      m.emitir({ tipo: "mods_pulsar_listo", pulsar: p.id, accion: p.accion, acorde: m.atajos[p.accion] });
+    }
+    return armado;
+  } catch {
+    return r;
+  }
+}
+
+/** Cierra la pulsación en curso: avisa el resultado y redibuja sin el atajo. */
+function terminarPulsar($, m, ok, error) {
+  const p = m.pulsar;
+  if (!p) return;
+  m.pulsar = null;
+  p.fase = "fin";
+  m.emitir({ tipo: "mods_pulsar_fin", pulsar: p.id, ok, ...(error ? { error } : {}) });
+  try {
+    $.ui.invalidate("ui.render");
+  } catch {
+    // El próximo dibujo ya sale sin el atajo.
+  }
+}
+
+/** La orden `mods_pulsar`: arma la pulsación y pide un dibujo. */
+export function modsPulsar($, m, orden) {
+  const mod = typeof orden?.mod === "string" ? orden.mod : "";
+  const boton = typeof orden?.boton === "string" ? orden.boton : "";
+  const sitio = orden?.sitio === "panel" ? "panel" : orden?.sitio === "banda" ? "banda" : null;
+  const panel = typeof orden?.panel === "string" && orden.panel ? orden.panel : undefined;
+  if (!mod || !boton || !sitio) return { ok: false, error: "Faltan mod, sitio (banda o panel) o boton." };
+  if (mod === m.propio) return { ok: false, error: "Los botones propios no se pulsan así." };
+  if (!modsPuedePulsar(m)) return { ok: false, error: "sin_atajo" };
+  if (m.pulsar) return { ok: false, error: "ocupado" };
+  // Solo el panel a la vista se dibuja: el de una pestaña de atrás no se puede armar.
+  if (sitio === "panel" && panel && m.aLaVista !== panel) return { ok: false, error: "no_a_la_vista" };
+  const p = { id: String(orden.id ?? ""), mod, sitio, boton, panel, fase: "armando", accion: null };
+  m.pulsar = p;
+  try {
+    $.clock.after(PULSAR_PLAZO_MS, () => {
+      if (m.pulsar === p) terminarPulsar($, m, false, p.fase === "armando" ? "no_esta" : "sin_acuse");
+    });
+    $.ui.invalidate("ui.render");
+  } catch (err) {
+    m.pulsar = null;
+    return { ok: false, error: `fallo: ${String(err?.message ?? err).slice(0, 200)}` };
+  }
+  return { ok: true };
+}
+
+/** `mods_pulsar_cancelar` (de Mycelium): no pudo escribir el atajo. */
+export function modsPulsarCancelar($, m, orden) {
+  const p = m.pulsar;
+  if (!p || p.id !== orden?.pulsar) return { ok: true };
+  terminarPulsar($, m, false, typeof orden.error === "string" && orden.error ? orden.error.slice(0, 200) : "cancelada");
+  return { ok: true };
+}
+
+/**
+ * `ui.press` de cualquier mod: sin pulsación armada, `next(e)` intacto. Con una,
+ * la del botón pedido corre y es el acuse; otra que llega en ese momento por la
+ * terminal es el atajo que cayó en un botón armado antes (el motor todavía no
+ * redibujó): no corre, se avisa `mods_pulsar_desvio` y la pulsación sigue.
+ */
+export async function modsPress($, m, e, next) {
+  const p = m.pulsar;
+  if (!p || p.fase !== "listo" || e?.surface !== "terminal") return next(e);
+  if (e.plugin !== p.mod || e.element !== p.boton) {
+    m.emitir({ tipo: "mods_pulsar_desvio", pulsar: p.id, mod: e.plugin, elemento: e.element });
+    return { element: e.element };
+  }
+  try {
+    const r = await next(e);
+    terminarPulsar($, m, true);
+    return r;
+  } catch (err) {
+    // Un dibujo ya reemplazado («no handler is held under handle N»): se
+    // informa y no sale a la terminal. Mycelium puede volver a pedirla.
+    terminarPulsar($, m, false, `fallo: ${String(err?.message ?? err).slice(0, 200)}`);
+    return { element: e.element };
+  }
 }

@@ -12,8 +12,8 @@
  *   lugar, recortando lo que sobra; el alto en líneas (`--mods-linea`).
  * - `Text` → un tramo de texto con su color (`colores.ts`), `bold`, `dimColor`,
  *   cursiva, subrayado, tachado, invertido y su forma de cortar (`wrap`).
- * - `Button` → un botón; dibuja sus hijos si los tiene, si no su `label`. Se
- *   pulsa en la terminal cruda por ahora (`DibujoMod` lo deshabilita).
+ * - `Button` → un botón; dibuja sus hijos si los tiene, si no su `label`. Su
+ *   clave es su dirección para `mods_pulsar` (`DibujoMod` decide si se pulsa).
  * - `Link`, `Markdown` y `Code` → su texto, sin interpretar.
  * - `engine` → nada: es el lugar de lo que dibuja el propio motor.
  * - Cualquier otra cosa (`Client`, `Raster`, `Image`, `Input`…) → un aviso.
@@ -204,7 +204,8 @@ export function traducir(arbol: ArbolMod | ArbolMod[] | null | undefined | unkno
         {
           k: "boton",
           mod: n.press?.mod ?? mod,
-          clave: typeof p.key === "string" ? p.key : "",
+          // Sin `key`, el motor lo direcciona por su `label` (o su único texto).
+          clave: typeof p.key === "string" ? p.key : etiqueta || (propios.length === 1 && propios[0].k === "texto" ? propios[0].texto : ""),
           etiqueta,
           ...(typeof p.hotkey === "string" ? { atajo: p.hotkey } : {}),
           plano: p.plain === true,
