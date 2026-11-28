@@ -181,9 +181,12 @@ pub fn soltar_vault(
     ventana: tauri::Window,
     state: tauri::State<VentanasState>,
     control: tauri::State<crate::control::ControlState>,
+    panel: tauri::State<crate::panel_claude::PanelState>,
 ) {
     soltar_de(&state, ventana.label());
     crate::control::detener_de(&control, ventana.label());
+    // Las sesiones del panel de Claude son del vault que se deja (`FUN-XL-06`).
+    crate::panel_claude::cerrar_de_ventana(&panel, ventana.label());
     // Sin vault, sin DevTools (salvo en desarrollo).
     crate::devtools::al_soltar_vault(ventana.app_handle(), ventana.label());
 }
@@ -298,6 +301,7 @@ pub fn al_cerrar(app: &AppHandle, label: &str) {
     crate::vault_watch::detener_de(&app.state::<crate::vault_watch::WatcherState>(), label);
     crate::terminal::cerrar_de_ventana(&app.state::<crate::terminal::TerminalesState>(), label);
     crate::control::detener_de(&app.state::<crate::control::ControlState>(), label);
+    crate::panel_claude::cerrar_de_ventana(&app.state::<crate::panel_claude::PanelState>(), label);
     crate::dialogos::olvidar_de(&app.state::<crate::dialogos::ElegidasState>(), label);
     crate::exportaciones::olvidar_de(&app.state::<crate::exportaciones::ExportadosState>(), label);
     soltar_de(&app.state::<VentanasState>(), label);

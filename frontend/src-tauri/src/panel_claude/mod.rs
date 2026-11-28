@@ -1,0 +1,739 @@
+//! El panel de Claude Code (`FUN-XL-06`, solo desktop): el lado de Mycelium.
+//! Spec en `docs/features/panel-claude-code.md`; contrato en
+//! `frontend/lib/ia/sesion/` (`canal.ts`, `comandos.ts`, `protocolo.ts`).
+//!
+//! Mycelium lanza Claude Code **normal**, en un PTY oculto con cwd en el vault:
+//!
+//! ```text
+//! claude --session-id <uuid> --plugin-dir <recursos>/mod-claude [--model <m>]
+//! claude --resume <uuid>     --plugin-dir <recursos>/mod-claude [--model <m>]
+//! ```
+//!
+//! con `MYCELIUM_PANEL_URL`, `MYCELIUM_PANEL_TOKEN`, `MYCELIUM_PANEL_SESION` y
+//! `MYCELIUM_PANEL_VAULT` en el entorno. El mod (`src-tauri/recursos/mod-claude/`)
+//! habla con el servidor HTTP local de [`canal`]: manda los eventos de la
+//! sesión y recibe las órdenes. Rust **no interpreta** los eventos: los
+//! reemite a la ventana (`panel-claude-eventos`) y los anota en el registro
+//! ([`registro`]).
+//!
+//! > [!info] Por ventana, como las consolas
+//! > Cada sesión es de la ventana que la creó (la del vault): muere al cerrarla
+//! > o al cambiar de vault (`ventanas::al_cerrar`, `ventanas::soltar_vault`).
+//! > Sus eventos van a su **receptor**, que es esa misma ventana salvo que una
+//! > ventana desprendida la adopte (`claude_sesion_adoptar`, «Desprender»);
+//! > si el receptor se cierra, vuelve a la dueña.
+//!
+//! ## «Ver la terminal cruda»
+//!
+//! El PTY oculto es una consola más para la interfaz: `claude_terminal_cruda`
+//! devuelve el id `claude-<uuid>`, y los comandos de siempre de la consola
+//! (`terminal_abrir`, `_escribir`, `_redimensionar`, `_cerrar`, en
+//! `terminal.rs`) reconocen ese prefijo y lo atienden acá. `terminal_abrir`
+//! **adjunta** (no lanza nada): manda lo que la sesión ya imprimió (los
+//! últimos [`TOPE_HISTORIAL`] caracteres) por `terminal-datos` y desde ahí
+//! sigue emitiendo la salida en vivo. `terminal_cerrar` **suelta** sin matar
+//! a Claude: la sesión termina solo con `claude_sesion_terminar`. Al morir el
+//! proceso, la consola recibe `terminal-salida` como cualquier otra.
+
+pub mod canal;
+mod lanzar;
+pub mod proyectos;
+mod registro;
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager};
+
+use canal::{Canal, Emisor};
+use proyectos::{ahora_ms, es_uuid};
+
+/// Los eventos Tauri (`EVENTO_TAURI*` de `canal.ts`).
+pub const EVENTO_EVENTOS: &str = "panel-claude-eventos";
+pub const EVENTO_FIN: &str = "panel-claude-fin";
+/// Agregado al contrato: las `RespuestaOrden[]` que el mod manda a `/respuestas`.
+pub const EVENTO_RESPUESTAS: &str = "panel-claude-respuestas";
+
+/// Prefijo del id de consola del PTY oculto de una sesión.
+pub const PREFIJO_TERMINAL: &str = "claude-";
+
+/// Cuánto de la salida cruda se guarda para «Ver la terminal cruda».
+const TOPE_HISTORIAL: usize = 256 * 1024;
+
+/// Tamaño del PTY oculto. La consola lo redimensiona al adjuntarse.
+const COLUMNAS: u16 = 120;
+const FILAS: u16 = 40;
+
+/// Lo que comparten la sesión, su hilo lector y su hilo de espera.
+struct Compartido {
+    /// La ventana que recibe los eventos (la dueña, o la que la adoptó).
+    receptor: String,
+    /// La ventana con la terminal cruda adjunta, si hay.
+    cruda: Option<String>,
+    /// Lo último que imprimió el PTY.
+    historial: String,
+}
+
+struct Viva {
+    /// La ventana dueña: la sesión muere con ella.
+    ventana: String,
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    compartido: Arc<Mutex<Compartido>>,
+}
+
+#[derive(Default)]
+struct Interior {
+    vivas: Mutex<HashMap<String, Viva>>,
+    /// El servidor (uno por app), creado con la primera sesión.
+    servidor: Mutex<Option<(Arc<Canal>, u16)>>,
+    /// Un escritor del índice a la vez.
+    indice: Mutex<()>,
+}
+
+/// Estado gestionado por Tauri.
+#[derive(Default, Clone)]
+pub struct PanelState(Arc<Interior>);
+
+fn bloquear<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `<datos de la app>/panel-claude`.
+fn dir_datos<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("No se pudo resolver la carpeta de datos: {e}"))?
+        .join("panel-claude"))
+}
+
+/// El mod de Claude Code: en la app instalada, en sus recursos; en
+/// desarrollo, en `src-tauri/recursos/mod-claude`.
+fn ruta_mod<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let instalado = app.path().resource_dir().ok().map(|r| r.join("recursos").join("mod-claude"));
+    let desarrollo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("recursos").join("mod-claude");
+    instalado.into_iter().chain([desarrollo]).find(|p| p.is_dir())
+}
+
+fn uuid_v4() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| format!("No se pudo generar el id de la sesión: {e}"))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Ok(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
+}
+
+// ── Lo que llega del mod ────────────────────────────────────────────────────
+
+/// El [`Emisor`] de la app: anota en el registro y reemite al receptor.
+struct EmisorTauri {
+    app: AppHandle,
+}
+
+impl EmisorTauri {
+    fn receptor(&self, sesion: &str) -> Option<String> {
+        let estado = self.app.state::<PanelState>();
+        let vivas = bloquear(&estado.0.vivas);
+        let v = vivas.get(sesion)?;
+        let r = bloquear(&v.compartido).receptor.clone();
+        Some(r)
+    }
+}
+
+impl Emisor for EmisorTauri {
+    fn eventos(&self, sesion: &str, mut eventos: Vec<Value>) {
+        // El id lo pone Rust: un mod no puede hablar en nombre de otra sesión.
+        for e in eventos.iter_mut() {
+            if let Value::Object(m) = e {
+                m.insert("sesion".into(), json!(sesion));
+            }
+        }
+        eventos.retain(Value::is_object);
+        if let Ok(dir) = dir_datos(&self.app) {
+            let _ = registro::agregar(&dir, sesion, &eventos);
+            let estado = self.app.state::<PanelState>();
+            let _candado = bloquear(&estado.0.indice);
+            let mut indice = registro::leer_indice(&dir);
+            if let Some(entrada) = indice.sesiones.get_mut(sesion) {
+                if let Some(t) = registro::titulo_del_lote(&eventos, entrada.titulo_auto.as_deref()) {
+                    entrada.titulo_auto = Some(t);
+                    let _ = registro::guardar_indice(&dir, &indice);
+                }
+            }
+        }
+        if let Some(r) = self.receptor(sesion) {
+            let _ = self.app.emit_to(r.as_str(), EVENTO_EVENTOS, json!({ "sesion": sesion, "eventos": eventos }));
+        }
+    }
+
+    fn respuestas(&self, sesion: &str, respuestas: Vec<Value>) {
+        if let Some(r) = self.receptor(sesion) {
+            let _ = self.app.emit_to(r.as_str(), EVENTO_RESPUESTAS, json!({ "sesion": sesion, "respuestas": respuestas }));
+        }
+    }
+}
+
+/// El servidor, levantándolo si es la primera vez. Devuelve el canal y el puerto.
+async fn asegurar_servidor(app: &AppHandle, estado: &PanelState) -> Result<(Arc<Canal>, u16), String> {
+    if let Some(s) = bloquear(&estado.0.servidor).clone() {
+        return Ok(s);
+    }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("No se pudo abrir el canal local del panel: {e}"))?;
+    let puerto = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let mut servidor = bloquear(&estado.0.servidor);
+    // Dos sesiones creadas a la vez: gana la primera, el otro socket se suelta.
+    if let Some(s) = servidor.clone() {
+        return Ok(s);
+    }
+    let canal = Arc::new(Canal::nuevo(Box::new(EmisorTauri { app: app.clone() })));
+    tauri::async_runtime::spawn(canal::servir(listener, canal.clone()));
+    *servidor = Some((canal.clone(), puerto));
+    Ok((canal, puerto))
+}
+
+fn canal_de(estado: &PanelState) -> Option<Arc<Canal>> {
+    bloquear(&estado.0.servidor).as_ref().map(|(c, _)| c.clone())
+}
+
+// ── Comandos ────────────────────────────────────────────────────────────────
+
+/// `Deteccion` de `comandos.ts`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Deteccion {
+    instalado: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ruta: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    sesion_iniciada: Option<bool>,
+}
+
+/// Qué hay instalado. Corre `claude --version` (con plazo), así que va fuera
+/// del hilo principal.
+#[tauri::command]
+pub async fn claude_detectar() -> Result<Deteccion, String> {
+    tauri::async_runtime::spawn_blocking(|| match lanzar::ubicar_claude() {
+        None => Deteccion { instalado: false, ruta: None, version: None, sesion_iniciada: None },
+        Some(ruta) => Deteccion {
+            instalado: true,
+            version: lanzar::version(&ruta),
+            ruta: Some(ruta.to_string_lossy().to_string()),
+            sesion_iniciada: lanzar::sesion_iniciada(),
+        },
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// `OpcionesSesion` de `comandos.ts`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpcionesSesion {
+    vault: String,
+    retomar: Option<String>,
+    modelo: Option<String>,
+}
+
+/// Lanza Claude Code en un PTY oculto y devuelve el id de la sesión. Retomar
+/// una sesión que ya está viva devuelve su id sin lanzar otra.
+#[tauri::command]
+pub async fn claude_sesion_crear(
+    ventana: tauri::Window,
+    state: tauri::State<'_, PanelState>,
+    opciones: OpcionesSesion,
+) -> Result<String, String> {
+    let vault = crate::ventanas::base_de_ventana(&ventana, &opciones.vault)?;
+    let app = ventana.app_handle().clone();
+    let estado = state.inner().clone();
+    if let Some(r) = &opciones.retomar {
+        if !es_uuid(r) {
+            return Err("El id de la sesión a retomar no es válido.".into());
+        }
+        let vivas = bloquear(&estado.0.vivas);
+        if let Some(v) = vivas.get(r) {
+            if v.ventana == ventana.label() {
+                return Ok(r.clone());
+            }
+            return Err("Esa sesión ya está abierta en otra ventana.".into());
+        }
+    }
+    let modelo = opciones.modelo.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    if modelo.is_some_and(|m| !lanzar::modelo_valido(m)) {
+        return Err("El nombre del modelo no es válido.".into());
+    }
+    let claude = lanzar::ubicar_claude().ok_or("No se encontró Claude Code en este equipo.")?;
+    let mod_claude = ruta_mod(&app).ok_or("No se encontró el complemento de Claude dentro de Mycelium (mod-claude).")?;
+    let retomar = opciones.retomar.is_some();
+    let id = match opciones.retomar {
+        Some(r) => r,
+        None => uuid_v4()?,
+    };
+
+    let (canal, puerto) = asegurar_servidor(&app, &estado).await?;
+    let token = canal.registrar(&id)?;
+
+    let (programa, mut args) = lanzar::programa(&claude);
+    args.extend(lanzar::argumentos(&id, retomar, &mod_claude, modelo));
+    let mut cmd = CommandBuilder::new(&programa);
+    cmd.args(&args);
+    cmd.cwd(&vault);
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("MYCELIUM_PANEL_URL", format!("http://127.0.0.1:{puerto}"));
+    cmd.env("MYCELIUM_PANEL_TOKEN", &token);
+    cmd.env("MYCELIUM_PANEL_SESION", &id);
+    cmd.env("MYCELIUM_PANEL_VAULT", &vault);
+
+    let lanzado = (|| -> Result<_, String> {
+        let par = native_pty_system()
+            .openpty(PtySize { rows: FILAS, cols: COLUMNAS, pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| format!("No se pudo crear la pseudo-terminal: {e}"))?;
+        let child = par.slave.spawn_command(cmd).map_err(|e| format!("No se pudo iniciar Claude Code: {e}"))?;
+        drop(par.slave);
+        let reader = par.master.try_clone_reader().map_err(|e| format!("No se pudo leer la terminal: {e}"))?;
+        let writer = par.master.take_writer().map_err(|e| format!("No se pudo escribir en la terminal: {e}"))?;
+        Ok((par.master, child, reader, writer))
+    })();
+    let (master, mut child, reader, writer) = match lanzado {
+        Ok(l) => l,
+        Err(e) => {
+            canal.quitar(&id);
+            return Err(e);
+        }
+    };
+    let killer = child.clone_killer();
+    let etiqueta = ventana.label().to_string();
+    let compartido = Arc::new(Mutex::new(Compartido { receptor: etiqueta.clone(), cruda: None, historial: String::new() }));
+
+    // En el índice: de qué vault es y cuándo se creó (al retomar, se conserva).
+    if let Ok(dir) = dir_datos(&app) {
+        let _candado = bloquear(&estado.0.indice);
+        let mut indice = registro::leer_indice(&dir);
+        let e = indice.sesiones.entry(id.clone()).or_insert_with(|| registro::Entrada {
+            vault: vault.clone(),
+            creada: ahora_ms(),
+            ..Default::default()
+        });
+        e.panel = true;
+        let _ = registro::guardar_indice(&dir, &indice);
+    }
+
+    bloquear(&estado.0.vivas).insert(
+        id.clone(),
+        Viva { ventana: etiqueta, master, writer, killer, compartido: compartido.clone() },
+    );
+
+    // Hilo lector: guarda la salida y, con la terminal cruda adjunta, la emite.
+    {
+        let app = app.clone();
+        let compartido = compartido.clone();
+        let id_terminal = format!("{PREFIJO_TERMINAL}{id}");
+        let mut reader = reader;
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            let mut pendiente = Vec::new();
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let datos = crate::terminal::decodificar(&mut pendiente, &buf[..n]);
+                        if datos.is_empty() {
+                            continue;
+                        }
+                        // Bajo el mismo candado que el adjuntar: lo que sale en
+                        // vivo va siempre después del historial enviado.
+                        let mut c = bloquear(&compartido);
+                        agregar_historial(&mut c.historial, &datos);
+                        if let Some(v) = c.cruda.clone() {
+                            let _ = app.emit_to(v.as_str(), "terminal-datos", json!({ "id": id_terminal, "datos": datos }));
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Hilo de espera: al terminar el proceso, limpia y avisa.
+    {
+        let app = app.clone();
+        let estado = estado.clone();
+        let id = id.clone();
+        std::thread::spawn(move || {
+            let codigo = child.wait().map(|s| s.exit_code() as i64).unwrap_or(-1);
+            terminada(&app, &estado, &id, codigo, &compartido);
+        });
+    }
+
+    Ok(id)
+}
+
+/// El proceso de una sesión terminó: fuera del mapa (eso cierra el PTY), fuera
+/// del canal, y avisos a la ventana y a la terminal cruda.
+fn terminada(app: &AppHandle, estado: &PanelState, id: &str, codigo: i64, compartido: &Arc<Mutex<Compartido>>) {
+    let viva = bloquear(&estado.0.vivas).remove(id);
+    // Se suelta fuera del candado: cerrar un ConPTY puede esperar al lector.
+    drop(viva);
+    if let Some(c) = canal_de(estado) {
+        c.quitar(id);
+    }
+    let (receptor, cruda) = {
+        let c = bloquear(compartido);
+        (c.receptor.clone(), c.cruda.clone())
+    };
+    let _ = app.emit_to(receptor.as_str(), EVENTO_FIN, json!({ "sesion": id, "codigo": codigo }));
+    if let Some(v) = cruda {
+        let _ = app.emit_to(v.as_str(), "terminal-salida", json!({ "id": format!("{PREFIJO_TERMINAL}{id}") }));
+    }
+}
+
+/// Suma al historial y lo recorta por delante, en un límite de carácter.
+fn agregar_historial(h: &mut String, datos: &str) {
+    h.push_str(datos);
+    if h.len() > TOPE_HISTORIAL {
+        let mut corte = h.len() - TOPE_HISTORIAL;
+        while !h.is_char_boundary(corte) {
+            corte += 1;
+        }
+        h.drain(..corte);
+    }
+}
+
+/// Si la ventana puede operar la sesión: la dueña o la que la adoptó.
+fn con_permiso<T>(
+    estado: &PanelState,
+    etiqueta: &str,
+    sesion: &str,
+    f: impl FnOnce(&mut Viva) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut vivas = bloquear(&estado.0.vivas);
+    let v = vivas.get_mut(sesion).ok_or("Esa sesión ya no está abierta.")?;
+    let receptor = bloquear(&v.compartido).receptor.clone();
+    if v.ventana != etiqueta && receptor != etiqueta {
+        return Err("Esa sesión es de otra ventana.".into());
+    }
+    f(v)
+}
+
+/// Encola una orden para el adaptador (`OrdenSesion`). Rust no la interpreta.
+#[tauri::command]
+pub fn claude_ordenar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String, orden: Value) -> Result<(), String> {
+    if !orden.is_object() {
+        return Err("La orden no es válida.".into());
+    }
+    con_permiso(&state, ventana.label(), &sesion, |_| Ok(()))?;
+    canal_de(&state).ok_or("La sesión no está conectada a Mycelium.")?.encolar(&sesion, orden)
+}
+
+/// Termina la sesión: el token deja de valer y el proceso se mata. El aviso
+/// (`panel-claude-fin`) llega cuando el proceso termina de verdad.
+#[tauri::command]
+pub fn claude_sesion_terminar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<(), String> {
+    let r = con_permiso(&state, ventana.label(), &sesion, |v| {
+        v.killer.kill().map_err(|e| format!("No se pudo terminar la sesión: {e}"))
+    });
+    if r.is_ok() {
+        if let Some(c) = canal_de(&state) {
+            c.quitar(&sesion);
+        }
+    }
+    r
+}
+
+/// Agregado al contrato, para «Desprender»: la ventana que llama pasa a
+/// recibir los eventos de la sesión. Puede hacerlo la dueña (para traerla de
+/// vuelta) o una ventana sin vault propio (la desprendida). Si la que la
+/// adoptó se cierra, los eventos vuelven a la dueña.
+#[tauri::command]
+pub fn claude_sesion_adoptar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<(), String> {
+    let etiqueta = ventana.label().to_string();
+    let sin_vault = crate::ventanas::vault_de_ventana(&ventana).is_none();
+    let mut vivas = bloquear(&state.0.vivas);
+    let v = vivas.get_mut(&sesion).ok_or("Esa sesión ya no está abierta.")?;
+    if v.ventana != etiqueta && !sin_vault {
+        return Err("Solo la ventana del vault o una ventana desprendida pueden mostrar esta sesión.".into());
+    }
+    bloquear(&v.compartido).receptor = etiqueta;
+    Ok(())
+}
+
+/// `ResumenSesion` de `comandos.ts`.
+#[derive(Serialize, Debug)]
+pub struct ResumenSesion {
+    id: String,
+    titulo: String,
+    creada: i64,
+    actualizada: i64,
+    viva: bool,
+    origen: &'static str,
+}
+
+/// Las sesiones del vault: las del panel (con registro) y las anteriores de
+/// Claude Code, de la más reciente a la más vieja.
+#[tauri::command]
+pub async fn claude_sesiones(ventana: tauri::Window, state: tauri::State<'_, PanelState>, vault: String) -> Result<Vec<ResumenSesion>, String> {
+    let vault = crate::ventanas::base_de_ventana(&ventana, &vault)?;
+    let dir = dir_datos(ventana.app_handle())?;
+    let vivas: Vec<String> = bloquear(&state.0.vivas).keys().cloned().collect();
+    let indice = {
+        let _c = bloquear(&state.0.indice);
+        registro::leer_indice(&dir)
+    };
+    tauri::async_runtime::spawn_blocking(move || listar(&dir, &vault, &indice, &vivas))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn listar(dir: &std::path::Path, vault: &str, indice: &registro::Indice, vivas: &[String]) -> Vec<ResumenSesion> {
+    let anteriores: HashMap<String, proyectos::Anterior> = proyectos::dir_proyecto(vault)
+        .map(|d| proyectos::sesiones_de(&d))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| (a.id.clone(), a))
+        .collect();
+    let mut out = Vec::new();
+    for (id, e) in &indice.sesiones {
+        if !e.panel || !mycelium_vault::rutas::misma_ruta(&e.vault, vault) {
+            continue;
+        }
+        let registro = registro::ruta_registro(dir, id);
+        let mtime = std::fs::metadata(&registro)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64);
+        let ant = anteriores.get(id);
+        if mtime.is_none() && ant.is_none() && !vivas.contains(id) {
+            continue;
+        }
+        let titulo = e
+            .titulo
+            .clone()
+            .or_else(|| e.titulo_auto.clone())
+            .or_else(|| ant.and_then(|a| a.titulo.clone()))
+            .unwrap_or_else(|| "Nueva sesión".into());
+        let actualizada = mtime.unwrap_or(e.creada).max(ant.map(|a| a.actualizada).unwrap_or(0));
+        out.push(ResumenSesion { id: id.clone(), titulo, creada: e.creada, actualizada, viva: vivas.contains(id), origen: "panel" });
+    }
+    for (id, a) in &anteriores {
+        if out.iter().any(|s| &s.id == id) {
+            continue;
+        }
+        let titulo = indice
+            .sesiones
+            .get(id)
+            .and_then(|e| e.titulo.clone())
+            .or_else(|| a.titulo.clone())
+            .unwrap_or_else(|| "Sesión sin título".into());
+        out.push(ResumenSesion {
+            id: id.clone(),
+            titulo,
+            creada: a.creada,
+            actualizada: a.actualizada,
+            viva: vivas.contains(id),
+            origen: "claude",
+        });
+    }
+    out.sort_by(|a, b| b.actualizada.cmp(&a.actualizada));
+    out
+}
+
+/// Los eventos registrados de una sesión del panel. Solo los de una sesión
+/// del vault de esta ventana.
+#[tauri::command]
+pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<Vec<Value>, String> {
+    if !es_uuid(&sesion) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    let dir = dir_datos(ventana.app_handle())?;
+    let propio = crate::ventanas::vault_de_ventana(&ventana).ok_or("Esta ventana no tiene ningún vault abierto.")?;
+    let de = {
+        let _c = bloquear(&state.0.indice);
+        registro::leer_indice(&dir).sesiones.get(&sesion).map(|e| e.vault.clone())
+    };
+    if de.is_some_and(|v| !mycelium_vault::rutas::misma_ruta(&v, &propio)) {
+        return Err("Esa sesión es de otro vault.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || registro::leer(&dir, &sesion))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// La transcripción de un subagente, traducida a eventos.
+#[tauri::command]
+pub async fn claude_agente(ventana: tauri::Window, vault: String, sesion: String, agente: String) -> Result<Vec<Value>, String> {
+    let vault = crate::ventanas::base_de_ventana(&ventana, &vault)?;
+    if !es_uuid(&sesion) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    let agente = proyectos::id_agente(&agente).ok_or("El id del subagente no es válido.")?.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = proyectos::dir_proyecto(&vault).ok_or("Claude Code no tiene sesiones guardadas para este vault.")?;
+        proyectos::leer_agente(&dir, &vault, &sesion, &agente)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// El id de consola del PTY oculto, para abrirlo con la consola de siempre.
+#[tauri::command]
+pub fn claude_terminal_cruda(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<String, String> {
+    con_permiso(&state, ventana.label(), &sesion, |_| Ok(()))?;
+    Ok(format!("{PREFIJO_TERMINAL}{sesion}"))
+}
+
+/// Escribe texto crudo en el PTY (responder lo que Claude espera en la terminal).
+#[tauri::command]
+pub fn claude_escribir_crudo(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String, datos: String) -> Result<(), String> {
+    con_permiso(&state, ventana.label(), &sesion, |v| {
+        v.writer.write_all(datos.as_bytes()).and_then(|_| v.writer.flush()).map_err(|e| format!("No se pudo escribir en la terminal: {e}"))
+    })
+}
+
+/// Renombra la sesión en el índice del panel (vacío: vuelve al título automático).
+#[tauri::command]
+pub fn claude_renombrar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String, titulo: String) -> Result<(), String> {
+    if !es_uuid(&sesion) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    let vault = crate::ventanas::vault_de_ventana(&ventana).ok_or("Esta ventana no tiene ningún vault abierto.")?;
+    let dir = dir_datos(ventana.app_handle())?;
+    let titulo = titulo.split_whitespace().collect::<Vec<_>>().join(" ");
+    let titulo: Option<String> = (!titulo.is_empty()).then(|| titulo.chars().take(200).collect());
+    let _c = bloquear(&state.0.indice);
+    let mut indice = registro::leer_indice(&dir);
+    let e = indice
+        .sesiones
+        .entry(sesion)
+        .or_insert_with(|| registro::Entrada { vault, creada: ahora_ms(), ..Default::default() });
+    e.titulo = titulo;
+    registro::guardar_indice(&dir, &indice)
+}
+
+// ── La terminal cruda, para `terminal.rs` ───────────────────────────────────
+
+/// El id de sesión si `id` es el de una terminal cruda (`claude-<uuid>`).
+pub fn sesion_de_terminal(id: &str) -> Option<&str> {
+    id.strip_prefix(PREFIJO_TERMINAL).filter(|s| es_uuid(s))
+}
+
+/// `terminal_abrir` sobre una terminal cruda: la adjunta a la ventana, manda el
+/// historial y desde ahí la salida en vivo.
+pub fn terminal_adjuntar(app: &AppHandle, etiqueta: &str, sesion: &str, cols: u16, rows: u16) -> Result<(), String> {
+    let estado = app.state::<PanelState>();
+    con_permiso(&estado, etiqueta, sesion, |v| {
+        let _ = v.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        let mut c = bloquear(&v.compartido);
+        c.cruda = Some(etiqueta.to_string());
+        if !c.historial.is_empty() {
+            let id = format!("{PREFIJO_TERMINAL}{sesion}");
+            let _ = app.emit_to(etiqueta, "terminal-datos", json!({ "id": id, "datos": c.historial }));
+        }
+        Ok(())
+    })
+}
+
+pub fn terminal_escribir(app: &AppHandle, etiqueta: &str, sesion: &str, datos: &str) -> Result<(), String> {
+    let estado = app.state::<PanelState>();
+    con_permiso(&estado, etiqueta, sesion, |v| {
+        v.writer.write_all(datos.as_bytes()).map_err(|e| format!("No se pudo escribir en la terminal: {e}"))
+    })
+}
+
+pub fn terminal_redimensionar(app: &AppHandle, etiqueta: &str, sesion: &str, cols: u16, rows: u16) -> Result<(), String> {
+    let estado = app.state::<PanelState>();
+    con_permiso(&estado, etiqueta, sesion, |v| {
+        v.master
+            .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| format!("No se pudo redimensionar la terminal: {e}"))
+    })
+}
+
+/// `terminal_cerrar` sobre una terminal cruda: la suelta, **sin** matar a Claude.
+pub fn terminal_soltar(app: &AppHandle, sesion: &str) {
+    let estado = app.state::<PanelState>();
+    let vivas = bloquear(&estado.0.vivas);
+    if let Some(v) = vivas.get(sesion) {
+        bloquear(&v.compartido).cruda = None;
+    }
+}
+
+// ── Ciclo de vida ───────────────────────────────────────────────────────────
+
+/// Al cerrar una ventana o cambiar de vault: mueren sus sesiones (el aviso
+/// llega por el hilo de espera), y las que había adoptado vuelven a su dueña.
+pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
+    let canal = canal_de(state);
+    let mut vivas = bloquear(&state.0.vivas);
+    for (id, v) in vivas.iter_mut() {
+        let mut c = bloquear(&v.compartido);
+        if v.ventana == etiqueta {
+            if let Some(canal) = &canal {
+                canal.quitar(id);
+            }
+            let _ = v.killer.kill();
+        } else if c.receptor == etiqueta {
+            c.receptor = v.ventana.clone();
+        }
+        if c.cruda.as_deref() == Some(etiqueta) {
+            c.cruda = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_de_sesion_y_de_terminal() {
+        let id = uuid_v4().unwrap();
+        assert!(es_uuid(&id));
+        assert_eq!(&id[14..15], "4");
+        assert_ne!(uuid_v4().unwrap(), id);
+        let t = format!("{PREFIJO_TERMINAL}{id}");
+        assert_eq!(sesion_de_terminal(&t), Some(id.as_str()));
+        assert_eq!(sesion_de_terminal("claude-x"), None);
+        assert_eq!(sesion_de_terminal(&id), None);
+    }
+
+    #[test]
+    fn el_historial_se_recorta_en_un_caracter() {
+        let mut h = String::new();
+        agregar_historial(&mut h, &"ñ".repeat(TOPE_HISTORIAL));
+        assert!(h.len() <= TOPE_HISTORIAL);
+        assert!(h.chars().all(|c| c == 'ñ'));
+        agregar_historial(&mut h, "fin");
+        assert!(h.ends_with("fin"));
+    }
+
+    #[test]
+    fn listar_mezcla_panel_y_anteriores() {
+        let dir = std::env::temp_dir().join(format!("mic-panel-listar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = "11111111-1111-4111-8111-111111111111";
+        let b = "22222222-2222-4222-8222-222222222222";
+        let c = "33333333-3333-4333-8333-333333333333";
+        registro::agregar(&dir, a, &[json!({"tipo":"hola"})]).unwrap();
+        let mut indice = registro::Indice::default();
+        indice.sesiones.insert(a.into(), registro::Entrada { vault: "Z:/V".into(), titulo_auto: Some("Auto".into()), panel: true, creada: 1, ..Default::default() });
+        // De otro vault: no sale.
+        registro::agregar(&dir, b, &[json!({"tipo":"hola"})]).unwrap();
+        indice.sesiones.insert(b.into(), registro::Entrada { vault: "Z:/Otro".into(), panel: true, creada: 1, ..Default::default() });
+        // Renombrada pero sin registro ni proceso: no sale.
+        indice.sesiones.insert(c.into(), registro::Entrada { vault: "Z:/V".into(), titulo: Some("R".into()), panel: true, creada: 1, ..Default::default() });
+        let l = listar(&dir, "z:/v/", &indice, &[a.to_string()]);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!((l[0].id.as_str(), l[0].titulo.as_str(), l[0].viva, l[0].origen), (a, "Auto", true, "panel"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
