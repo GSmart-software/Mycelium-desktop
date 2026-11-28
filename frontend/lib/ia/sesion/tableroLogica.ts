@@ -26,6 +26,7 @@ export class ErrorTablero extends Error {
   constructor(
     readonly codigo: string,
     mensaje: string,
+    readonly datos: unknown = null,
   ) {
     super(mensaje);
   }
