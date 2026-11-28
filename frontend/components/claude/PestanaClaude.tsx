@@ -319,7 +319,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
     };
     if (ctrl && !e.shiftKey && !e.altKey && e.code === "KeyN") {
       tomar();
-      nuevaSesion("aqui", origen, navegar);
+      if (!ventanaPropia) nuevaSesion("aqui", origen, navegar);
     } else if (ctrl && e.shiftKey && !e.altKey && e.code === "KeyE") {
       tomar();
       plegarIzq(!izqPlegado);
@@ -499,7 +499,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
 
   if (fase === "marcador") {
     return (
-      <div className={styles.cc} ref={raiz} data-pestana-claude={tabIdDeSesion(sesion)} tabIndex={-1}>
+      <div className={`${styles.cc} mic-claude`} ref={raiz} data-pestana-claude={tabIdDeSesion(sesion)} tabIndex={-1}>
         <div className={styles.lejos}>
           <div>
             <ExternalLink size={18} aria-hidden />
@@ -518,7 +518,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
 
   return (
     <div
-      className={styles.cc}
+      className={`${styles.cc} mic-claude`}
       ref={raiz}
       data-pestana-claude={tabIdDeSesion(sesion)}
       tabIndex={-1}
@@ -565,9 +565,11 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
                     Retomar
                   </button>
                 )}
-                <button type="button" className={`${styles.btn} ${styles.chico}`} onClick={() => nuevaSesion("aqui", origen, navegar)}>
-                  Nueva sesión
-                </button>
+                {!ventanaPropia && (
+                  <button type="button" className={`${styles.btn} ${styles.chico}`} onClick={() => nuevaSesion("aqui", origen, navegar)}>
+                    Nueva sesión
+                  </button>
+                )}
               </span>
             </div>
           )}

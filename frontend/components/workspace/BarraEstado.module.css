@@ -100,3 +100,26 @@ button.item[aria-pressed="true"] {
     animation: none;
   }
 }
+
+/* El resumen de las sesiones de Claude (`FUN-XL-06`), a la izquierda del todo:
+   se pulsa para ir a la pestaña de Claude. Si hay enlaces, van pegados a él. */
+.claude {
+  order: -1;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 50%;
+}
+.claude:has(~ .enlaces) {
+  margin-right: 0;
+}
+.claude + .item::before,
+.claude ~ .enlaces::before {
+  content: none;
+}
+.claude[data-tono="aviso"] {
+  color: color-mix(in srgb, var(--mic-callout-warning-border) 70%, var(--mic-marco-texto));
+}
+.claude[data-tono="error"] {
+  color: color-mix(in srgb, var(--mic-callout-error-border) 70%, var(--mic-marco-texto));
+}

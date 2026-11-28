@@ -126,6 +126,10 @@ fn vault_de_satelite<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<St
     mapa.get(ventana.label()).map(|s| s.vault.clone())
 }
 
+/// Prefijo de la etiqueta de una ventana desprendida. Empieza por `vault-` para
+/// heredar la capability de las ventanas de vault.
+pub const PREFIJO_DESPRENDIDA: &str = "vault-claude-";
+
 /// Evento que recibe la ventana de origen cuando la desprendida se cierra
 /// (con «Volver a Mycelium» o con la ×): `{ sesion }`. La pestaña vuelve a ella.
 pub const EVENTO_DESPRENDIDA_CERRADA: &str = "panel-claude-desprendida-cerrada";
@@ -162,7 +166,7 @@ pub async fn claude_desprender(
         }
     }
     let vault = vault_de_ventana(&ventana).ok_or_else(|| "Esta ventana no tiene ningún vault abierto.".to_string())?;
-    let label = format!("vault-claude-{}", sufijo_unico());
+    let label = format!("{PREFIJO_DESPRENDIDA}{}", sufijo_unico());
     // Antes de crearla: su primera llamada ya tiene que encontrar el vault.
     app.state::<SatelitesState>()
         .0
@@ -200,8 +204,20 @@ pub async fn claude_desprender(
 }
 
 /// Al cerrarse una ventana desprendida: se olvida y se le avisa a su origen.
+/// Al cerrarse una ventana de Mycelium: se cierran sus desprendidas, que sin
+/// ella no tienen a dónde volver.
 fn al_cerrar_satelite(app: &AppHandle, label: &str) {
     let Some(estado) = app.try_state::<SatelitesState>() else { return };
+    let hijas: Vec<String> = estado
+        .0
+        .lock()
+        .map(|m| m.iter().filter(|(_, s)| s.origen == label).map(|(l, _)| l.clone()).collect())
+        .unwrap_or_default();
+    for hija in hijas {
+        if let Some(win) = app.get_webview_window(&hija) {
+            let _ = win.close();
+        }
+    }
     let quitado = estado.0.lock().ok().and_then(|mut m| m.remove(label));
     if let Some(s) = quitado {
         let _ = app.emit_to(s.origen.as_str(), EVENTO_DESPRENDIDA_CERRADA, serde_json::json!({ "sesion": s.sesion }));

@@ -83,6 +83,8 @@ export function estaViva(sesion: IdSesion): boolean {
 }
 
 const rehidratadas = new Set<IdSesion>();
+/** Al dejar el vault: las vistas se olvidaron y hay que volver a redibujarlas. */
+export const olvidarRehidratadas = () => rehidratadas.clear();
 
 /**
  * Se asegura de que haya una vista de la sesión para dibujar: si no la hay

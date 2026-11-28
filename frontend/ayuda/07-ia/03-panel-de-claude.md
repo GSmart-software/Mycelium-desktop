@@ -1,0 +1,119 @@
+---
+titulo: Panel de Claude
+tema: IA
+solo: desktop
+sinonimos: [claude, claude code, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente]
+---
+
+El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
+vault **sin ver la consola**. Claude Code corre por detrás, tal cual —con tus skills, tu
+`CLAUDE.md` y el [control de la IA](ayuda:ia/control-de-la-ia)—, y la pestaña te muestra qué
+dice, qué lee, qué cambia y cuánto consume. Cada nota que toca es un enlace.
+
+> [!info] Necesitas Claude Code instalado y con tu sesión iniciada
+> Mycelium no incluye Claude Code ni inicia sesión por ti. Si no lo encuentra, la pestaña te
+> dice cómo instalarlo; si no hay sesión iniciada, **Iniciar sesión en la terminal** abre una
+> consola con `claude`, donde escribes `/login`.
+
+## Abrir el panel
+
+- El botón **Claude** del rail, o **Ctrl+Alt+C**, enfoca la última pestaña de Claude que
+  usaste. Si no hay ninguna, abre una con la última sesión, o la pantalla de sesión nueva.
+- **Nueva sesión de Claude** en la paleta (**Ctrl+P**) la abre en una pestaña nueva.
+- En la pantalla de sesión nueva, **¿Qué hacemos hoy en el vault?**, escribe tu pedido (o toca
+  una sugerencia) y envíalo: la sesión arranca («Brotando una sesión en el vault…») y tu
+  mensaje sale en cuanto está lista.
+
+Cada pestaña muestra **una** sesión, con el nombre «Claude · <título>» y un punto de estado
+delante: con anillo si trabaja, ámbar si espera tu permiso, rojo si falló. Se mueve, se
+divide y se cierra como cualquier pestaña. **Cerrarla no termina la sesión**, igual que una
+consola. Al reiniciar Mycelium la pestaña vuelve, pero el proceso no: la verás **Terminada**,
+con **Retomar**.
+
+Si alguna sesión espera tu permiso, el botón del rail lleva un punto ámbar, y la barra de
+estado de abajo resume todas: «Claude · 2 trabajan · Spec del calendario espera tu permiso».
+
+## Sesiones y subagentes
+
+El panel de la izquierda tiene dos mitades:
+
+- **Sesiones**, arriba: las del vault, como nodos de una red que nace de él, con una línea que
+  dice qué hace cada una. Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
+  con **Retomar**.
+  - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
+    nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
+  - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar* y *Terminar sesión*.
+  - **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
+    se va a esa.
+  - **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
+- **Subagentes**, abajo: los agentes que Claude lanzó en esta sesión. Primero los que
+  trabajan, con su tarea y qué hacen ahora; después los terminados. Un clic abre su
+  conversación, en solo lectura; **Esc** vuelve a la sesión.
+
+El **divisor** entre las dos se arrastra, o se mueve con **↑** y **↓** con el foco en él;
+**Inicio** y **Fin** lo llevan a los extremos. Cada mitad se pliega con su flecha. El botón
+**◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión y por subagente
+que trabaja.
+
+## La conversación
+
+En el centro, tus mensajes y los de Claude van en globos; lo que Claude **hace** —leer, buscar,
+editar, ejecutar— va como pasos sobre una línea, entre los globos. Una edición se despliega para
+ver la diferencia. Encima del campo de escribir, la **línea de actividad** dice qué está haciendo
+ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
+
+- **Permisos**: cuando Claude pide permiso, aparece una compuerta ámbar con **Permitir** y
+  **Negar**. Nada se aprueba solo.
+- **Interrumpir**: el botón redondo del campo, o **Esc**.
+- **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno.
+
+Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
+modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
+una nota, copiar su id y terminarla.
+
+## El tablero
+
+A la derecha, el **tablero** es la memoria de trabajo de la sesión: decisiones, anotaciones y
+lo que se fijó. Lo que deba durar, llévalo al vault. Se pliega a una tira; en una pestaña
+angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl+Shift+B**).
+
+## La barra de consumo
+
+Al pie de la pestaña: el **contexto** usado por la sesión, el límite de **5 h** y el
+**semanal** de tu cuenta (con la hora local a la que se reinician), los **tokens** y el costo
+estimado.
+
+- Desde el **80 %**, la medida se pone ámbar y dice «queda poco» (el contexto, «se compactará
+  pronto»). Al **100 %**, roja: «alcanzado · vuelve a las 17:00».
+- Hasta la primera respuesta no hay datos: se ve «—», nunca un 0 % inventado.
+- Lo que Claude Code no informa (por ejemplo, el costo con una suscripción) no aparece.
+
+## Desprender
+
+El botón **Desprender** de la cabecera (o *Desprender a una ventana propia* en el menú de la
+pestaña) lleva la sesión a **su propia ventana**, para otro monitor. Puedes desprender varias.
+En el panel donde estaba queda la pestaña «(en otra ventana)» con **Traerla aquí**; en la
+ventana propia, **Volver a Mycelium** —o cerrarla— la devuelve.
+
+## La terminal cruda
+
+**⋯ → Ver la terminal cruda** abre, como una consola más, el proceso de Claude Code que corre
+detrás de la pestaña. Es la salida de emergencia: si Claude espera algo que la pestaña no sabe
+mostrar (aceptar la carpeta, una pregunta con opciones), lo respondes ahí. Lo que escribas
+llega a la sesión. Si la sesión no arranca («El complemento no respondió»), también se ofrece.
+
+## Atajos
+
+Con el foco en la pestaña de Claude:
+
+| Atajo | Qué hace |
+|---|---|
+| **Ctrl+Alt+C** | Desde cualquier lado: la pestaña de Claude, con el foco en el campo de escribir. |
+| **Ctrl+N** | Sesión nueva en esta pestaña. |
+| **Ctrl+1** … **Ctrl+9** | Ir a la sesión 1 a 9 de la lista. |
+| **Ctrl+L** | Al campo de escribir. |
+| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones y subagentes. |
+| **Ctrl+Shift+B** | Pliega o despliega el tablero (o abre su cajón). |
+| **Ctrl+Shift+D** | Las notas que cambió la sesión. |
+| **Alt+↑** / **Alt+↓** | Recorre las secciones: sesiones, subagentes, cabecera, conversación, campo de escribir, tablero y consumo. |
+| **Esc** | Interrumpe a Claude; viendo un subagente, vuelve a la sesión. |

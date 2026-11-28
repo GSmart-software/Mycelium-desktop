@@ -179,7 +179,8 @@ export function PanelSesiones({
       onAbrirAgente(null);
       return;
     }
-    void abrirSesion(id, ventanaPropia && modo !== "aqui" ? "ventana" : modo, origen, navegar);
+    // En una ventana desprendida no hay pestañas: otra sesión va a su ventana.
+    void abrirSesion(id, ventanaPropia ? "ventana" : modo, origen, navegar);
   };
 
   const itemsDeSesion = (f: Fila): MenuItem[] => {
@@ -191,7 +192,7 @@ export function PanelSesiones({
       );
     } else if (f.id !== sesion) {
       items.push(
-        { label: "Abrir aquí", onClick: () => abrir(f.id, "aqui") },
+        { label: "Abrir aquí", disabled: ventanaPropia, onClick: () => abrir(f.id, "aqui") },
         { label: "Abrir en una pestaña nueva", disabled: ventanaPropia, onClick: () => abrir(f.id, "nueva") },
         { label: "Abrir al lado", disabled: ventanaPropia, onClick: () => abrir(f.id, "lado") },
         { label: "Abrir en otra ventana", disabled: esBorrador(f.id), onClick: () => abrir(f.id, "ventana") },
@@ -250,7 +251,7 @@ export function PanelSesiones({
 
   const nueva = (e: MouseEvent) => {
     if (ventanaPropia) {
-      nuevaSesion("aqui", origen, navegar);
+      // Una sesión nueva necesita una pestaña: va a la ventana de Mycelium.
       return;
     }
     nuevaSesion(e.ctrlKey || e.metaKey || e.button === 1 ? "nueva" : "aqui", origen, navegar);
@@ -294,7 +295,7 @@ export function PanelSesiones({
   // ── La tira (oculto, o angosto) ──
   if (tira) {
     return (
-      <nav className={`${styles.red} ${styles.tira}`} aria-label="Sesiones y subagentes (plegado)" data-seccion-claude="sesiones">
+      <nav className={`${styles.red} ${styles.tira} mic-claude-sesiones`} aria-label="Sesiones y subagentes (plegado)" data-seccion-claude="sesiones">
         {!angosto && (
           <button
             type="button"
@@ -328,7 +329,7 @@ export function PanelSesiones({
             {f.permisos > 0 && <span className={styles.badgeAviso}>{f.permisos}</span>}
           </button>
         ))}
-        <button type="button" className={`${styles.tn} ${styles.nuevaN}`} title="Nueva sesión (Ctrl+N)" aria-label="Nueva sesión" onClick={nueva} onAuxClick={nueva}>
+        <button type="button" className={`${styles.tn} ${styles.nuevaN}`} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
           <Plus size={15} aria-hidden />
         </button>
         {vivosAg.length > 0 && (
@@ -420,7 +421,7 @@ export function PanelSesiones({
   return (
     <nav
       ref={navRef}
-      className={styles.red}
+      className={`${styles.red} mic-claude-sesiones`}
       aria-label="Sesiones y subagentes"
       data-pleg={mitades || undefined}
       style={{ ["--div" as string]: `${divisor}%` }}
@@ -439,7 +440,7 @@ export function PanelSesiones({
               <span>Sesiones</span>
             </button>
           </h2>
-          <button type="button" className={styles.nueva} title="Nueva sesión (Ctrl+N)" aria-label="Nueva sesión" onClick={nueva} onAuxClick={nueva}>
+          <button type="button" className={styles.nueva} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
             <Plus size={15} aria-hidden />
           </button>
           <button

@@ -65,6 +65,21 @@ async function soltarConsolasSiHay(): Promise<void> {
 }
 
 /**
+ * Termina las sesiones de Claude del vault que se deja (`FUN-XL-06`, spec
+ * § 3.1, como CA8 de la terminal): sus procesos no sobreviven al cambio; la
+ * lista de sesiones y las pestañas son del vault y se conservan. Por `import()`
+ * por lo mismo que las consolas: el panel de Claude no se carga si no se usa.
+ */
+async function soltarSesionesClaude(): Promise<void> {
+  try {
+    const { soltarSesionesDeVault } = await import("@/lib/claude/soltar");
+    await soltarSesionesDeVault();
+  } catch {
+    // Cambiar de vault no puede quedar bloqueado por esto.
+  }
+}
+
+/**
  * Etapas de la apertura, en orden. La pantalla de carga (`DEF-042`) las muestra
  * para que se vea **en qué** está trabajando la app y no solo que "está
  * cargando": si algo se atasca, saber si fue al indexar o al leer los ajustes es
@@ -176,6 +191,7 @@ export const useVaultSessionStore = create<VaultSessionState>((set, get) => ({
     // en la carpeta que se está dejando. Se sueltan ANTES de cambiar de almacén
     // para que el scrollback se guarde en la clave a la que pertenece.
     await soltarConsolasSiHay();
+    await soltarSesionesClaude();
     try {
       // Antes de tocar nada: reclamar el vault para esta ventana (`FUN-L-16`).
       // Si lo tiene otra, se corta acá — abrir su índice desde dos ventanas
@@ -309,6 +325,7 @@ export const useVaultSessionStore = create<VaultSessionState>((set, get) => ({
     // (`DEF-099`): primero se matan los procesos —su cwd es de este vault— y
     // después se suelta la lista, que se queda guardada en su clave.
     await soltarConsolasSiHay();
+    await soltarSesionesClaude();
     await useTabsStore.getState().usarAlmacenDeVault(null);
     await useTerminalStore.getState().usarAlmacenDeVault(null);
     useVaultStore.getState().reset();

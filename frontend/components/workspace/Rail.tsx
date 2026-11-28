@@ -21,6 +21,9 @@ import { useUiStore } from "@/stores/uiStore";
 import { useSesionesIaStore } from "@/stores/sesionesIaStore";
 import { hayAvisoInstrucciones, useInstruccionesIaStore } from "@/stores/instruccionesIaStore";
 import { IconoGrafo } from "./IconoGrafo";
+import { enfocarOAbrirClaude, sesionesQueEsperan } from "@/lib/claude/acciones";
+import { IconoClaude } from "@/lib/claude/icono";
+import { usePanelClaude } from "@/stores/panelClaudeStore";
 import styles from "./Rail.module.css";
 
 const TOP_ITEMS: { section: RailSection; icon: LucideIcon; label: string }[] = [
@@ -77,6 +80,18 @@ export function Rail() {
       : `${ACTIVIDAD.label} · ${conectadas.length === 1 ? "1 sesión conectada" : `${conectadas.length} sesiones conectadas`}: ` +
         conectadas.map((s) => s.tarea ?? `${s.id} (sin tarea declarada)`).join("; ")) +
     (avisoInstrucciones ? " · Las instrucciones de IA de este vault están desactualizadas" : "");
+
+  // Las sesiones de Claude que esperan al usuario (`FUN-XL-06`): un punto
+  // ámbar en su botón, como el de las instrucciones viejas (`FUN-S-45`).
+  const esperanClaude = usePanelClaude((s) => sesionesQueEsperan(s.sesiones).length);
+  const primeraQueEspera = usePanelClaude((s) => sesionesQueEsperan(s.sesiones)[0]?.titulo ?? "");
+  const tituloClaude =
+    "Claude (Ctrl+Alt+C)" +
+    (esperanClaude === 1
+      ? ` · ${primeraQueEspera} espera tu permiso`
+      : esperanClaude > 1
+        ? ` · ${esperanClaude} sesiones esperan tu permiso`
+        : "");
 
   // `.claude/` no pasa por el watcher: al volver a la ventana se relee, por si
   // las instrucciones se actualizaron desde otra ventana o a mano.
@@ -139,6 +154,18 @@ export function Rail() {
           onClick={() => toggleSection("terminal")}
         >
           <Terminal size={20} aria-hidden />
+        </button>
+        {/* El panel de Claude (`FUN-XL-06`): enfoca la última pestaña de Claude
+            usada o abre una. */}
+        <button
+          type="button"
+          className={styles.button}
+          aria-label={tituloClaude}
+          title={tituloClaude}
+          onClick={() => enfocarOAbrirClaude((url) => router.replace(url))}
+        >
+          <IconoClaude size={20} aria-hidden />
+          {esperanClaude > 0 && <span className={styles.puntoAviso} aria-hidden />}
         </button>
         {renderButton(ACTIVIDAD, tituloActividad, conectadas.length, avisoInstrucciones)}
       </div>

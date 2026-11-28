@@ -82,7 +82,7 @@ export function BarraConsumo({ consumo }: { consumo: Consumo }) {
   const tokens = consumo.tokens;
 
   return (
-    <footer className={styles.consumo} aria-label="Consumo" data-seccion-claude="consumo">
+    <footer className={`${styles.consumo} mic-claude-consumo`} aria-label="Consumo" data-seccion-claude="consumo">
       {medidas.map((m, i) => {
         const nivel = nivelDe(m.pct);
         const valor = m.pct === undefined ? "—" : `${Math.round(m.pct)} %`;
