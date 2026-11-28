@@ -228,3 +228,26 @@ export function nombreModelo(modelo) {
   if (/^(opus|sonnet|haiku|fable)$/i.test(texto)) return capital(texto);
   return texto;
 }
+
+/**
+ * Un comando `/` escrito en el compositor: `/context`, `/progreso tablero`,
+ * `/plugin:skill algo`. Devuelve `{ nombre, argumentos }` o `null` si el texto
+ * no empieza con uno. Una ruta (`/tmp/x.md`, `/c/Users`) no es un comando: el
+ * nombre no lleva otra barra y termina en un espacio o en el final.
+ */
+export function comandoEscrito(texto) {
+  if (typeof texto !== "string") return null;
+  const m = /^\/([A-Za-z0-9][\w:.-]*)(?:\s+([\s\S]*))?$/.exec(texto.trim());
+  if (!m) return null;
+  const argumentos = (m[2] ?? "").trim();
+  return { nombre: m[1], ...(argumentos ? { argumentos } : {}) };
+}
+
+/** La salida de un comando, recortada como la de un paso. */
+export function salidaComando(texto) {
+  if (typeof texto !== "string") return undefined;
+  const limpio = texto.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\s+$/, "");
+  if (limpio === "") return undefined;
+  if (limpio.length <= TOPE_SALIDA) return limpio;
+  return `${limpio.slice(0, TOPE_SALIDA)}\n… [${limpio.length - TOPE_SALIDA} caracteres más]`;
+}
