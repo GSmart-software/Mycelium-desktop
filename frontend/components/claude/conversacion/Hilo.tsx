@@ -13,6 +13,7 @@ import type { Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
 import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
+import { alternarMensaje, FijarMensaje } from "./Fijar";
 import s from "./Conversacion.module.css";
 
 export type AccionesHilo = {
@@ -197,8 +198,23 @@ const Turno = memo(function Turno({
       {bloque.elementos.map((el) => {
         if (el.tipo === "ia") {
           return (
-            <div key={el.id} className={s.globo} data-nav="" tabIndex={-1} aria-label={`${quien}, ${horaCorta(el.ts)}`}>
+            <div
+              key={el.id}
+              className={s.globo}
+              data-nav=""
+              tabIndex={-1}
+              aria-label={`${quien}, ${horaCorta(el.ts)}`}
+              onKeyDown={(e) => {
+                // `F` fija o desfija el globo en el tablero (spec § 5.5).
+                if (sub || !el.completo || e.target !== e.currentTarget) return;
+                if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                  e.preventDefault();
+                  alternarMensaje(vista.id, el.id, el.texto);
+                }
+              }}
+            >
               <Markdown texto={el.texto} abrir={acciones.abrir} escribiendo={!el.completo} />
+              {!sub && el.completo && <FijarMensaje sesion={vista.id} mensaje={el.id} texto={el.texto} />}
             </div>
           );
         }

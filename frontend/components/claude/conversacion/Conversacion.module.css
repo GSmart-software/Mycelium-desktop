@@ -395,3 +395,11 @@ button.lin:hover { background: var(--mic-bg-hover); }
 
 /* Solo para lectores de pantalla. */
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Chinchetas (FUN-XL-06 § 5.5): aparecen al pasar o con el foco. */
+.chincheta { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--mic-text-muted); cursor: pointer; opacity: 0; }
+.chincheta:hover { background: var(--mic-bg-hover); color: var(--mic-text); }
+.chincheta:focus-visible { opacity: 1; outline: 2px solid var(--mic-accent); outline-offset: 1px; }
+.globo:hover > .chincheta, .globo:focus-within > .chincheta, .paso:hover > .chincheta, .sub:hover > .chincheta { opacity: 1; }
+.chinchetaFija { opacity: 1; color: var(--mic-enlace); }
+.chinchetaPaso { position: static; width: 20px; height: 20px; vertical-align: middle; margin-left: 4px; }

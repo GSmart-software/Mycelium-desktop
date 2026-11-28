@@ -29,6 +29,7 @@ import { duracion, esNotaDelVault, gerundio, horaLarga, participio } from "@/lib
 import { nodoDePaso } from "@/lib/ia/sesion/reductor";
 import { useSyncStore } from "@/stores/syncStore";
 import { Objeto, SIN_GUARDAR, type AbrirNota } from "./util";
+import { FijarNota } from "./Fijar";
 import s from "./Conversacion.module.css";
 
 const ICONO = {
@@ -64,6 +65,13 @@ const INFINITIVO: Record<string, string> = {
   plan: "actualizar el plan",
   agente: "lanzar los agentes",
 };
+
+/** Los pasos cuyo objeto es una nota o un archivo del vault (Leyó, Editó, Creó) se pueden fijar (spec § 4.2). */
+function fijable(p: Paso): boolean {
+  if (p.agente || p.estado === "error" || p.estado === "negado") return false;
+  if (!["leer", "editar", "escribir"].includes(p.clase) || !p.objeto) return false;
+  return !/^([a-zA-Z]:)?[\\/]/.test(p.objeto) && !p.objeto.includes("*");
+}
 
 export type ContextoRastro = {
   vista: VistaSesion;
@@ -126,6 +134,7 @@ function GrupoLecturas({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
             <div key={p.id} className={s.sub}>
               <Objeto objeto={p.objeto ?? p.herramienta} abrir={ctx.abrir} />
               {p.resumen ? ` · ${p.resumen}` : ""}
+              {fijable(p) && <FijarNota sesion={ctx.vista.id} ruta={p.objeto!} />}
             </div>
           ))}
         </div>
@@ -275,6 +284,7 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
           {contenido}
         </div>
       )}
+      {fijable(p) && <FijarNota sesion={ctx.vista.id} ruta={p.objeto!} />}
       {extra}
       {abierto && detalle && <div className={s.det}>{detalle}</div>}
     </div>

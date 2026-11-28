@@ -87,6 +87,9 @@ import { useSyncStore } from "@/stores/syncStore";
 import { useActividadIaStore } from "@/stores/actividadIaStore";
 import { allLeaves, findLeaf, useTabsStore, type LeafPane, type SplitEdge } from "@/stores/tabsStore";
 import { useTerminalStore } from "@/stores/terminalStore";
+import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { nombreDePestana } from "@/lib/claude/estado";
+import { esBorrador } from "@/lib/claude/pestana";
 import { ETIQUETA_ETAPA, useVaultSessionStore } from "@/stores/vaultSessionStore";
 import { useVaultStore } from "@/stores/vaultStore";
 
@@ -129,6 +132,12 @@ const fallo = (codigo: string, mensaje: string, datos: unknown = null) => new Fa
  * registra `WorkspaceShell` al montarse; sin ella no hay workspace en pantalla.
  */
 let navegar: ((notaId: string) => void) | null = null;
+
+/** El nombre de una pestaña de Claude para la IA (`FUN-XL-06`): «Claude · <título>», como en la barra. */
+function tituloClaudeMcp(sesion: string): string {
+  if (esBorrador(sesion)) return nombreDePestana("Nueva sesión");
+  return nombreDePestana(usePanelClaude.getState().sesiones[sesion]?.titulo ?? "Nueva sesión");
+}
 
 export function registrarNavegadorMcp(fn: ((notaId: string) => void) | null): void {
   navegar = fn;
@@ -427,7 +436,7 @@ function paneles(): PanelIa[] {
       const clase = tipoDePestana(t.notaId);
       const nota = clase === "nota" ? notas.find((n) => n.id === t.notaId) : undefined;
       return {
-        titulo: tituloDePestana(t.notaId, notas, sesiones),
+        titulo: tituloDePestana(t.notaId, notas, sesiones, tituloClaudeMcp),
         ruta: clase === "nota" ? t.notaId : clase === "archivo" ? rutaDeTabArchivo(t.notaId) : null,
         tipo: clase === "nota" ? tipoParaIa(nota?.tipo ?? "markdown") : clase === "enlaces" ? "referencias" : clase,
         activa: t.id === hoja.activeTabId,
@@ -769,7 +778,7 @@ async function dividir(args: Record<string, unknown>): Promise<Atendido> {
     const duplicar = seDuplicaAlDividir(tab.notaId, tipo);
     if (!duplicar && hoja.tabs.length > 1) {
       avisos.push(
-        `La pestaña «${tituloDePestana(tab.notaId, useVaultStore.getState().notas, useTerminalStore.getState().sesiones)}» ` +
+        `La pestaña «${tituloDePestana(tab.notaId, useVaultStore.getState().notas, useTerminalStore.getState().sesiones, tituloClaudeMcp)}» ` +
           `pasó del panel ${numero} al nuevo: los lienzos, dibujos, diagramas, visores, consolas y vistas globales ` +
           "no se duplican al dividir (igual que cuando divide el usuario).",
       );
