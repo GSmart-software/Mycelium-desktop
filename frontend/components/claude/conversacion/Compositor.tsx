@@ -6,7 +6,8 @@
  *   es un salto. Con Claude trabajando, Ctrl+Enter lo envía ahora (interrumpe) y
  *   Alt+Enter lo avisa sin interrumpir (si el adaptador sabe `avisar`).
  * - `/` al principio abre los comandos de `vista.comandos`, agrupados por
- *   origen; `@` abre los títulos del vault (la misma fuente del autocompletado
+ *   origen. Un comando se puede escribir entero y enviar (el adaptador lo corre
+ *   como comando, no como mensaje; su salida se ve en la conversación); `@` abre los títulos del vault (la misma fuente del autocompletado
  *   de `[[`) y elegir uno agrega el chip. Es un `listbox`: ↑↓ eligen, Enter o
  *   Tab completan, Esc cierra.
  * - Se le sueltan notas del árbol, pestañas, archivos y enlaces: «Suelta para
@@ -144,7 +145,10 @@ export const Compositor = memo(function Compositor({ vista, campoRef }: { vista:
         setSel(activa + (e.key === "ArrowDown" ? 1 : -1));
         return;
       }
-      if ((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) || e.key === "Tab") {
+      // El comando ya escrito entero (`/context` y Enter): se envía, no se completa.
+      const entero =
+        e.key === "Enter" && desplegable.marca === "/" && activa >= 0 && opciones[activa].texto.toLowerCase() === desplegable.consulta.toLowerCase();
+      if (((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) || e.key === "Tab") && !entero) {
         if (activa >= 0) {
           e.preventDefault();
           opciones[activa].aplicar();

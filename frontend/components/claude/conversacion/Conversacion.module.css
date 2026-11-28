@@ -88,6 +88,14 @@
 .tu { align-self: flex-end; max-width: min(76%, 520px); background: var(--cv-globo-tu); border: 1px solid color-mix(in srgb, var(--mic-accent) 34%, transparent); border-radius: 18px 18px 4px 18px; padding: 8px 12px 6px; position: relative; }
 .tu p { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .hora { display: block; text-align: right; font-size: 11px; color: var(--cv-paso); margin-top: 2px; }
+/* Un comando `/`: lo escrito en mono, y su salida como bloque propio (no es un globo de Claude). */
+.tuComando p code { font-size: 13px; background: transparent; padding: 0; }
+.salidaCmd { align-self: stretch; margin-left: 12px; border: 1px solid var(--mic-border); border-left: 3px solid color-mix(in srgb, var(--mic-accent) 55%, var(--mic-border)); border-radius: 6px; background: var(--mic-bg-surface); padding: 6px 10px; min-width: 0; }
+.salidaCmd h3, .salidaCmd summary { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--cv-tenue); display: flex; gap: 6px; align-items: center; }
+.salidaCmd summary { cursor: pointer; }
+.salidaCmd pre { margin: 6px 0 0; font-family: var(--mic-font-mono); font-size: 12px; line-height: 1.5; color: var(--mic-text-primary); white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+.salidaCmdError { border-left-color: var(--cv-error); }
+.salidaCmdError h3 { color: var(--cv-error-txt); }
 .encargo { align-self: flex-end; max-width: min(76%, 520px); border: 1.5px dashed color-mix(in srgb, var(--cv-hifa) 60%, transparent); background: var(--mic-bg-surface); border-radius: 18px 18px 4px 18px; padding: 8px 12px 6px; }
 .encargo .de { display: block; font-size: 11.5px; font-weight: 600; color: var(--cv-tenue); margin-bottom: 2px; }
 .encargo p { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; }

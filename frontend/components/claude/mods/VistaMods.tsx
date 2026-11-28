@@ -99,7 +99,7 @@ function PanelDeMod({ sesion, panel, viva, onPulsar }: { sesion: IdSesion; panel
     setAbriendo(true);
     void usePanelClaude
       .getState()
-      .correrComando(sesion, como.nombre, como.argumentos)
+      .correrComando(sesion, como.nombre, como.argumentos, { silencioso: true })
       .then((ok) => {
         if (!ok) setAbriendo(false);
       });

@@ -154,6 +154,19 @@ export type EventoSesion =
   /** El usuario (o la pestaña) mandó un mensaje; abre un turno. */
   | (Base & { tipo: "mensaje_usuario"; turno: IdTurno; texto: string; adjuntos?: string[] })
   | (Base & { tipo: "turno_inicio"; turno: IdTurno; agente?: IdAgente })
+  /**
+   * La pestaña corrió un comando `/` (orden `comando`, o un `enviar` cuyo texto
+   * es un comando): se ve como lo que escribió la persona. `comando` lo une con
+   * su `comando_fin`; `orden` es el id de la orden que lo pidió. Si el comando
+   * abre un turno (un skill, `/compact`), llegan además sus eventos de siempre,
+   * sin otro `mensaje_usuario`.
+   */
+  | (Base & { tipo: "comando_inicio"; comando: string; nombre: string; argumentos?: string; orden?: string })
+  /**
+   * Terminó el comando. `salida`: lo que mostró como texto (la tabla de
+   * `/context`), recortada; `error`: por qué falló, en palabras.
+   */
+  | (Base & { tipo: "comando_fin"; comando: string; ok: boolean; salida?: string; error?: string })
   /** Texto de la IA: `delta` va sumando; `fin` cierra ese bloque de texto (un globo). */
   | (Base & { tipo: "texto"; turno: IdTurno; bloque: string; delta: string; fin?: boolean; agente?: IdAgente })
   | (Base & { tipo: "pensando"; turno: IdTurno; agente?: IdAgente })
@@ -278,7 +291,12 @@ export type OrdenSesion =
   | { orden: "enviar_ahora"; id: string; texto: string; adjuntos?: string[] }
   | { orden: "avisar"; id: string; aviso: string; texto: string }
   | { orden: "responder_permiso"; id: string; permiso: IdPermiso; decision: "permitir" | "negar"; siempre?: boolean; motivo?: string }
-  | { orden: "comando"; id: string; nombre: string; argumentos?: string }
+  /**
+   * Correr un comando `/`. Con `silencioso` no se muestra en la conversación
+   * (volver a abrir el panel de un mod). Un `enviar` cuyo texto empieza con un
+   * comando (`/context`, `/progreso tablero`) también lo corre así.
+   */
+  | { orden: "comando"; id: string; nombre: string; argumentos?: string; silencioso?: boolean }
   /**
    * Cambiar el modelo **solo para esta sesión** (spec § 4.6). No va por `/model`:
    * ese comando guarda el modelo como el predeterminado del usuario y, a mitad de

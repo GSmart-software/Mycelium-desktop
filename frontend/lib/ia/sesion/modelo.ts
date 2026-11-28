@@ -114,6 +114,23 @@ export type Elemento =
       por?: "usuario" | "regla" | "terminal";
       resuelto?: number;
     }
+  /**
+   * Un comando `/` que corrió la pestaña: se dibuja como lo que escribió la
+   * persona (en mono) y, debajo, su salida.
+   */
+  | {
+      tipo: "comando";
+      id: string;
+      nombre: string;
+      argumentos?: string;
+      ts: number;
+      estado: "corriendo" | "ok" | "error";
+      salida?: string;
+      error?: string;
+      fin?: number;
+      /** La orden que lo pidió (para no repetir su error como mensaje del sistema). */
+      orden?: string;
+    }
   | {
       tipo: "sistema";
       id: string;

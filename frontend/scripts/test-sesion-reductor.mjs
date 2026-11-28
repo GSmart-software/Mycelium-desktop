@@ -475,3 +475,58 @@ test("reducirMods: un panel a la vista a la vez, su último dibujo se conserva y
   m = R.reducirMods(m, { tipo: "chau", sesion: "s1", ts: T0 + 11 });
   assert.ok(m.paneles.every((p) => !p.aLaVista));
 });
+
+test("un comando de la pestaña: lo escrito y su salida, sin repetir su error; la espera en la terminal se va al terminar", () => {
+  let v = aplicar([hola()]);
+  const identidadPrevia = v.elementos;
+  v = R.reducir(v, { tipo: "comando_inicio", sesion: "s1", ts: T0 + 1, comando: "cmd:o1", nombre: "context", orden: "o1" });
+  assert.notEqual(v.elementos, identidadPrevia);
+  const tipos = v.elementos.map((e) => e.tipo);
+  assert.deepEqual(tipos, ["marca", "comando"]); // día y el comando
+  const antes = v.elementos[1];
+  assert.equal(antes.estado, "corriendo");
+  // Repetido: no se duplica.
+  v = R.reducir(v, { tipo: "comando_inicio", sesion: "s1", ts: T0 + 1, comando: "cmd:o1", nombre: "context", orden: "o1" });
+  assert.equal(v.elementos.filter((e) => e.tipo === "comando").length, 1);
+  const dia = v.elementos[0];
+  v = R.reducir(v, { tipo: "comando_fin", sesion: "s1", ts: T0 + 2, comando: "cmd:o1", ok: true, salida: "## Context Usage" });
+  assert.equal(v.elementos[1].estado, "ok");
+  assert.equal(v.elementos[1].salida, "## Context Usage");
+  assert.equal(v.elementos[0], dia, "lo que no cambió conserva su identidad");
+  assert.equal(v.estado, "quieta");
+
+  // Su orden falla: el error ya está en el comando, no se repite.
+  v = R.reducir(v, { tipo: "comando_inicio", sesion: "s1", ts: T0 + 3, comando: "cmd:o2", nombre: "config", orden: "o2" });
+  v = R.reducir(v, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 4, detalle: "El comando /config espera…" });
+  assert.equal(v.estado, "esperando_terminal");
+  v = R.reducir(v, { tipo: "comando_fin", sesion: "s1", ts: T0 + 5, comando: "cmd:o2", ok: false, error: "falló" });
+  assert.equal(v.estado, "quieta");
+  const n = v.elementos.length;
+  v = R.reducir(v, { tipo: "local_orden_fallida", sesion: "s1", ts: T0 + 6, orden: "o2", error: "falló" });
+  assert.equal(v.elementos.length, n);
+  // Una orden sin comando (un `/model` rechazado, un mensaje que no salió): mensaje del sistema.
+  v = R.reducir(v, { tipo: "local_orden_fallida", sesion: "s1", ts: T0 + 7, orden: "o3", error: "No existe el comando /x." });
+  const ultimo = v.elementos[v.elementos.length - 1];
+  assert.equal(ultimo.tipo, "sistema");
+  assert.equal(ultimo.nivel, "error");
+  assert.match(ultimo.texto, /No existe el comando \/x/);
+
+  // Un comando sin terminar cuando la sesión se cierra queda como no terminado.
+  v = R.reducir(v, { tipo: "comando_inicio", sesion: "s1", ts: T0 + 8, comando: "cmd:o4", nombre: "permissions" });
+  v = R.reducir(v, { tipo: "chau", sesion: "s1", ts: T0 + 9 });
+  assert.equal(v.elementos.find((e) => e.id === "cmd:o4").estado, "error");
+
+  // Redibujar desde el registro da lo mismo que evento a evento.
+  const eventos = [
+    hola(),
+    { tipo: "comando_inicio", sesion: "s1", ts: T0 + 1, comando: "c1", nombre: "progreso", argumentos: "tablero" },
+    { tipo: "comando_fin", sesion: "s1", ts: T0 + 2, comando: "c1", ok: true, salida: "Abrí el tablero." },
+  ];
+  const deUna = aplicar(eventos);
+  const deAUna = eventos.reduce((x, e) => R.reducir(x, e), nueva());
+  assert.deepEqual(deUna.elementos, deAUna.elementos);
+  assert.equal(deUna.elementos[1].argumentos, "tablero");
+  // En la conversación es un elemento suelto (no va en la hifa de un turno).
+  const bloques = B.enBloques(deUna.elementos, deUna.pasos);
+  assert.deepEqual(bloques.map((b) => b.tipo), ["suelto", "suelto"]);
+});
