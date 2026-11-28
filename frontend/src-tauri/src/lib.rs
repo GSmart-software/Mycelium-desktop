@@ -18,6 +18,7 @@ mod indice;
 mod marco;
 mod mycignore;
 mod navegacion;
+mod panel_claude;
 mod pellizco;
 mod prefs_vault;
 mod recordatorios;
@@ -202,6 +203,8 @@ pub fn run() {
         // La captura global (`FUN-L-33`, Parte C): el historial de foco, el
         // aviso del registro y los pedidos a la ventana del vault.
         .manage(captura_global::CapturaState::default())
+        // El panel de Claude Code (`FUN-XL-06`): sus sesiones y el canal local.
+        .manage(panel_claude::PanelState::default())
         // Al cerrarse una ventana hay que soltar lo suyo (`FUN-L-16`): su
         // watcher, sus terminales y el vault que tenía abierto. Sin esto el vault
         // quedaría marcado como abierto para siempre —no se podría reabrir en
@@ -225,6 +228,18 @@ pub fn run() {
             terminal::terminal_escribir,
             terminal::terminal_redimensionar,
             terminal::terminal_cerrar,
+            // El panel de Claude Code (`FUN-XL-06`, `lib/ia/sesion/comandos.ts`).
+            panel_claude::claude_detectar,
+            panel_claude::claude_sesion_crear,
+            panel_claude::claude_ordenar,
+            panel_claude::claude_sesion_terminar,
+            panel_claude::claude_sesion_adoptar,
+            panel_claude::claude_sesiones,
+            panel_claude::claude_registro,
+            panel_claude::claude_agente,
+            panel_claude::claude_terminal_cruda,
+            panel_claude::claude_escribir_crudo,
+            panel_claude::claude_renombrar,
             archivos::exportar_a_carpeta,
             archivos::conflictos_de_copia,
             archivos::copiar_arbol,

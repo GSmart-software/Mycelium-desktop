@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// Sesión viva: el master (para redimensionar), el writer (input del usuario) y
 /// el proceso hijo (para matarlo al cerrar la pestaña).
@@ -205,6 +205,11 @@ pub fn terminal_abrir(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    // El PTY oculto de una sesión del panel de Claude (`FUN-XL-06`): no se
+    // lanza nada, se adjunta. Ver `panel_claude` § «Ver la terminal cruda».
+    if let Some(sesion) = crate::panel_claude::sesion_de_terminal(&id) {
+        return crate::panel_claude::terminal_adjuntar(ventana.app_handle(), ventana.label(), sesion, cols, rows);
+    }
     let vault = crate::ventanas::vault_de_ventana(&ventana)
         .ok_or("Abre un vault para usar la terminal: la consola arranca en su carpeta.")?;
     let ejecutable = resolver_shell(&terminal_shells(), &shell)?;
@@ -295,7 +300,7 @@ pub fn terminal_abrir(
 /// inválidos de verdad (no una secuencia a medio llegar) se reemplazan acá
 /// mismo y no se arrastran: si no, un byte suelto trabaría el flujo para
 /// siempre esperando un carácter que nunca va a completarse.
-fn decodificar(pendiente: &mut Vec<u8>, leido: &[u8]) -> String {
+pub(crate) fn decodificar(pendiente: &mut Vec<u8>, leido: &[u8]) -> String {
     pendiente.extend_from_slice(leido);
     let mut salida = String::new();
     loop {
@@ -347,10 +352,14 @@ pub fn cerrar_de_ventana(state: &TerminalesState, label: &str) {
 /// Input del usuario (teclas de xterm) → PTY.
 #[tauri::command]
 pub fn terminal_escribir(
+    ventana: tauri::Window,
     state: tauri::State<TerminalesState>,
     id: String,
     datos: String,
 ) -> Result<(), String> {
+    if let Some(sesion) = crate::panel_claude::sesion_de_terminal(&id) {
+        return crate::panel_claude::terminal_escribir(ventana.app_handle(), ventana.label(), sesion, &datos);
+    }
     let mut sesiones = state.0.lock().map_err(|_| "Estado de terminales no disponible")?;
     let sesion = sesiones.get_mut(&id).ok_or("Terminal no encontrada")?;
     sesion
@@ -362,11 +371,15 @@ pub fn terminal_escribir(
 /// Sincroniza el tamaño del PTY con el del xterm visible (addon fit).
 #[tauri::command]
 pub fn terminal_redimensionar(
+    ventana: tauri::Window,
     state: tauri::State<TerminalesState>,
     id: String,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    if let Some(sesion) = crate::panel_claude::sesion_de_terminal(&id) {
+        return crate::panel_claude::terminal_redimensionar(ventana.app_handle(), ventana.label(), sesion, cols, rows);
+    }
     let sesiones = state.0.lock().map_err(|_| "Estado de terminales no disponible")?;
     let sesion = sesiones.get(&id).ok_or("Terminal no encontrada")?;
     sesion
@@ -376,8 +389,15 @@ pub fn terminal_redimensionar(
 }
 
 /// Mata el proceso y descarta la sesión (cerrar pestaña). Idempotente.
+///
+/// La terminal cruda de una sesión del panel de Claude solo se **suelta**:
+/// Claude sigue corriendo, y termina con `claude_sesion_terminar`.
 #[tauri::command]
-pub fn terminal_cerrar(state: tauri::State<TerminalesState>, id: String) -> Result<(), String> {
+pub fn terminal_cerrar(app: tauri::AppHandle, state: tauri::State<TerminalesState>, id: String) -> Result<(), String> {
+    if let Some(sesion) = crate::panel_claude::sesion_de_terminal(&id) {
+        crate::panel_claude::terminal_soltar(&app, sesion);
+        return Ok(());
+    }
     let mut sesiones = state.0.lock().map_err(|_| "Estado de terminales no disponible")?;
     if let Some(mut sesion) = sesiones.remove(&id) {
         let _ = sesion.child.kill();

@@ -49,3 +49,14 @@ export const TOPE_CUERPO = 4 * 1024 * 1024;
 export const EVENTO_TAURI = "panel-claude-eventos";
 /** Evento Tauri cuando el proceso de una sesión termina: `{ sesion, codigo }`. */
 export const EVENTO_TAURI_FIN = "panel-claude-fin";
+/**
+ * Evento Tauri con las respuestas del adaptador a las órdenes (lo que llega a
+ * `/respuestas`): `{ sesion, respuestas: RespuestaOrden[] }`.
+ */
+export const EVENTO_TAURI_RESPUESTAS = "panel-claude-respuestas";
+/**
+ * Id de consola del PTY oculto de una sesión (`claude_terminal_cruda`): la consola
+ * de siempre (`lib/terminal.ts`) lo abre con `terminal_abrir`, que en Rust
+ * **adjunta** en vez de lanzar, y `terminal_cerrar` lo suelta sin matar a Claude.
+ */
+export const PREFIJO_TERMINAL_CRUDA = "claude-";

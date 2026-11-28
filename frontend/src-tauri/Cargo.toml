@@ -110,6 +110,10 @@ tokio = { version = "1", features = ["net", "io-util", "sync", "time", "macros",
 # propias: las fija sqlx, y así no se compila una segunda copia de SQLite.
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
 libsqlite3-sys = { version = "0.30", default-features = false }
+# El panel de Claude (`FUN-XL-06`, src/panel_claude/): el token de cada sesión y
+# el uuid con que se lanza Claude Code salen del generador del sistema. Ya
+# estaba en el árbol (rand, tauri): no se compila nada nuevo.
+getrandom = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"

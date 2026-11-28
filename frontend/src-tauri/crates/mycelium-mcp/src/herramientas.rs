@@ -32,6 +32,11 @@
 //! `FUN-S-40`: `mycelium_bandeja`, leer las dos bandejas (la del vault y la
 //! personal) y quitar entradas por número con la huella de la lectura; la app
 //! numera, compara y escribe por su camino (`lib/mcpBandeja.ts`).
+//! `FUN-XL-06`: `mycelium_tablero`, el tablero de la sesión del panel de
+//! Claude de Mycelium (decisiones, anotaciones, fijados, propuestas) y los
+//! pendientes del vault. Solo existe en una sesión abierta desde el panel: la
+//! sesión sale de `MYCELIUM_PANEL_SESION`, que Claude Code hereda de Mycelium y
+//! le pasa a este proceso; el tablero lo lleva la app (`stores/tableroStore.ts`).
 //! Cada herramienta nueva se
 //! declara en [`definiciones`] y se atiende en [`llamar`]; la lógica de cada
 //! operación vive en la app (`lib/mcpControl.ts`), donde ya existe, y acá solo
@@ -56,7 +61,7 @@ use crate::servidor::Estado;
 use crate::vault::VaultResuelto;
 
 /// Los nombres de las herramientas que este servidor atiende.
-const NOMBRES: [&str; 22] = [
+const NOMBRES: [&str; 23] = [
     "mycelium_estado",
     "mycelium_abrir",
     "mycelium_dividir",
@@ -79,6 +84,7 @@ const NOMBRES: [&str; 22] = [
     "mycelium_reservar",
     "mycelium_diagnosticos",
     "mycelium_bandeja",
+    "mycelium_tablero",
 ];
 
 /// Los nombres de los colores de la paleta del calendario, para las
@@ -534,6 +540,7 @@ pub fn definiciones() -> Vec<Value> {
         }),
         definicion_diagnosticos(),
         definicion_bandeja(),
+        definicion_tablero(),
     ]
 }
 
@@ -654,6 +661,11 @@ pub fn llamar(estado: &Estado, nombre: &str, args: &Value) -> Option<Value> {
     if !NOMBRES.contains(&nombre) {
         return None;
     }
+    // El tablero es de una sesión del panel: sin ella no hay a quién hablarle,
+    // y eso se dice antes que cualquier problema del vault.
+    if nombre == "mycelium_tablero" && sesion_de_panel().is_none() {
+        return Some(texto(sin_sesion_de_panel(), true));
+    }
     // Sin vault no hay ventana a la que hablarle: toda herramienta lo dice
     // igual, con los vaults registrados.
     let vault = match &estado.vault {
@@ -685,6 +697,7 @@ pub fn llamar(estado: &Estado, nombre: &str, args: &Value) -> Option<Value> {
         "mycelium_reservar" => herramienta_coordinacion(estado, vault, "reservar", args),
         "mycelium_diagnosticos" => herramienta_consulta(estado, vault, "diagnosticos", args, redactar_diagnosticos),
         "mycelium_bandeja" => herramienta_bandeja(estado, vault, args),
+        "mycelium_tablero" => herramienta_tablero(estado, vault, args),
         _ => unreachable!("nombre validado arriba"),
     })
 }
@@ -1304,6 +1317,258 @@ fn herramienta_bandeja(estado: &Estado, vault: &VaultResuelto, args: &Value) -> 
             texto(t, true)
         }
         Err(SinResultado::Error(e)) => texto(e, true),
+    }
+}
+
+// ── mycelium_tablero (`FUN-XL-06`) ────────────────────────────────────────
+
+/// La variable con la que Mycelium le dice a Claude Code (y este a sus
+/// servidores MCP) de qué sesión del panel es (`ENTORNO.sesion` de
+/// `lib/ia/sesion/canal.ts`).
+pub const VARIABLE_SESION: &str = "MYCELIUM_PANEL_SESION";
+
+/// El código de error cuando no hay sesión de panel.
+pub const SIN_SESION_DE_PANEL: &str = "SIN_SESION_DE_PANEL";
+
+/// Tope de cada texto que se anota en el tablero.
+const TOPE_TEXTO_TABLERO: usize = 4000;
+
+fn sesion_de_panel() -> Option<String> {
+    std::env::var(VARIABLE_SESION).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn sin_sesion_de_panel() -> String {
+    format!(
+        "{SIN_SESION_DE_PANEL}: el tablero solo existe en las sesiones abiertas desde el panel de Claude de Mycelium \
+         (la pestaña «Claude» de la app). Esta sesión corre en una terminal, así que no tiene tablero: lo que \
+         quieras dejar registrado, escríbelo en una nota del vault."
+    )
+}
+
+fn definicion_tablero() -> Value {
+    json!({
+        "name": "mycelium_tablero",
+        "title": "El tablero de la sesión",
+        "description": "El TABLERO de esta sesión del panel de Claude de Mycelium: la memoria de trabajo de CORTO plazo \
+            que el usuario ve al lado de la conversación (decisiones, anotaciones, notas fijadas para mirar, propuestas), \
+            y los PENDIENTES del vault, que se comparten entre sesiones. Lo que deba durar va al vault como nota: para \
+            eso, `proponer` (el usuario acepta o descarta) o escribir la nota. Acciones: `leer` (el tablero y los \
+            pendientes, con sus ids); `decidir` (una decisión tomada, con `texto` y opcional `porque`); `anotar` (un \
+            dato o hallazgo, `texto`); `fijar` (una nota o archivo del vault que el usuario debería mirar: `ruta` y \
+            `motivo`); `desfijar` (`ruta`; solo lo que fijaste tú: lo del usuario contesta FIJADO_POR_USUARIO); \
+            `pendiente` (algo para después, `texto`); `completar` (un pendiente, por su `id`); `proponer` (llevar algo \
+            al vault: `sobre` qué elemento o tema, `destino` la nota, `texto` el motivo). Anota poco y lo que valga: \
+            no repitas la conversación. Solo funciona en sesiones abiertas desde el panel (si no, SIN_SESION_DE_PANEL).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "accion": {
+                    "type": "string",
+                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer"],
+                    "description": "Qué hacer. Por defecto leer."
+                },
+                "texto": { "type": "string", "description": "decidir, anotar, pendiente: el texto. proponer: por qué llevarlo al vault." },
+                "porque": { "type": "string", "description": "decidir: opcional, el motivo de la decisión." },
+                "ruta": { "type": "string", "description": "fijar, desfijar: la nota o archivo, relativo al vault (`docs/Plan.md`)." },
+                "motivo": { "type": "string", "description": "fijar: por qué el usuario debería mirarla, en una línea." },
+                "id": { "type": "string", "description": "completar: el id del pendiente, como lo dio `leer`." },
+                "sobre": { "type": "string", "description": "proponer: qué se llevaría al vault (el elemento del tablero o el tema)." },
+                "destino": { "type": "string", "description": "proponer: la nota del vault donde iría (nueva o existente)." }
+            },
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
+    })
+}
+
+/// Valida los argumentos de `mycelium_tablero` y arma los de la op `tablero`:
+/// `{ sesion, accion, ... }` con solo los campos de esa acción (`AccionTablero`
+/// de `lib/ia/sesion/tablero.ts`).
+pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
+    let invalido = |m: String| Err(format!("{}: {m}", codigo::INVALIDO));
+    if !(args.is_object() || args.is_null()) {
+        return invalido("los argumentos van en un objeto.".into());
+    }
+    let accion = match args.get("accion").filter(|v| !v.is_null()) {
+        None => "leer",
+        Some(v) => match v.as_str() {
+            Some(a @ ("leer" | "decidir" | "anotar" | "fijar" | "desfijar" | "pendiente" | "completar" | "proponer")) => a,
+            _ => return invalido("`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar o proponer.".into()),
+        },
+    };
+    let (obligatorios, opcionales): (&[&str], &[&str]) = match accion {
+        "leer" => (&[], &[]),
+        "decidir" => (&["texto"], &["porque"]),
+        "anotar" | "pendiente" => (&["texto"], &[]),
+        "fijar" => (&["ruta", "motivo"], &[]),
+        "desfijar" => (&["ruta"], &[]),
+        "completar" => (&["id"], &[]),
+        "proponer" => (&["sobre", "destino", "texto"], &[]),
+        _ => unreachable!("acción validada arriba"),
+    };
+    let mut salida = json!({ "sesion": sesion, "accion": accion });
+    let campos = obligatorios.iter().map(|c| (*c, true)).chain(opcionales.iter().map(|c| (*c, false)));
+    for (campo, obligatorio) in campos {
+        match args.get(campo).filter(|v| !v.is_null()) {
+            None if obligatorio => return invalido(format!("«{accion}» necesita `{campo}`.")),
+            None => {}
+            Some(v) => {
+                let Some(t) = v.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                    return invalido(format!("`{campo}` es un texto no vacío."));
+                };
+                if t.chars().count() > TOPE_TEXTO_TABLERO {
+                    return invalido(format!(
+                        "`{campo}` es demasiado largo (hasta {TOPE_TEXTO_TABLERO} caracteres): resúmelo, o escríbelo en una nota."
+                    ));
+                }
+                // Las rutas, con `/` como las del vault.
+                salida[campo] = if campo == "ruta" { json!(t.replace('\\', "/")) } else { json!(t) };
+            }
+        }
+    }
+    Ok(salida)
+}
+
+/// Una línea por elemento de una lista del tablero.
+fn lineas_tablero(t: &mut String, titulo: &str, lista: Option<&Value>, f: impl Fn(&Value) -> String) {
+    let lista = lista.and_then(Value::as_array).cloned().unwrap_or_default();
+    if lista.is_empty() {
+        return;
+    }
+    t.push_str(&format!("\n{titulo}:"));
+    for e in &lista {
+        let quien = if s(e, "autor") == "usuario" { " (usuario)" } else { "" };
+        let id = s(e, "id");
+        let id = if id.is_empty() { String::new() } else { format!(" · id {id}") };
+        t.push_str(&format!("\n  - {}{quien}{id}", f(e)));
+    }
+}
+
+/// La respuesta de la app a la op `tablero`. Si trae `texto`, ya viene
+/// redactada; si no, con `efecto` se dice el efecto, y una lectura (`tablero`
+/// y `pendientes`) se arma acá.
+pub fn redactar_tablero(r: &Value) -> String {
+    if let Some(t) = r.get("texto").and_then(Value::as_str) {
+        return t.to_string();
+    }
+    let lectura = r.get("tablero").is_some() || r.get("pendientes").is_some();
+    if !lectura {
+        let efecto = s(r, "efecto");
+        return if efecto.is_empty() { "Hecho.".to_string() } else { efecto.to_string() };
+    }
+    let tb = r.get("tablero").unwrap_or(&Value::Null);
+    let mut t = String::from("Tablero de la sesión");
+    let antes = t.len();
+    lineas_tablero(&mut t, "Decisiones", tb.get("decisiones"), |e| {
+        let porque = s(e, "porque");
+        if porque.is_empty() {
+            s(e, "texto").to_string()
+        } else {
+            format!("{} — porque {porque}", s(e, "texto"))
+        }
+    });
+    lineas_tablero(&mut t, "Anotaciones", tb.get("anotaciones"), |e| s(e, "texto").to_string());
+    lineas_tablero(&mut t, "Fijados", tb.get("fijados"), |e| {
+        if s(e, "tipo") == "fijado_mensaje" {
+            return format!("mensaje: «{}»", s(e, "extracto"));
+        }
+        let motivo = s(e, "motivo");
+        let estado = match s(e, "estado") {
+            "en_papelera" => " [en la papelera]",
+            "no_existe" => " [ya no existe]",
+            _ => "",
+        };
+        if motivo.is_empty() {
+            format!("{}{estado}", s(e, "ruta"))
+        } else {
+            format!("{}{estado} — {motivo}", s(e, "ruta"))
+        }
+    });
+    lineas_tablero(&mut t, "Propuestas para el vault", tb.get("propuestas"), |e| {
+        format!("{} → {}: {}", s(e, "sobre"), s(e, "destino"), s(e, "texto"))
+    });
+    if t.len() == antes {
+        t.push_str(": vacío.");
+    }
+    let pendientes = r.get("pendientes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let abiertos: Vec<&Value> = pendientes.iter().filter(|p| p.get("hecho").and_then(Value::as_bool) != Some(true)).collect();
+    if abiertos.is_empty() {
+        t.push_str("\nPendientes del vault: ninguno abierto.");
+    } else {
+        t.push_str("\nPendientes del vault:");
+        for p in abiertos {
+            let origen = s(p, "origen");
+            let origen = if origen.is_empty() { String::new() } else { format!(" ({origen})") };
+            t.push_str(&format!("\n  - {}{origen} · id {}", s(p, "texto"), s(p, "id")));
+        }
+    }
+    t
+}
+
+fn herramienta_tablero(estado: &Estado, vault: &VaultResuelto, args: &Value) -> Value {
+    let Some(sesion) = sesion_de_panel() else { return texto(sin_sesion_de_panel(), true) };
+    let args = match validar_tablero(args, &sesion) {
+        Ok(a) => a,
+        Err(e) => return texto(e, true),
+    };
+    match pedir(estado, vault, "tablero", args) {
+        Ok(r) => texto(redactar_tablero(&r), false),
+        Err(SinResultado::NadieEscucha) => texto(sin_ventana(vault), true),
+        Err(SinResultado::Error(e)) => texto(e, true),
+    }
+}
+
+#[cfg(test)]
+mod tests_tablero {
+    use super::*;
+
+    #[test]
+    fn valida_cada_accion() {
+        let v = validar_tablero(&json!({}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "leer"}));
+        let v = validar_tablero(&json!({"accion": "decidir", "texto": " Usar A ", "porque": "más simple"}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "decidir", "texto": "Usar A", "porque": "más simple"}));
+        // Los campos de otra acción no viajan.
+        let v = validar_tablero(&json!({"accion": "anotar", "texto": "x", "ruta": "a.md"}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "anotar", "texto": "x"}));
+        let v = validar_tablero(&json!({"accion": "fijar", "ruta": "docs\\Plan.md", "motivo": "ver"}), "s1").unwrap();
+        assert_eq!(v["ruta"], "docs/Plan.md");
+        assert!(validar_tablero(&json!({"accion": "fijar", "ruta": "a.md"}), "s1").unwrap_err().contains("motivo"));
+        assert!(validar_tablero(&json!({"accion": "completar"}), "s1").unwrap_err().starts_with("INVALIDO"));
+        assert!(validar_tablero(&json!({"accion": "proponer", "sobre": "a", "destino": "b"}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "anotar", "texto": "  "}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "anotar", "texto": 3}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "borrar"}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "anotar", "texto": "a".repeat(TOPE_TEXTO_TABLERO + 1)}), "s1").is_err());
+    }
+
+    #[test]
+    fn redacta_la_lectura_y_el_efecto() {
+        assert_eq!(redactar_tablero(&json!({"texto": "ya redactado"})), "ya redactado");
+        assert_eq!(redactar_tablero(&json!({"efecto": "Anoté «x»."})), "Anoté «x».");
+        assert_eq!(redactar_tablero(&json!({})), "Hecho.");
+        let t = redactar_tablero(&json!({
+            "tablero": {
+                "decisiones": [{"id": "d1", "autor": "ia", "texto": "Usar A", "porque": "simple"}],
+                "anotaciones": [],
+                "fijados": [{"id": "f1", "autor": "usuario", "tipo": "fijado_nota", "ruta": "docs/Plan.md", "estado": "en_papelera"}],
+                "propuestas": []
+            },
+            "pendientes": [{"id": "p1", "texto": "Revisar", "hecho": false, "origen": "para después"}, {"id": "p2", "texto": "Hecho", "hecho": true}]
+        }));
+        assert!(t.contains("- Usar A — porque simple · id d1"), "{t}");
+        assert!(t.contains("- docs/Plan.md [en la papelera] (usuario) · id f1"), "{t}");
+        assert!(t.contains("- Revisar (para después) · id p1"), "{t}");
+        assert!(!t.contains("p2"), "{t}");
+        let t = redactar_tablero(&json!({"tablero": {}, "pendientes": []}));
+        assert_eq!(t, "Tablero de la sesión: vacío.\nPendientes del vault: ninguno abierto.");
+    }
+
+    #[test]
+    fn esta_declarada() {
+        let d = definiciones().into_iter().find(|d| d["name"] == "mycelium_tablero").unwrap();
+        let acciones = d.pointer("/inputSchema/properties/accion/enum").unwrap().as_array().unwrap().len();
+        assert_eq!(acciones, 8);
     }
 }
 
