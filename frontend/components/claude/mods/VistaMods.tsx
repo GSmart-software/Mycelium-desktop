@@ -132,6 +132,7 @@ function PanelDeMod({ sesion, panel, viva, onPulsar }: { sesion: IdSesion; panel
             mod={panel.mod}
             sitio="panel"
             panel={panel.id}
+            columnas={panel.columnas}
             // Solo el panel a la vista se dibuja en la terminal: el resto no se puede pulsar.
             onPulsar={panel.aLaVista && viva ? onPulsar : undefined}
             motivo={onPulsar && !panel.aLaVista ? "Ábrelo para pulsar sus botones" : undefined}

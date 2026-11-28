@@ -8,8 +8,10 @@
  * Cómo se traduce el vocabulario de la terminal:
  * - `Box` → una caja flex (en fila, como en Ink, salvo `flexDirection`). Las
  *   medidas son **columnas y filas de terminal**: el ancho va en `ch` (con la
- *   fuente monoespaciada, una columna es un `ch`) y como máximo el 100 % del
- *   lugar, recortando lo que sobra; el alto en líneas (`--mods-linea`).
+ *   fuente monoespaciada, una columna es un `ch`) y el alto en líneas
+ *   (`--mods-linea`). En la franja (`rigido` falso), una caja nunca pasa del
+ *   100 % del lugar y se recorta lo que sobra; en un panel (`rigido`), conserva
+ *   su ancho de terminal y lo que no entra se desplaza a lo ancho.
  * - `Text` → un tramo de texto con su color (`colores.ts`), `bold`, `dimColor`,
  *   cursiva, subrayado, tachado, invertido y su forma de cortar (`wrap`).
  * - `Button` → un botón; dibuja sus hijos si los tiene, si no su `label`. Su
@@ -79,8 +81,11 @@ const JUSTIFICAR = new Set(["flex-start", "center", "flex-end", "space-between",
 const DIRECCION = new Set(["row", "column", "row-reverse", "column-reverse"]);
 const ENVOLVER = new Set(["nowrap", "wrap", "wrap-reverse"]);
 
+/** Cómo se traduce: `rigido` conserva la disposición de la terminal (los paneles). */
+export type OpcionesTraducir = { rigido?: boolean };
+
 /** El estilo de una `Box`. */
-export function estiloCaja(p: Record<string, unknown>): EstiloDibujo {
+export function estiloCaja(p: Record<string, unknown>, rigido = false): EstiloDibujo {
   const e: EstiloDibujo = {};
   const pon = (k: string, v: string | number | undefined) => {
     if (v !== undefined) e[k] = v;
@@ -94,11 +99,12 @@ export function estiloCaja(p: Record<string, unknown>): EstiloDibujo {
   if (typeof p.flexGrow === "number") e.flexGrow = p.flexGrow;
   if (typeof p.flexShrink === "number") e.flexShrink = p.flexShrink;
 
-  // Ancho y alto: en columnas y filas, nunca más que el lugar que hay.
+  // Ancho y alto: en columnas y filas. En la franja, nunca más que el lugar
+  // que hay; en un panel, el ancho de la terminal (el panel se desplaza).
   const w = medida(p.width, "ancho");
   if (w) {
     e.width = w;
-    e.maxWidth = "100%";
+    if (!rigido) e.maxWidth = "100%";
     e.flexShrink = e.flexShrink ?? 1;
   }
   pon("minWidth", medida(p.minWidth, "ancho"));
@@ -178,20 +184,25 @@ function juntar(nodos: NodoDibujo[]): NodoDibujo[] {
 const PROFUNDIDAD = 64;
 
 /** El árbol de un mod → nodos de la pestaña. `mod` es el dueño, para los botones sin `press`. */
-export function traducir(arbol: ArbolMod | ArbolMod[] | null | undefined | unknown, mod: string, prof = 0): NodoDibujo[] {
+export function traducir(
+  arbol: ArbolMod | ArbolMod[] | null | undefined | unknown,
+  mod: string,
+  opciones: OpcionesTraducir = {},
+  prof = 0,
+): NodoDibujo[] {
   if (arbol === null || arbol === undefined || arbol === false || prof > PROFUNDIDAD) return [];
-  if (Array.isArray(arbol)) return juntar(arbol.flatMap((a) => traducir(a, mod, prof + 1)));
+  if (Array.isArray(arbol)) return juntar(arbol.flatMap((a) => traducir(a, mod, opciones, prof + 1)));
   if (typeof arbol === "string") return arbol ? [{ k: "texto", texto: arbol }] : [];
   if (typeof arbol === "number") return [{ k: "texto", texto: String(arbol) }];
   if (typeof arbol !== "object") return [];
   const n = arbol as { type?: unknown; props?: Record<string, unknown>; press?: { mod?: string } };
   const p = n.props ?? {};
-  const hijos = () => juntar(hijosDe(n).flatMap((h) => traducir(h, mod, prof + 1)));
+  const hijos = () => juntar(hijosDe(n).flatMap((h) => traducir(h, mod, opciones, prof + 1)));
   switch (n.type) {
     case "engine":
       return [];
     case "Box":
-      return [{ k: "caja", estilo: estiloCaja(p), hijos: hijos() }];
+      return [{ k: "caja", estilo: estiloCaja(p, opciones.rigido), hijos: hijos() }];
     case "Text": {
       const { estilo, corta } = estiloLetra(p);
       return [{ k: "letra", estilo, corta, hijos: hijos() }];
