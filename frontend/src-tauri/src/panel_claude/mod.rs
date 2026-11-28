@@ -66,8 +66,11 @@ pub const PREFIJO_TERMINAL: &str = "claude-";
 /// Cuánto de la salida cruda se guarda para «Ver la terminal cruda».
 const TOPE_HISTORIAL: usize = 256 * 1024;
 
-/// Tamaño del PTY oculto. La consola lo redimensiona al adjuntarse.
-const COLUMNAS: u16 = 120;
+/// Tamaño del PTY oculto. La consola lo redimensiona al adjuntarse y lo
+/// devuelve a este al soltarse. 160 columnas y no 120: los mods dimensionan su
+/// dibujo con el ancho del PTY (a 120 dibujan angosto) y un panel que un mod
+/// abre sin que la persona lo pida solo se dibuja desde 144 (spec § 10.1).
+const COLUMNAS: u16 = 160;
 const FILAS: u16 = 40;
 
 /// Lo que comparten la sesión, su hilo lector y su hilo de espera.
@@ -753,6 +756,9 @@ pub fn terminal_soltar(app: &AppHandle, sesion: &str) {
     let vivas = bloquear(&estado.0.vivas);
     if let Some(v) = vivas.get(sesion) {
         bloquear(&v.compartido).cruda = None;
+        // De vuelta al tamaño de la terminal oculta, para que los mods vuelvan a
+        // dibujar con su ancho (la consola lo había cambiado al adjuntarse).
+        let _ = v.master.resize(PtySize { rows: FILAS, cols: COLUMNAS, pixel_width: 0, pixel_height: 0 });
     }
 }
 

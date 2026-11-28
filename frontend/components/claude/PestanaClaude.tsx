@@ -29,6 +29,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Conversacion from "@/components/claude/conversacion/Conversacion";
 import Tablero from "@/components/claude/tablero/Tablero";
+import { SelectorDerecho } from "@/components/claude/mods/SelectorDerecho";
+import VistaMods from "@/components/claude/mods/VistaMods";
 import { IconoGrafo } from "@/components/workspace/IconoGrafo";
 import {
   abiertaAlLado,
@@ -227,6 +229,16 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const izqGlobal = useClaudeUi((s) => s.izqPlegado);
   const tableroPlegado = useClaudeUi((s) => s.tableroPlegado);
   const nuevosTablero = useTablero((s) => s.nuevos(sesion));
+  const vistaDerecha = useClaudeUi((s) => s.vistaDerecha);
+  const panelesMods = usePanelClaude((s) => s.mods[sesion]?.paneles.length ?? 0);
+  // La vista «Mods» se ofrece si la sesión tiene la capacidad y algún mod dibuja
+  // o tiene comandos (sin mods no hay nada que ver).
+  const hayMods = usePanelClaude((s) => {
+    const v = s.sesiones[sesion];
+    if (!v?.capacidades.includes("mods")) return false;
+    const m = s.mods[sesion];
+    return !!m?.paneles.length || !!m?.banda.length || v.comandos.some((c) => c.origen === "plugin" && !!c.mod);
+  });
 
   const [ancho, setAncho] = useState<Ancho>("ancho");
   const [agente, setAgente] = useState<IdAgente | null>(null);
@@ -514,6 +526,8 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   }
 
   const terminada = fase === "sesion" && vista?.estado === "terminada" && !demo;
+  const derecha = hayMods ? vistaDerecha : "tablero";
+  const selector = hayMods ? <SelectorDerecho actual={derecha} paneles={panelesMods} /> : undefined;
   const tira = izqPlegado || ancho === "angosto";
 
   return (
@@ -576,12 +590,25 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
         </div>
         {conTablero && ancho === "ancho" && (
           <div className={styles.columnaTablero} data-seccion-claude="tablero">
-            <Tablero sesion={sesion} plegado={tableroPlegado} onPlegar={(v) => useClaudeUi.getState().setTableroPlegado(v)} />
+            {derecha === "mods" && !tableroPlegado ? (
+              <VistaMods sesion={sesion} selector={selector} onPlegar={(v) => useClaudeUi.getState().setTableroPlegado(v)} />
+            ) : (
+              <Tablero
+                sesion={sesion}
+                plegado={tableroPlegado}
+                onPlegar={(v) => useClaudeUi.getState().setTableroPlegado(v)}
+                selector={selector}
+              />
+            )}
           </div>
         )}
         {conTablero && ancho !== "ancho" && cajon && (
           <div className={`${styles.cajon} ${styles.entra}`} data-seccion-claude="tablero">
-            <Tablero sesion={sesion} plegado={false} onPlegar={() => setCajon(false)} cajon onCerrar={() => setCajon(false)} />
+            {derecha === "mods" ? (
+              <VistaMods sesion={sesion} selector={selector} onPlegar={() => setCajon(false)} cajon onCerrar={() => setCajon(false)} />
+            ) : (
+              <Tablero sesion={sesion} plegado={false} onPlegar={() => setCajon(false)} cajon onCerrar={() => setCajon(false)} selector={selector} />
+            )}
           </div>
         )}
       </div>

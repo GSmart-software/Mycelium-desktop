@@ -41,7 +41,8 @@ export type Capacidad =
   | "tareas" // el plan nativo (TodoWrite)
   | "agentes" // subagentes
   | "sesiones" // listar sesiones anteriores y retomarlas
-  | "avisos"; // reintentos, errores, límites
+  | "avisos" // reintentos, errores, límites
+  | "mods"; // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod`; se pide con `mods_suscribir`
 
 /** Identificadores. */
 export type IdSesion = string;
@@ -98,6 +99,8 @@ export type ComandoDisponible = {
   descripcion?: string;
   origen: "servicio" | "skill" | "plugin" | "propio";
   argumentos?: string;
+  /** Con origen `plugin`: el mod que lo agregó, si el servicio lo sabe (para abrir su panel). */
+  mod?: string;
 };
 
 export type ModeloDisponible = { id: string; nombre: string; descripcion?: string };
@@ -116,6 +119,20 @@ export type PedidoPermiso = {
 // ── Adaptador → Mycelium ─────────────────────────────────────────────────────
 
 type Base = { sesion: IdSesion; ts: number };
+
+/**
+ * Un nodo del árbol de dibujo de un mod (el `RenderElement` de Claude Code, como
+ * dato): `Box`, `Text`, `Button`… con sus props e hijos; en un botón, de qué mod
+ * es (`press.mod`; su dirección es `props.key`). `engine` marca el lugar de lo
+ * que dibuja el propio motor: se ignora. Lo que la pestaña no conoce se avisa,
+ * no se adivina (`components/claude/mods/traducir.ts`).
+ */
+export type ArbolMod =
+  | string
+  | { type: string; props?: Record<string, unknown>; children?: ArbolMod[]; press?: { mod: string }; ref?: number };
+
+/** Una fila de la franja de los mods: la de un mod, con su árbol. */
+export type FilaModEvento = { mod: string; arbol: ArbolMod };
 
 export type EventoSesion =
   /** Primer evento de una conexión. */
@@ -192,6 +209,41 @@ export type EventoSesion =
   | (Base & { tipo: "consumo"; consumo: Consumo })
   | (Base & { tipo: "turno_fin"; turno: IdTurno; motivo: "terminado" | "interrumpido" | "error"; duracion_ms?: number })
   | (Base & { tipo: "aviso_visto"; aviso: string })
+  /**
+   * Lo que dibujan los otros mods del servicio, como árbol de datos (capacidad
+   * `mods`). Sale solo mientras la pestaña lo pidió (`mods_suscribir`), junto
+   * cada segundo como mucho y **solo con lo que cambió**; al suscribirse llega
+   * todo de nuevo. No se guarda en el registro de la sesión: es el presente.
+   *
+   * - `banda`: la franja sobre el prompt. `orden` son los mods que la tienen
+   *   ahora, en su orden (uno que falta se quitó); `filas`, solo las que
+   *   cambiaron. `columnas` es el ancho con el que dibujaron.
+   * - `panel`: el panel de un mod (`$.ui.open`), por su id. `arbol` falta si no
+   *   cambió. `a_la_vista`: si la terminal oculta lo dibuja ahora (solo hay uno
+   *   a la vista a la vez); `cerrado`: se cerró y no vuelve sin su comando.
+   *   `comando`: el que lo abrió, si el adaptador lo vio, para volver a abrirlo.
+   */
+  | (Base & {
+      tipo: "ui_mod";
+      sitio: "banda" | "panel";
+      superficie?: string;
+      vista?: { columns: number; rows: number; isFullscreen?: boolean };
+      columnas?: number;
+      // ── banda ──
+      orden?: string[];
+      filas?: FilaModEvento[];
+      trabajando?: boolean;
+      plegada?: boolean;
+      // ── panel ──
+      panel?: string;
+      mod?: string;
+      titulo?: string;
+      arbol?: ArbolMod;
+      ubicacion?: string;
+      a_la_vista?: boolean;
+      cerrado?: boolean;
+      comando?: { nombre: string; argumentos?: string };
+    })
   | (Base & { tipo: "chau"; motivo?: string });
 
 export type TipoEvento = EventoSesion["tipo"];
@@ -214,6 +266,19 @@ export type OrdenSesion =
    */
   | { orden: "modelo"; id: string; modelo: string }
   | { orden: "pedir_comandos"; id: string }
+  /**
+   * Que el adaptador mande (o deje de mandar) `ui_mod`. La pestaña lo pide
+   * mientras la franja de los mods o la vista «Mods» están a la vista; con
+   * `activo: true` el adaptador vuelve a mandar todo lo que tiene.
+   */
+  | { orden: "mods_suscribir"; id: string; activo: boolean }
+  /**
+   * Pulsar el botón `boton` (la `key` del `Button`) del mod `mod`, en la franja
+   * o en un panel (`panel`: su id). **Solo contrato**: el adaptador todavía no
+   * sabe hacerlo (Claude Code no tiene una forma de pulsar el botón de otro mod)
+   * y responde `ok: false`; los botones se pulsan en la terminal cruda.
+   */
+  | { orden: "mods_pulsar"; id: string; mod: string; sitio: "banda" | "panel"; panel?: string; boton: string }
   | { orden: "pedir_consumo"; id: string };
 
 /** Respuesta del adaptador a una orden (por el mismo canal de eventos). */

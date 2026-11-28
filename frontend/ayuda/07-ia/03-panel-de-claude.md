@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente]
+sinonimos: [claude, claude code, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -76,6 +76,28 @@ una nota, copiar su id y terminarla.
 A la derecha, el **tablero** es la memoria de trabajo de la sesión: decisiones, anotaciones y
 lo que se fijó. Lo que deba durar, llévalo al vault. Se pliega a una tira; en una pestaña
 angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl+Shift+B**).
+
+## Tus mods
+
+Si usas **mods** de Claude Code (complementos que dibujan una franja sobre el prompt o un panel
+al lado de la conversación), la pestaña te muestra lo que dibujan, aunque la terminal esté
+oculta:
+
+- **La franja de los mods**, sobre la línea de actividad: una fila por mod, con su nombre
+  encima. Se pliega con **Mods ▾** y Mycelium recuerda cómo la dejaste.
+- **La vista Mods**, junto al tablero: el selector **Tablero · Mods** de su cabecera cambia de
+  una a otra (con el número de paneles). Ahí ves los paneles que abrieron tus mods. La terminal
+  oculta dibuja **uno a la vez**: el que está a la vista dice «A la vista»; los demás muestran
+  su último dibujo con la hora y **Abrir**, que corre el comando del mod para volver a mostrarlo.
+  Si el mod tiene varios comandos y no se sabe cuál lo abre, te los nombra para que lo abras tú.
+
+> [!note] Por ahora, solo lectura
+> Los botones de un mod se ven pero no se pulsan desde la pestaña: **se pulsan en la terminal
+> cruda** (⋯ → Ver la terminal cruda). Lo que un mod dibuja y Mycelium todavía no sabe mostrar
+> deja un aviso en su lugar.
+
+Los mods se actualizan solos mientras los miras; con la franja plegada y la vista Mods cerrada,
+Mycelium deja de pedírselos.
 
 ## La barra de consumo
 

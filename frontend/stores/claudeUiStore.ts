@@ -33,6 +33,10 @@ type Estado = {
   tableroPlegado: boolean;
   /** Id de la última pestaña de Claude usada (para el rail y Ctrl+Alt+C). */
   ultimaPestana: string | null;
+  /** La franja de los mods (sobre la línea de actividad) plegada a su cabecera. */
+  franjaModsPlegada: boolean;
+  /** Qué muestra el panel derecho: el tablero o los paneles de los mods. */
+  vistaDerecha: "tablero" | "mods";
 
   // ── De esta corrida ──
   /** `null`: todavía no se preguntó. `"error"`: el comando falló. */
@@ -53,6 +57,8 @@ type Estado = {
   setMitades: (m: MitadesPlegadas) => void;
   setTableroPlegado: (v: boolean) => void;
   setUltimaPestana: (tabId: string | null) => void;
+  setFranjaModsPlegada: (v: boolean) => void;
+  setVistaDerecha: (v: "tablero" | "mods") => void;
   setDeteccion: (d: Deteccion | null | "error") => void;
   setResumenes: (r: ResumenSesion[]) => void;
   marcarDesprendida: (sesion: IdSesion, label: string | null) => void;
@@ -71,6 +77,8 @@ export const useClaudeUi = create<Estado>()(
       mitades: "",
       tableroPlegado: false,
       ultimaPestana: null,
+      franjaModsPlegada: false,
+      vistaDerecha: "tablero",
       deteccion: null,
       resumenes: [],
       desprendidas: {},
@@ -83,6 +91,8 @@ export const useClaudeUi = create<Estado>()(
       setMitades: (mitades) => set({ mitades }),
       setTableroPlegado: (tableroPlegado) => set({ tableroPlegado }),
       setUltimaPestana: (ultimaPestana) => set({ ultimaPestana }),
+      setFranjaModsPlegada: (franjaModsPlegada) => set({ franjaModsPlegada }),
+      setVistaDerecha: (vistaDerecha) => set({ vistaDerecha }),
       setDeteccion: (deteccion) => set({ deteccion }),
       setResumenes: (resumenes) => set({ resumenes }),
       marcarDesprendida: (sesion, label) =>
@@ -107,6 +117,8 @@ export const useClaudeUi = create<Estado>()(
         mitades: s.mitades,
         tableroPlegado: s.tableroPlegado,
         ultimaPestana: s.ultimaPestana,
+        franjaModsPlegada: s.franjaModsPlegada,
+        vistaDerecha: s.vistaDerecha,
       }),
     },
   ),

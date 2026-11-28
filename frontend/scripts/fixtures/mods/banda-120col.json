@@ -1,0 +1,665 @@
+{
+ "sesion": "s1",
+ "ts": 1795892803744,
+ "tipo": "ui_mod",
+ "sitio": "banda",
+ "superficie": "terminal",
+ "vista": {
+  "columns": 120,
+  "rows": 40,
+  "isFullscreen": true
+ },
+ "filas": [
+  {
+   "mod": "progreso",
+   "arbol": {
+    "type": "Box",
+    "props": {
+     "key": "franja-secciones",
+     "flexDirection": "column"
+    },
+    "children": [
+     {
+      "type": "engine",
+      "ref": 2
+     },
+     {
+      "type": "Box",
+      "props": {
+       "key": "seccion:35:progreso",
+       "flexDirection": "column"
+      },
+      "children": [
+       {
+        "type": "Box",
+        "props": {
+         "key": "progreso-encabezado",
+         "width": 115
+        },
+        "children": [
+         {
+          "type": "Text",
+          "props": {
+           "dimColor": true
+          },
+          "children": [
+           "─",
+           " "
+          ]
+         },
+         {
+          "type": "Button",
+          "props": {
+           "key": "progreso-plegar",
+           "label": "▾ Progreso · Planificación",
+           "plain": true
+          },
+          "press": {
+           "mod": "progreso"
+          }
+         },
+         {
+          "type": "Text",
+          "props": {
+           "dimColor": true,
+           "wrap": "truncate-end"
+          },
+          "children": [
+           " ",
+           "──────────────────────────────────────────────────────────────────────────────────────"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Box",
+        "props": {
+         "key": "progreso-franja",
+         "width": 115,
+         "flexWrap": "wrap",
+         "columnGap": 2
+        },
+        "children": [
+         {
+          "type": "Button",
+          "props": {
+           "key": "progreso-abrir",
+           "label": "[███████░░░░░░░░░]  43%",
+           "plain": true
+          },
+          "press": {
+           "mod": "progreso"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "color": "cyan"
+            },
+            "children": [
+             "[",
+             "███████░░░░░░░░░",
+             "] ",
+             " 43",
+             "%"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P0"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P0",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "color": "green",
+             "dimColor": false
+            },
+            "children": [
+             "✔"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P1"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P1",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "color": "green",
+             "dimColor": false
+            },
+            "children": [
+             "✔"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P2"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P2",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "color": "green",
+             "dimColor": false
+            },
+            "children": [
+             "✔"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P3"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P3",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "color": "yellow",
+             "dimColor": false
+            },
+            "children": [
+             "◐"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P4"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P4",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "·"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P5"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P5",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "·"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "key": "progreso-paso-P6"
+          },
+          "children": [
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "P6",
+             " "
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "dimColor": true
+            },
+            "children": [
+             "·"
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "part": {
+     "plugin": "progreso"
+    }
+   }
+  },
+  {
+   "mod": "mods-config",
+   "arbol": {
+    "type": "Box",
+    "props": {
+     "flexDirection": "column"
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "key": "mods-config-separacion-superior"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true,
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "───────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "engine",
+      "ref": 3
+     },
+     {
+      "type": "Box",
+      "props": {
+       "key": "mods-config-grupo",
+       "flexDirection": "column",
+       "width": 115
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true,
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "───────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+        ]
+       },
+       {
+        "type": "Box",
+        "props": {
+         "key": "mods-config-linea-1",
+         "justifyContent": "space-between",
+         "columnGap": 2
+        },
+        "children": [
+         {
+          "type": "Box",
+          "props": {
+           "columnGap": 2
+          },
+          "children": [
+           {
+            "type": "Button",
+            "props": {
+             "key": "abrir-config",
+             "label": "⚙ mods",
+             "plain": true
+            },
+            "press": {
+             "mod": "mods-config"
+            },
+            "children": [
+             {
+              "type": "Text",
+              "props": {
+               "dimColor": true
+              },
+              "children": [
+               "⚙ mods"
+              ]
+             }
+            ]
+           },
+           {
+            "type": "Text",
+            "props": {
+             "color": "green"
+            },
+            "children": [
+             "claude-haiku-5-5"
+            ]
+           }
+          ]
+         },
+         {
+          "type": "Box",
+          "props": {
+           "columnGap": 2
+          },
+          "children": [
+           {
+            "type": "Box",
+            "props": {
+             "key": "limite-5h"
+            },
+            "children": [
+             {
+              "type": "Box",
+              "props": {
+               "width": 2
+              },
+              "children": [
+               {
+                "type": "Text",
+                "props": {
+                 "color": "success"
+                },
+                "children": [
+                 "5h"
+                ]
+               }
+              ]
+             },
+             {
+              "type": "Text",
+              "props": {
+               "color": "success"
+              },
+              "children": [
+               " [",
+               "██░░░░░░░░",
+               "] "
+              ]
+             },
+             {
+              "type": "Box",
+              "props": {
+               "width": 4,
+               "justifyContent": "flex-end"
+              },
+              "children": [
+               {
+                "type": "Text",
+                "props": {
+                 "color": "success"
+                },
+                "children": [
+                 "15",
+                 "%"
+                ]
+               }
+              ]
+             },
+             {
+              "type": "Box",
+              "props": {
+               "width": 10
+              },
+              "children": [
+               {
+                "type": "Text",
+                "props": {
+                 "dimColor": true
+                },
+                "children": [
+                 " · 3h 34m"
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Box",
+        "props": {
+         "key": "mods-config-linea-2",
+         "justifyContent": "space-between",
+         "columnGap": 2
+        },
+        "children": [
+         {
+          "type": "Box",
+          "props": {
+           "columnGap": 2
+          }
+         },
+         {
+          "type": "Box",
+          "props": {
+           "columnGap": 2
+          },
+          "children": [
+           {
+            "type": "Box",
+            "props": {
+             "flexDirection": "column"
+            },
+            "children": [
+             {
+              "type": "Box",
+              "props": {
+               "key": "limite-7d"
+              },
+              "children": [
+               {
+                "type": "Box",
+                "props": {
+                 "width": 2
+                },
+                "children": [
+                 {
+                  "type": "Text",
+                  "props": {
+                   "color": "success"
+                  },
+                  "children": [
+                   "7d"
+                  ]
+                 }
+                ]
+               },
+               {
+                "type": "Text",
+                "props": {
+                 "color": "success"
+                },
+                "children": [
+                 " [",
+                 "████░░░░░░",
+                 "] "
+                ]
+               },
+               {
+                "type": "Box",
+                "props": {
+                 "width": 4,
+                 "justifyContent": "flex-end"
+                },
+                "children": [
+                 {
+                  "type": "Text",
+                  "props": {
+                   "color": "success"
+                  },
+                  "children": [
+                   "36",
+                   "%"
+                  ]
+                 }
+                ]
+               },
+               {
+                "type": "Box",
+                "props": {
+                 "width": 10
+                },
+                "children": [
+                 {
+                  "type": "Text",
+                  "props": {
+                   "dimColor": true
+                  },
+                  "children": [
+                   " · 3d 5h"
+                  ]
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Box",
+        "props": {
+         "key": "mods-config-linea-3",
+         "justifyContent": "space-between",
+         "columnGap": 2
+        },
+        "children": [
+         {
+          "type": "Box",
+          "props": {
+           "columnGap": 2
+          }
+         },
+         {
+          "type": "Box",
+          "props": {
+           "columnGap": 2
+          },
+          "children": [
+           {
+            "type": "Box",
+            "props": {
+             "key": "mods-config-mcp",
+             "flexWrap": "wrap",
+             "columnGap": 3
+            },
+            "children": [
+             {
+              "type": "Text",
+              "props": {
+               "color": "inactive"
+              },
+              "children": [
+               "○",
+               " ",
+               "github"
+              ]
+             },
+             {
+              "type": "Text",
+              "props": {
+               "color": "inactive"
+              },
+              "children": [
+               "○",
+               " ",
+               "mycelium"
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "part": {
+     "plugin": "mods-config"
+    }
+   }
+  }
+ ],
+ "columnas": 115,
+ "trabajando": false,
+ "plegada": false,
+ "orden": [
+  "progreso",
+  "mods-config"
+ ]
+}

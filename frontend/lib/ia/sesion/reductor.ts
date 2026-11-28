@@ -30,8 +30,8 @@
  * para leer el turno en curso.
  */
 import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdTurno, ItemPlan } from "./protocolo";
-import type { Actividad, Elemento, Paso, VistaAgente, VistaSesion } from "./modelo";
-import { vistaVacia } from "./modelo";
+import type { Actividad, Elemento, FilaMod, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
+import { modsVacios, vistaVacia } from "./modelo";
 import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
 
 /** Eventos que no vienen del adaptador sino de la propia pestaña. */
@@ -62,10 +62,12 @@ function clonar(v: VistaSesion): Borrador {
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
-const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto"]);
+const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod"]);
 
 export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion {
   if (evento.sesion !== vista.id) return vista;
+  // Lo que dibujan los otros mods va aparte (`reducirMods`): no toca la sesión.
+  if (evento.tipo === "ui_mod") return vista;
   const b = clonar(vista);
   b.actualizada = evento.ts;
   const agente = "agente" in evento ? (evento.agente ?? undefined) : undefined;
@@ -548,6 +550,59 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
   recalcular(b);
   return b;
+}
+
+/**
+ * Aplica a lo que dibujan los otros mods (`VistaMods`) un evento `ui_mod`
+ * (o `chau`, que deja todo fuera de la vista). Pura, como `reducir`: las filas
+ * y los paneles que no cambiaron conservan su identidad, para no volver a
+ * dibujarlos. Cualquier otro evento devuelve lo mismo.
+ */
+export function reducirMods(mods: VistaMods | undefined, evento: EventoReductor): VistaMods | undefined {
+  if (evento.tipo === "chau") {
+    if (!mods || !mods.paneles.some((p) => p.aLaVista)) return mods;
+    return { ...mods, paneles: mods.paneles.map((p) => (p.aLaVista ? { ...p, aLaVista: false } : p)), actualizada: evento.ts };
+  }
+  if (evento.tipo !== "ui_mod") return mods;
+  const m = mods ?? modsVacios(evento.ts);
+  if (evento.sitio === "banda") {
+    const cambiadas = new Map((evento.filas ?? []).map((f) => [f.mod, f.arbol]));
+    const previas = new Map(m.banda.map((f) => [f.mod, f]));
+    const orden = evento.orden ?? [...new Set([...m.banda.map((f) => f.mod), ...cambiadas.keys()])];
+    const banda: FilaMod[] = [];
+    for (const mod of orden) {
+      if (cambiadas.has(mod)) banda.push({ mod, arbol: cambiadas.get(mod)! });
+      else if (previas.has(mod)) banda.push(previas.get(mod)!);
+      // Un mod en el orden sin dibujo conocido todavía: llega con el próximo envío.
+    }
+    const igual = banda.length === m.banda.length && banda.every((f, i) => f === m.banda[i]);
+    const columnas = evento.columnas ?? m.columnasBanda;
+    if (igual && columnas === m.columnasBanda) return m;
+    return { ...m, banda: igual ? m.banda : banda, columnasBanda: columnas, actualizada: evento.ts };
+  }
+  if (evento.sitio === "panel" && evento.panel) {
+    const id = evento.panel;
+    const i = m.paneles.findIndex((p) => p.id === id);
+    const previo = i >= 0 ? m.paneles[i] : undefined;
+    const aLaVista = evento.a_la_vista ?? (evento.cerrado ? false : (previo?.aLaVista ?? true));
+    const panel: PanelMod = {
+      id,
+      mod: evento.mod ?? previo?.mod ?? "",
+      titulo: evento.titulo ?? previo?.titulo,
+      arbol: evento.arbol !== undefined ? evento.arbol : previo?.arbol,
+      columnas: evento.columnas ?? previo?.columnas,
+      aLaVista,
+      cerrado: evento.cerrado ? true : undefined,
+      comando: evento.comando ?? previo?.comando,
+      actualizado: evento.arbol !== undefined ? evento.ts : (previo?.actualizado ?? evento.ts),
+    };
+    // Solo un panel a la vista a la vez: el que llega a la vista saca a los demás.
+    const paneles = m.paneles.map((p) => (p.id !== id && aLaVista && p.aLaVista ? { ...p, aLaVista: false } : p));
+    if (i >= 0) paneles[i] = panel;
+    else paneles.push(panel);
+    return { ...m, paneles, actualizada: evento.ts };
+  }
+  return m;
 }
 
 /** Aplica una lista de eventos en orden. */

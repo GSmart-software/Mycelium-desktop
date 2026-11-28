@@ -66,18 +66,25 @@ pub fn guardar_indice(dir: &Path, indice: &Indice) -> Result<(), String> {
 
 /// Agrega los eventos al registro de la sesión, uno por línea.
 pub fn agregar(dir: &Path, sesion: &str, eventos: &[Value]) -> std::io::Result<()> {
-    if eventos.is_empty() {
+    if !eventos.iter().any(se_registra) {
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
     let mut texto = String::new();
-    for e in eventos {
+    for e in eventos.iter().filter(|e| se_registra(e)) {
         // `to_string` no mete saltos de línea: una línea por evento.
         texto.push_str(&e.to_string());
         texto.push('\n');
     }
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(ruta_registro(dir, sesion))?;
     f.write_all(texto.as_bytes())
+}
+
+/// Si un evento va al registro. `ui_mod` (lo que dibujan los otros mods) no:
+/// es el presente, llega cada segundo mientras la pestaña lo mira y el
+/// adaptador lo vuelve a mandar entero al suscribirse.
+pub fn se_registra(e: &Value) -> bool {
+    e.get("tipo").and_then(Value::as_str) != Some("ui_mod")
 }
 
 /// Los eventos registrados de una sesión. Una línea rota (un corte a mitad de
@@ -131,7 +138,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         assert!(leer(&d, "s").unwrap().is_empty());
         agregar(&d, "s", &[json!({"tipo":"hola"}), json!({"tipo":"texto","delta":"a\nb"})]).unwrap();
-        agregar(&d, "s", &[json!({"tipo":"chau"})]).unwrap();
+        agregar(&d, "s", &[json!({"tipo":"chau"}), json!({"tipo":"ui_mod","sitio":"banda"})]).unwrap();
+        // Lo que dibujan los mods no se registra.
+        agregar(&d, "s", &[json!({"tipo":"ui_mod","sitio":"panel"})]).unwrap();
         // Una línea cortada no rompe la lectura.
         std::fs::OpenOptions::new().append(true).open(ruta_registro(&d, "s")).unwrap().write_all(b"{\"tipo\":").unwrap();
         let ev = leer(&d, "s").unwrap();

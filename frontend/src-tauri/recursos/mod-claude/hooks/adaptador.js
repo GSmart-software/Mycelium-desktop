@@ -19,6 +19,7 @@
  */
 import { crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import { crearMods, modsBanda, modsCerrado, modsComando, modsComandos, modsPanel, modsPropio, modsSuscribir } from "./mods.js";
 import {
   HERRAMIENTAS_AGENTE,
   HERRAMIENTAS_DE_LA_PERSONA,
@@ -70,6 +71,7 @@ const CAPACIDADES = [
   "tareas",
   "agentes",
   "avisos",
+  "mods",
 ];
 
 const VENTANAS = { five_hour: "cinco_horas", seven_day: "semana" };
@@ -125,6 +127,8 @@ const st = {
 };
 
 const emitir = (ev) => st.canal?.emitir(ev);
+/** La interfaz de los otros mods (`mods.js`, capacidad `mods`). */
+const mods = crearMods(emitir);
 const turnoActual = () => st.turno ?? st.ultimoTurno ?? "sin-turno";
 
 /** @type {import("claude-code").Register} */
@@ -523,6 +527,53 @@ export const register = (on) => {
     }
     return next(e);
   });
+
+  // ── La interfaz de los otros mods (capacidad `mods`, ver `mods.js`) ─────────
+
+  // La franja sobre el prompt, ya armada: una fila por mod, en el orden de la
+  // cadena. `AbovePromptList` recibe las filas asentadas de todos los mods, así
+  // que no depende de quién va por fuera en la cadena de `AbovePrompt`. Se
+  // devuelve lo que da `next(e)` intacto: la terminal oculta se dibuja igual.
+  on("ui.render", { component: "AbovePromptList" }, async ($, e, next) => {
+    const r = await next(e);
+    try {
+      if (st.activo) modsBanda($, mods, e);
+    } catch {
+      // Observar.
+    }
+    return r;
+  });
+
+  // Los paneles que abren los otros mods (`$.ui.open`): uno por `requestId`.
+  on("ui.render", { component: "Pane", plugin: "*" }, async ($, e, next) => {
+    const r = await next(e);
+    try {
+      if (st.activo) modsPanel($, mods, e, r);
+    } catch {
+      // Observar.
+    }
+    return r;
+  });
+
+  // Un panel que se cierra deja de estar a la vista.
+  on("ui.close", async ($, e, next) => {
+    try {
+      if (st.activo) modsCerrado($, mods, e.id);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // El comando de un mod que corre: si abre un panel, es el que lo vuelve a abrir.
+  on("command.run", async ($, e, next) => {
+    try {
+      if (st.activo) modsComando(mods, e);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
 };
 
 async function arrancar($, e) {
@@ -582,6 +633,11 @@ async function arrancar($, e) {
     ...(modelo ? { modelo: nombreModelo(modelo) } : {}),
   });
   if (modelo) informarModelo(modelo, true);
+  try {
+    modsPropio(mods, $.plugin.name);
+  } catch {
+    // El de reserva.
+  }
   st.canal.arrancarOrdenes();
   void emitirComandos($, true);
   void emitirConsumo($, true);
@@ -856,6 +912,7 @@ async function emitirComandos($, forzar) {
   if (!st.activo) return;
   try {
     const lista = await $.command.list();
+    modsComandos(mods, lista);
     const comandos = lista.map((c) => ({
       nombre: c.name,
       ...(c.description ? { descripcion: c.description } : {}),
@@ -863,6 +920,7 @@ async function emitirComandos($, forzar) {
       // Mycelium, sus skills. `plugin` y `mcp` (los prompts de un servidor MCP) van
       // como plugin. El motor no distingue skill de comando propio.
       origen: c.source === "builtin" ? "servicio" : c.source === "user" ? "skill" : "plugin",
+      ...(c.plugin ? { mod: c.plugin } : {}),
     }));
     const clave = JSON.stringify(comandos);
     if (!forzar && clave === st.comandosClave) return;
@@ -966,6 +1024,9 @@ async function manejarOrden($, orden) {
       // sesiones y, a mitad de una conversación, abre un diálogo de confirmación
       // en la terminal oculta. El panel cambia el modelo con la orden `modelo`.
       if (nombre === "model") return { ok: false, error: "Para cambiar el modelo usa la orden «modelo»: /model cambia el predeterminado del usuario." };
+      // Si es el de un mod y abre un panel, es el que lo vuelve a abrir (el
+      // `command.run` de un comando que corre este mod no pasa por sus hooks).
+      modsComando(mods, { command: nombre, args: orden.argumentos });
       const r = await $.command.run({ command: nombre, ...(orden.argumentos ? { args: orden.argumentos } : {}) });
       return { ok: r?.exitCode === undefined || r.exitCode === 0, ...(r?.exitCode ? { error: r.text } : {}) };
     }
@@ -975,6 +1036,12 @@ async function manejarOrden($, orden) {
     case "pedir_consumo":
       await emitirConsumo($, true);
       return { ok: true };
+    case "mods_suscribir":
+      modsSuscribir($, mods, orden.activo === true);
+      return { ok: true };
+    case "mods_pulsar":
+      // Contrato sin implementar: Claude Code no deja pulsar el botón de otro mod.
+      return { ok: false, error: "Todavía no se puede pulsar el botón de otro mod desde Mycelium: púlsalo en la terminal cruda." };
     default:
       return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
   }
