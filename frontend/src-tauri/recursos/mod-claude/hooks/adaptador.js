@@ -19,7 +19,22 @@
  */
 import { crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
-import { crearMods, modsBanda, modsCerrado, modsComando, modsComandos, modsPanel, modsPropio, modsSuscribir } from "./mods.js";
+import {
+  crearMods,
+  modsArmar,
+  modsAtajos,
+  modsBanda,
+  modsCerrado,
+  modsComando,
+  modsComandos,
+  modsPanel,
+  modsPress,
+  modsPropio,
+  modsPuedePulsar,
+  modsPulsar,
+  modsPulsarCancelar,
+  modsSuscribir,
+} from "./mods.js";
 import {
   HERRAMIENTAS_AGENTE,
   HERRAMIENTAS_DE_LA_PERSONA,
@@ -544,7 +559,15 @@ export const register = (on) => {
     return r;
   });
 
-  // Los paneles que abren los otros mods (`$.ui.open`): uno por `requestId`.
+  // La fila de cada mod en la franja: solo para armar el botón que Mycelium
+  // pidió pulsar (`mods_pulsar`); sin pulsación, lo de `next(e)` intacto.
+  on("ui.render", { component: "AbovePrompt", plugin: "*" }, async ($, e, next) => {
+    const r = await next(e);
+    return st.activo ? modsArmar(mods, "banda", e, r) : r;
+  });
+
+  // Los paneles que abren los otros mods (`$.ui.open`): uno por `requestId`. Se
+  // captura lo que dibujó el mod y se devuelve, armado si hay una pulsación.
   on("ui.render", { component: "Pane", plugin: "*" }, async ($, e, next) => {
     const r = await next(e);
     try {
@@ -552,8 +575,12 @@ export const register = (on) => {
     } catch {
       // Observar.
     }
-    return r;
+    return st.activo ? modsArmar(mods, "panel", e, r) : r;
   });
+
+  // Los clics en los botones de cualquier mod: el acuse de una pulsación
+  // (`mods_pulsar`). Sin una armada, `next(e)` intacto.
+  on("ui.press", { plugin: "*" }, async ($, e, next) => (st.activo ? modsPress($, mods, e, next) : next(e)));
 
   // Un panel que se cierra deja de estar a la vista.
   on("ui.close", async ($, e, next) => {
@@ -621,6 +648,14 @@ async function arrancar($, e) {
   } catch {
     // Sin la lista, se declara: el bloque queda vacío si nunca llega un plan.
   }
+  // Pulsar los botones de otros mods: solo si Mycelium dio un atajo que pueda
+  // escribir para alguna de las acciones prestables (ver `mods.js`).
+  try {
+    modsAtajos(mods, await $.env.get("MYCELIUM_PANEL_ATAJOS"));
+  } catch {
+    // Sin atajos, no se declara.
+  }
+  if (modsPuedePulsar(mods)) capacidades = [...capacidades, "mods_pulsar"];
 
   emitir({
     tipo: "hola",
@@ -1040,8 +1075,9 @@ async function manejarOrden($, orden) {
       modsSuscribir($, mods, orden.activo === true);
       return { ok: true };
     case "mods_pulsar":
-      // Contrato sin implementar: Claude Code no deja pulsar el botón de otro mod.
-      return { ok: false, error: "Todavía no se puede pulsar el botón de otro mod desde Mycelium: púlsalo en la terminal cruda." };
+      return modsPulsar($, mods, orden);
+    case "mods_pulsar_cancelar":
+      return modsPulsarCancelar($, mods, orden);
     default:
       return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
   }
