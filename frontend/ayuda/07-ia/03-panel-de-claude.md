@@ -91,10 +91,24 @@ oculta:
   su último dibujo con la hora y **Abrir**, que corre el comando del mod para volver a mostrarlo.
   Si el mod tiene varios comandos y no se sabe cuál lo abre, te los nombra para que lo abras tú.
 
-> [!note] Por ahora, solo lectura
-> Los botones de un mod se ven pero no se pulsan desde la pestaña: **se pulsan en la terminal
-> cruda** (⋯ → Ver la terminal cruda). Lo que un mod dibuja y Mycelium todavía no sabe mostrar
-> deja un aviso en su lugar.
+**Los botones de tus mods se pulsan desde la pestaña**, con un clic, como en la terminal: el
+de la franja o el del panel que está **a la vista**. Los de un panel que no está a la vista se
+ven deshabilitados: ábrelo primero con **Abrir**. Mientras un botón se pulsa queda marcado (tarda
+menos de un segundo) y los demás esperan su turno. Lo que un mod dibuja y Mycelium todavía no
+sabe mostrar deja un aviso en su lugar.
+
+> [!tip] Si un botón no responde
+> Mycelium lo intenta dos veces y, si no puede, te dice por qué en un aviso discreto:
+> - **«Claude Code tiene un diálogo abierto»**: la terminal está esperando una respuesta
+>   (aceptar la carpeta, una pregunta). Respóndela en la terminal cruda (⋯ → Ver la terminal
+>   cruda) y vuelve a pulsar.
+> - **El atajo está reasignado**: Mycelium pulsa los botones con el atajo que tengas para la
+>   acción `app:diffFileListDown` de Claude Code (**Ctrl+↓** de fábrica) o, si no, para
+>   `app:diffFileListUp` (**Ctrl+↑**). Si en tu `~/.claude/keybindings.json` se los quitaste o
+>   les diste una combinación de varias teclas, devuélveles una flecha con Ctrl o Alt, o pulsa
+>   el botón en la terminal cruda.
+> - Si la sesión es de una versión vieja del complemento, los botones se ven deshabilitados:
+>   se pulsan en la terminal cruda.
 
 Los mods se actualizan solos mientras los miras; con la franja plegada y la vista Mods cerrada,
 Mycelium deja de pedírselos.

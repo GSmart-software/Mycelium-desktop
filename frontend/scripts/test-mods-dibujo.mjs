@@ -27,6 +27,7 @@ const coloresUrl = await fuente("../components/claude/mods/colores.ts");
 const C = await import(coloresUrl);
 const T = await import(await fuente("../components/claude/mods/traducir.ts", { "./colores": coloresUrl }));
 const A = await import(await fuente("../components/claude/mods/abrir.ts"));
+const P = await import(await fuente("../components/claude/mods/pulsar.ts"));
 const fixture = async (n) => JSON.parse(await leer(`./fixtures/mods/${n}.json`));
 
 /** Recorre los nodos traducidos. */
@@ -51,7 +52,7 @@ function html(nodos) {
         case "letra":
           return `<span class="letra${n.corta ? " corta" : ""}" style="${estilo(n.estilo)}">${html(n.hijos)}</span>`;
         case "boton":
-          return `<button disabled title="Se pulsa en la terminal cruda por ahora">${html(n.hijos)}</button>`;
+          return `<button disabled title="Se pulsa en la terminal cruda">${html(n.hijos)}</button>`;
         default:
           return "";
       }
@@ -276,4 +277,23 @@ test("cada color de la tabla se lee en ≥ 4,5:1 sobre la franja y el panel, en 
     }
   }
   assert.deepEqual(peores, []);
+});
+
+test("la clave de un botón es su dirección: key, o label, o su único texto", () => {
+  const [b1] = T.traducir({ type: "Button", props: { key: "k", label: "Abrir" } }, "m");
+  const [b2] = T.traducir({ type: "Button", props: { label: "Abrir" } }, "m");
+  const [b3] = T.traducir({ type: "Button", children: ["Sí"] }, "m");
+  assert.deepEqual([b1.clave, b2.clave, b3.clave], ["k", "Abrir", "Sí"]);
+});
+
+test("pulsar: qué se reintenta y qué se le dice a la persona", () => {
+  for (const e of ["sin_acuse", "ocupado", "sin_respuesta", "fallo: no handler"]) assert.equal(P.debeReintentar(e), true, e);
+  for (const e of [undefined, "no_esta", "no_a_la_vista", "sin_atajo", "envio: x"]) assert.equal(P.debeReintentar(e), false, String(e));
+  assert.match(P.mensajePulsar("sin_acuse"), /diálogo abierto.*terminal cruda/);
+  assert.match(P.mensajePulsar("sin_atajo"), /keybindings\.json/);
+  assert.match(P.mensajePulsar("no_a_la_vista"), /ábrelo/);
+  assert.match(P.mensajePulsar("raro"), /raro/);
+  // Español neutro, sin voseo.
+  for (const e of ["sin_acuse", "no_esta", "no_a_la_vista", "sin_atajo", "ocupado", "fallo", "sin_respuesta", "envio", ""])
+    assert.doesNotMatch(P.mensajePulsar(e), /(respondelo|abrilo|esperá|pulsá|devolvelo)/i);
 });

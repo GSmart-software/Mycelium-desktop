@@ -9,13 +9,16 @@
  * - No es una región viva: se redibuja cada pocos segundos (los relojes de los
  *   mods) y anunciarlo sería ruido. Es una sección con nombre, alcanzable con
  *   Alt+flechas.
- * - Solo lectura: sus botones se pulsan en la terminal cruda por ahora.
+ * - Sus botones se pulsan desde aquí si la sesión sabe hacerlo (`mods_pulsar`);
+ *   si no, en la terminal cruda. Un fallo deja un aviso discreto bajo la cabecera.
  */
 import { ChevronDown } from "lucide-react";
 import { memo, useEffect } from "react";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePulsarMods } from "@/stores/pulsarModsStore";
+import { AvisoPulsar, usePulsarEnSesion } from "./AvisoPulsar";
 import { DibujoMod } from "./DibujoMod";
 import s from "./Mods.module.css";
 
@@ -24,6 +27,8 @@ export const FranjaMods = memo(function FranjaMods({ sesion }: { sesion: IdSesio
   const viva = usePanelClaude((x) => x.sesiones[sesion]?.estado !== "terminada");
   const mods = usePanelClaude((x) => x.mods[sesion]);
   const plegada = useClaudeUi((x) => x.franjaModsPlegada);
+  const onPulsar = usePulsarEnSesion(sesion);
+  const pulsando = usePulsarMods((x) => x.pulsando[sesion]);
 
   // Se suscribe mientras está a la vista (desplegada).
   useEffect(() => {
@@ -52,6 +57,7 @@ export const FranjaMods = memo(function FranjaMods({ sesion }: { sesion: IdSesio
         </button>
         {nombres && <span className={s.nombres}>{nombres}</span>}
       </div>
+      {!plegada && <AvisoPulsar sesion={sesion} sitio="banda" />}
       {!plegada && (
         <div className={s.franjaCuerpo}>
           {banda.map((f) => (
@@ -59,7 +65,13 @@ export const FranjaMods = memo(function FranjaMods({ sesion }: { sesion: IdSesio
               <span className={s.nombreMod} aria-hidden>
                 {f.mod}
               </span>
-              <DibujoMod arbol={f.arbol} mod={f.mod} sitio="banda" />
+              <DibujoMod
+                arbol={f.arbol}
+                mod={f.mod}
+                sitio="banda"
+                onPulsar={onPulsar}
+                pulsando={pulsando ? (pulsando.sitio === "banda" && pulsando.mod === f.mod ? pulsando.boton : "") : undefined}
+              />
             </div>
           ))}
         </div>
