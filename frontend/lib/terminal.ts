@@ -307,11 +307,16 @@ export async function abrirPty(termId: string): Promise<void> {
   const { sesiones, prefs } = useTerminalStore.getState();
   const sesion = sesiones[termId];
 
-  // La terminal cruda de una sesión de Claude (`FUN-XL-06`): el PTY ya corre,
-  // lo lanzó Rust; la consola solo lo muestra. De otra corrida no queda nada.
-  if (externasEstaCorrida.has(termId)) return;
-  if (sesion?.externa) {
-    inst.term.write("\x1b[2mLa terminal cruda de una sesión de Claude no sobrevive al reinicio de Mycelium.\x1b[0m\r\n");
+  // La terminal cruda de una sesión de Claude (`FUN-XL-06`, id `claude-<uuid>`):
+  // el PTY ya corre, lo lanzó Rust. `terminal_abrir` con ese id no lanza nada:
+  // se ADJUNTA (manda lo último de la salida y sigue en vivo). Si la sesión ya
+  // no tiene proceso (otra corrida), Rust lo dice y se muestra.
+  if (externasEstaCorrida.has(termId) || sesion?.externa) {
+    try {
+      await invoke("terminal_abrir", { id: termId, shell: "", cwd: null, cols: inst.term.cols, rows: inst.term.rows });
+    } catch {
+      inst.term.write("\x1b[2mLa sesión de Claude de esta terminal cruda ya no está corriendo.\x1b[0m\r\n");
+    }
     return;
   }
 
@@ -406,10 +411,10 @@ export function abrirConsola(termId: string): string {
  */
 export function finalizarConsola(termId: string) {
   ocultarPestanas(termId);
-  // La terminal cruda de Claude no es de la consola: finalizarla solo la quita
-  // de la lista; la sesión sigue (se termina desde su pestaña).
-  const externa = useTerminalStore.getState().sesiones[termId]?.externa === true;
-  if (!externa) void invoke("terminal_cerrar", { id: termId }).catch(() => {});
+  // Con la terminal cruda de Claude (`claude-<uuid>`), Rust entiende
+  // `terminal_cerrar` como SOLTAR: la quita de la lista y la sesión sigue (se
+  // termina desde su pestaña).
+  void invoke("terminal_cerrar", { id: termId }).catch(() => {});
   externasEstaCorrida.delete(termId);
   const inst = instancias.get(termId);
   if (inst) {
