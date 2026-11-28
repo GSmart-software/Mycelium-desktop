@@ -36,6 +36,7 @@
 //! proceso, la consola recibe `terminal-salida` como cualquier otra.
 
 mod arbol;
+mod bash;
 pub mod canal;
 mod lanzar;
 pub mod proyectos;
@@ -102,6 +103,9 @@ struct Interior {
     servidor: Mutex<Option<(Arc<Canal>, u16)>>,
     /// El índice (`indice.json`), en memoria: se escribe solo cuando cambia.
     indice: Mutex<registro::IndiceVivo>,
+    /// El `!` que se está tecleando en cada sesión (orden `bash`): sesión → (id
+    /// de la orden, comando). Lo único que Rust teclea como texto (ver `bash.rs`).
+    bash: Mutex<HashMap<String, (String, String)>>,
 }
 
 /// Estado gestionado por Tauri.
@@ -209,8 +213,10 @@ impl Emisor for EmisorTauri {
         }
         eventos.retain(Value::is_object);
         for e in &eventos {
-            if e.get("tipo").and_then(Value::as_str) == Some("mods_pulsar_listo") {
-                pulsar_en_terminal(&self.app, sesion, e);
+            match e.get("tipo").and_then(Value::as_str) {
+                Some("mods_pulsar_listo") => pulsar_en_terminal(&self.app, sesion, e),
+                Some("bash_teclas") => bash_en_terminal(&self.app, sesion, e),
+                _ => {}
             }
         }
         if let Ok(dir) = dir_datos(&self.app) {
@@ -277,6 +283,40 @@ fn pulsar_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
             return;
         };
         std::thread::sleep(MARGEN_PULSAR);
+        if let Some(v) = bloquear(&estado.0.vivas).get_mut(&sesion) {
+            let _ = v.writer.write_all(bytes.as_bytes()).and_then(|_| v.writer.flush());
+        };
+    });
+}
+
+// ── El modo `!` (ver `bash.rs`) ─────────────────────────────────────────────
+
+/// `bash_teclas { bash, paso }`: el adaptador pide teclear un paso del `!` que
+/// está corriendo. Solo vale para la orden `bash` que la pestaña mandó a esta
+/// sesión (mismo id), y solo los pasos de la lista cerrada; `fin` la olvida.
+/// En otro hilo, como `pulsar_en_terminal`.
+fn bash_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
+    let (Some(id), Some(paso)) = (evento.get("bash").and_then(Value::as_str), evento.get("paso").and_then(Value::as_str)) else {
+        return;
+    };
+    let estado = app.state::<PanelState>();
+    let bytes = {
+        let mut pendientes = bloquear(&estado.0.bash);
+        let Some((pedido, comando)) = pendientes.get(sesion) else { return };
+        if pedido != id {
+            return;
+        }
+        let bytes = bash::bytes_de(paso, comando);
+        if paso == "fin" {
+            pendientes.remove(sesion);
+        }
+        bytes
+    };
+    let Some(bytes) = bytes else { return };
+    let app = app.clone();
+    let sesion = sesion.to_string();
+    std::thread::spawn(move || {
+        let estado = app.state::<PanelState>();
         if let Some(v) = bloquear(&estado.0.vivas).get_mut(&sesion) {
             let _ = v.writer.write_all(bytes.as_bytes()).and_then(|_| v.writer.flush());
         };
@@ -625,7 +665,19 @@ pub fn claude_ordenar(ventana: tauri::Window, state: tauri::State<'_, PanelState
         return Err("La orden no es válida.".into());
     }
     con_permiso(&state, ventana.label(), &sesion, |_| Ok(()))?;
-    canal_de(&state).ok_or("La sesión no está conectada a Mycelium.")?.encolar(&sesion, orden)
+    let canal = canal_de(&state).ok_or("La sesión no está conectada a Mycelium.")?;
+    // El modo `!`: Rust guarda el comando, que es lo único que tecleará como
+    // texto cuando el adaptador lo pida (`bash_teclas`, ver `bash.rs`).
+    if orden.get("orden").and_then(Value::as_str) == Some("bash") {
+        let id = orden.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let comando = orden.get("comando").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        bash::comando_valido(&comando)?;
+        if id.is_empty() {
+            return Err("La orden no es válida.".into());
+        }
+        bloquear(&state.0.bash).insert(sesion.clone(), (id, comando));
+    }
+    canal.encolar(&sesion, orden)
 }
 
 /// Termina la sesión: el token deja de valer y el proceso se mata. El aviso

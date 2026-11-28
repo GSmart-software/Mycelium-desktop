@@ -71,6 +71,11 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   debajo su salida, plegada si es larga. Si el comando abre un diálogo en la terminal, la
   conversación te avisa para que lo respondas allí. El modelo se cambia con el selector de la
   cabecera, no con `/model`.
+- **Modo `!`**: escribe `!` y un comando para correrlo sin pasar por Claude, como en la consola
+  (`!git status`, `!npm test`). Se ve como tu mensaje y debajo su salida; la salida queda en el
+  contexto de la sesión, igual que en la consola. Funciona con la sesión quieta (si Claude está
+  trabajando, te lo dice y el texto vuelve al campo), corre **una sola línea** y no lleva notas
+  adjuntas: con adjuntos, el texto se envía como un mensaje.
 
 Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
 modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
@@ -108,6 +113,19 @@ de la franja o el del panel que está **a la vista**. Los de un panel que no est
 ven deshabilitados: ábrelo primero con **Abrir**. Mientras un botón se pulsa queda marcado (tarda
 menos de un segundo) y los demás esperan su turno. Lo que un mod dibuja y Mycelium todavía no
 sabe mostrar deja un aviso en su lugar.
+
+**Las teclas de un panel también funcionan.** Haz clic en el dibujo de un panel (o llega con
+**Tab** desde la vista Mods): se marca con un borde y debajo dice «Las teclas van a mods-config ·
+Esc para salir», con las teclas que entiende. Con el foco ahí, un número o una letra hace lo
+mismo que en la terminal: por ejemplo, en `/mods-config`, **1–9** y **0** eligen un elemento,
+**t** lo lleva al tablero y **x** cierra el panel. **Tab** recorre sus botones, **Enter** pulsa
+el que tiene el foco y **Esc** te devuelve al compositor. Mientras tanto, ningún atajo de
+Mycelium se queda con esas teclas (los de Ctrl y Alt siguen funcionando).
+
+Mycelium no manda la tecla a la terminal: busca el botón del mod que lleva esa tecla y lo pulsa,
+como con un clic. Por eso funcionan las teclas que el mod muestra junto a un botón; las flechas
+desplazan el dibujo en lugar de llegar al mod, y en un panel que no está a la vista las teclas
+no hacen nada hasta que lo abres.
 
 > [!tip] Si un botón no responde
 > Mycelium lo intenta dos veces y, si no puede, te dice por qué en un aviso discreto:

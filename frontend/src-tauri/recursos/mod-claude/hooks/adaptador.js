@@ -17,6 +17,7 @@
  * protege su parte con `try` para que un error del adaptador nunca frene la
  * sesión, y los que deciden (el permiso) llevan su `.catch`.
  */
+import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
 import { crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
 import {
@@ -27,6 +28,7 @@ import {
   modsCerrado,
   modsComando,
   modsComandos,
+  modsFocoAjeno,
   modsPanel,
   modsPress,
   modsPropio,
@@ -80,6 +82,15 @@ const INTERVALO_CONSUMO_MS = 1000;
 const TOPE_ARCHIVO = 2 * 1024 * 1024;
 /** Tope del encargo de un subagente en `agente_inicio`. */
 const TOPE_ENCARGO = 4 * 1024;
+/**
+ * El modo `!` (orden `bash`, ver `bash.js`): cuánto se espera, tras avisar
+ * `bash_teclas` y vaciar el canal, a que la terminal procese lo tecleado;
+ * cuánto a que el comando quede escrito; y cuánto, tras Enter, a que el motor
+ * anote el `<bash-input>`.
+ */
+const ESPERA_TECLA_BASH_MS = 350;
+const ESPERA_TEXTO_BASH_MS = 2000;
+const ESPERA_ACUSE_BASH_MS = 4000;
 
 const CAPACIDADES = [
   "conversacion",
@@ -99,6 +110,7 @@ const CAPACIDADES = [
   "agentes",
   "avisos",
   "mods",
+  "bash",
 ];
 
 const VENTANAS = { five_hour: "cinco_horas", seven_day: "semana" };
@@ -161,6 +173,10 @@ const st = {
   modeloInformado: null,
   /** Los globos de texto abiertos, para cerrarlos si el turno termina de golpe. */
   cierresTexto: new Set(),
+  /** El `!` que la pestaña está tecleando (orden `bash`): { id, comando, fase, acuse }. Uno a la vez. */
+  bash: null,
+  /** El `!` que corre (visto su `<bash-input>`), hasta su salida: { id }. */
+  bashCorriendo: null,
 };
 
 const emitir = (ev) => st.canal?.emitir(ev);
@@ -204,6 +220,18 @@ export const register = (on) => {
 
   on("prompt.submit", async ($, e, next) => {
     if (!st.activo) return next(e);
+    // Un `!` que se tecleó y llegó como mensaje: el prompt no estaba en el modo
+    // `!`. No entra: el comando nunca va al modelo como texto (ver `bash.js`).
+    try {
+      const b = st.bash;
+      if (b && b.fase === "enter" && !e.isMeta && typeof e.text === "string" && [b.comando, `!${b.comando}`].includes(e.text.trim())) {
+        b.fase = "perdido";
+        b.acuse?.(false);
+        return { drop: "Mycelium no pudo poner el prompt en modo !: el comando no se envió." };
+      }
+    } catch {
+      // Sigue como siempre.
+    }
     let texto = null;
     try {
       if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
@@ -243,6 +271,8 @@ export const register = (on) => {
           st.turnoInicio = Date.now();
           // Sin `prompt.submit` antes (no debería pasar), el texto con que empieza el turno.
           let texto = st.mensajePendiente !== null ? st.mensajePendiente : e.text || null;
+          // El turno que sigue a un `!` empieza con su salida: ya se ve como bloque.
+          if (esTextoBash(texto)) texto = null;
           let adjuntos;
           const envio = st.envio;
           st.mensajePendiente = null;
@@ -556,6 +586,7 @@ export const register = (on) => {
     // número de intento (es la única vía: en `turn.step` el reintento es opaco).
     try {
       if (st.activo && e.door === "notice") observarAviso(e.message);
+      if (st.activo && e.door === "command") observarBash(e.message);
     } catch {
       // Observar.
     }
@@ -1189,7 +1220,133 @@ async function manejarOrden($, orden) {
       return modsPulsar($, mods, orden);
     case "mods_pulsar_cancelar":
       return modsPulsarCancelar($, mods, orden);
+    case "bash":
+      return correrBash($, orden);
     default:
       return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
+  }
+}
+
+// ── El modo `!` (orden `bash`, capacidad `bash`; ver `bash.js`) ─────────────
+
+/**
+ * Un `<bash-input>` o un `<bash-stdout>` en la transcripción: el `!` se ve en la
+ * conversación como un comando (`comando_inicio` con `clase: "bash"`) y su
+ * salida como la de un comando. Vale para el que tecleó la pestaña y para uno
+ * escrito en la terminal cruda.
+ */
+function observarBash(mensaje) {
+  const b = leerBash(textoDeMensaje(mensaje));
+  if (!b) return;
+  if (b.entrada !== undefined) {
+    const propio = st.bash && st.bash.fase === "enter" && st.bash.comando === b.entrada.trim() ? st.bash : null;
+    const id = `bash:${propio ? propio.id : Date.now()}`;
+    st.bashCorriendo = { id };
+    emitir({ tipo: "comando_inicio", comando: id, nombre: b.entrada, clase: "bash", ...(propio ? { orden: propio.id } : {}) });
+    if (propio) {
+      propio.fase = "corriendo";
+      propio.acuse?.(true);
+    }
+    return;
+  }
+  const corriendo = st.bashCorriendo;
+  if (!corriendo) return;
+  st.bashCorriendo = null;
+  const salida = salidaComando(salidaBash(b));
+  emitir({ tipo: "comando_fin", comando: corriendo.id, ok: true, ...(salida ? { salida } : {}) });
+}
+
+/** Avisa a Rust qué teclear (`bash_teclas`) y espera a que la terminal lo procese. */
+async function teclearBash($, b, paso) {
+  emitir({ tipo: "bash_teclas", bash: b.id, paso });
+  await st.canal.vaciar(1500);
+  await $.clock.sleep(ESPERA_TECLA_BASH_MS);
+}
+
+/** Deja el prompt vacío y fuera del modo `!` (tras un intento que no llegó a correr). */
+async function limpiarBash($, b) {
+  try {
+    await $.prompt.fill({ text: "", mode: "replace" });
+    await teclearBash($, b, "salir");
+  } catch {
+    // Lo que se pudo.
+  }
+}
+
+/** La orden `bash { id, comando }`: teclea `!comando` en el prompt oculto. */
+async function correrBash($, orden) {
+  const comando = typeof orden?.comando === "string" ? orden.comando.trim() : "";
+  const invalido = bashInvalido(comando);
+  if (invalido) return { ok: false, error: invalido };
+  if (st.turno !== null) return { ok: false, error: "Claude está trabajando: el modo ! se usa con la sesión quieta." };
+  if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
+  if (st.permisos.size > 0) return { ok: false, error: "Hay un permiso pendiente: respóndelo antes de correr un comando con !." };
+  if (st.bash || st.bashCorriendo) return { ok: false, error: "Ya hay un comando con ! corriendo: espera a que termine." };
+  if (mods.pulsar) return { ok: false, error: "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento." };
+  const ajeno = modsFocoAjeno(mods);
+  if (ajeno) return { ok: false, error: `El panel de ${ajeno} tiene el teclado en la terminal: ciérralo o sal de él con Esc en la terminal cruda.` };
+
+  const b = { id: String(orden.id ?? Date.now()), comando, fase: "preparando", acuse: null };
+  st.bash = b;
+  try {
+    // 1. El prompt vacío: `fill` dice si hay un diálogo con el teclado.
+    const f = await $.prompt.fill({ text: "", mode: "replace" });
+    if (!f?.isFilled) {
+      return {
+        ok: false,
+        error:
+          f?.refusal === "dialog"
+            ? "Claude Code tiene un diálogo abierto: respóndelo en la terminal cruda y vuelve a intentarlo."
+            : "No se pudo usar el prompt de Claude Code.",
+      };
+    }
+    // 2 y 3. Fuera del modo `!` si quedó puesto, y adentro de nuevo con `!`.
+    let enModo = false;
+    for (let intento = 0; intento < 2 && !enModo; intento++) {
+      await teclearBash($, b, "salir");
+      await teclearBash($, b, "modo");
+      enModo = (await $.prompt.read()).text === "";
+      if (!enModo) await $.prompt.fill({ text: "", mode: "replace" });
+    }
+    if (!enModo) {
+      await limpiarBash($, b);
+      return { ok: false, error: "El prompt de Claude Code no entró en modo !: vuelve a intentarlo." };
+    }
+    // 4. El comando, y Enter solo si el prompt dice exactamente eso.
+    await teclearBash($, b, "texto");
+    let escrito = false;
+    for (let t = 0; t < ESPERA_TEXTO_BASH_MS && !escrito; t += 100) {
+      escrito = (await $.prompt.read()).text === comando;
+      if (!escrito) await $.clock.sleep(100);
+    }
+    if (!escrito) {
+      await limpiarBash($, b);
+      return { ok: false, error: "El comando no quedó escrito tal cual en el prompt de Claude Code: no se corrió." };
+    }
+    // 5. Enter y el acuse (`<bash-input>`), o el descarte si llegó como mensaje.
+    const acuse = new Promise((resolver) => {
+      b.acuse = resolver;
+      $.clock.after(ESPERA_ACUSE_BASH_MS, () => resolver(null));
+    });
+    b.fase = "enter";
+    await teclearBash($, b, "enter");
+    const r = await acuse;
+    if (r === true) return { ok: true };
+    if (b.fase === "enter") await limpiarBash($, b);
+    return {
+      ok: false,
+      error:
+        r === false
+          ? "El prompt de Claude Code no estaba en modo !: el comando no se corrió ni se envió a Claude."
+          : "El comando no llegó a correr: mira la terminal cruda.",
+    };
+  } catch (err) {
+    await limpiarBash($, b);
+    return { ok: false, error: `No se pudo correr el comando: ${String(err?.message ?? err).slice(0, 200)}` };
+  } finally {
+    b.acuse = null;
+    if (st.bash === b) st.bash = null;
+    // Rust olvida el comando que tenía para esta orden.
+    emitir({ tipo: "bash_teclas", bash: b.id, paso: "fin" });
   }
 }

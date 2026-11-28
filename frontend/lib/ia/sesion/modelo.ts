@@ -130,6 +130,8 @@ export type Elemento =
       fin?: number;
       /** La orden que lo pidió (para no repetir su error como mensaje del sistema). */
       orden?: string;
+      /** Un comando de la consola corrido con `!` (`nombre` es el comando entero). */
+      bash?: boolean;
     }
   | {
       tipo: "sistema";
