@@ -3,7 +3,7 @@
  * conversación (`FUN-XL-06`, spec § 3.1, § 3.3, § 3.4 y § 7): abrir una sesión
  * aquí, en una pestaña nueva o al lado; crear una; retomarla; terminarla;
  * renombrarla; ver su terminal cruda; exportarla a una nota; y llevar el foco a
- * la pestaña de Claude desde el rail o con Ctrl+Alt+C.
+ * la pestaña de Claude desde el rail o con Ctrl+Shift+A.
  *
  * Todo lee los stores al ejecutarse (nunca un closure de un componente), como
  * los comandos de la app: así sirve igual para un clic, un atajo y la paleta.
@@ -387,7 +387,7 @@ export function markdownDeSesion(v: VistaSesion): string {
   return lineas.join("\n");
 }
 
-// ── El rail y Ctrl+Alt+C ─────────────────────────────────────────────────────
+// ── El rail y Ctrl+Shift+A ─────────────────────────────────────────────────────
 
 /** Las pestañas de Claude de esta ventana, en orden. */
 export function pestanasClaude(): (Origen & { sesion: IdSesion })[] {
@@ -397,7 +397,7 @@ export function pestanasClaude(): (Origen & { sesion: IdSesion })[] {
 }
 
 /**
- * Botón **Claude** del rail y Ctrl+Alt+C (spec § 3.1): enfocan la última
+ * Botón **Claude** del rail y Ctrl+Shift+A (spec § 3.1): enfocan la última
  * pestaña de Claude usada; si no hay ninguna, abren una con la última sesión
  * viva, o la pantalla de sesión nueva. El foco queda en el compositor.
  */

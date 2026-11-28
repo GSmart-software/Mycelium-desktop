@@ -323,7 +323,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
     void asegurarVista(sesion);
   }, [sesion]);
 
-  // La última pestaña de Claude usada: la que enfocan el rail y Ctrl+Alt+C.
+  // La última pestaña de Claude usada: la que enfocan el rail y Ctrl+Shift+A.
   useEffect(() => {
     if (!ventanaPropia) useClaudeUi.getState().setUltimaPestana(tabId);
   }, [tabId, ventanaPropia]);

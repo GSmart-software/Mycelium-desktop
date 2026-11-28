@@ -86,7 +86,7 @@ export function Rail() {
   const esperanClaude = usePanelClaude((s) => sesionesQueEsperan(s.sesiones).length);
   const primeraQueEspera = usePanelClaude((s) => sesionesQueEsperan(s.sesiones)[0]?.titulo ?? "");
   const tituloClaude =
-    "Claude (Ctrl+Alt+C)" +
+    "Claude (Ctrl+Shift+A)" +
     (esperanClaude === 1
       ? ` · ${primeraQueEspera} espera tu permiso`
       : esperanClaude > 1

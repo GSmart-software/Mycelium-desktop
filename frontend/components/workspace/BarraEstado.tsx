@@ -157,7 +157,7 @@ export function BarraEstado() {
           type="button"
           className={`${styles.item} ${styles.claude}`}
           data-tono={resumenClaude[1]}
-          title={`${resumenClaude[0]} (Ctrl+Alt+C)`}
+          title={`${resumenClaude[0]} (Ctrl+Shift+A)`}
           onClick={() => enfocarOAbrirClaude((url) => router.replace(url))}
         >
           <IconoClaude size={12} aria-hidden />

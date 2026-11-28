@@ -17,7 +17,7 @@ dice, qué lee, qué cambia y cuánto consume. Cada nota que toca es un enlace.
 
 ## Abrir el panel
 
-- El botón **Claude** del rail, o **Ctrl+Alt+C**, enfoca la última pestaña de Claude que
+- El botón **Claude** del rail, o **Ctrl+Shift+A**, enfoca la última pestaña de Claude que
   usaste. Si no hay ninguna, abre una con la última sesión, o la pantalla de sesión nueva.
 - **Nueva sesión de Claude** en la paleta (**Ctrl+P**) la abre en una pestaña nueva.
 - En la pantalla de sesión nueva, **¿Qué hacemos hoy en el vault?**, escribe tu pedido (o toca
@@ -159,7 +159,7 @@ Con el foco en la pestaña de Claude:
 
 | Atajo | Qué hace |
 |---|---|
-| **Ctrl+Alt+C** | Desde cualquier lado: la pestaña de Claude, con el foco en el campo de escribir. |
+| **Ctrl+Shift+A** | Desde cualquier lado: la pestaña de Claude, con el foco en el campo de escribir. |
 | **Ctrl+N** | Sesión nueva en esta pestaña. |
 | **Ctrl+1** … **Ctrl+9** | Ir a la sesión 1 a 9 de la lista. |
 | **Ctrl+L** | Al campo de escribir. |

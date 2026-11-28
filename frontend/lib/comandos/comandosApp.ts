@@ -503,17 +503,17 @@ export const COMANDOS_APP: readonly Comando[] = [
     disponible: () => useSidebarViewerStore.getState().tabs.length > 0,
     ejecutar: () => ciclarAnclada(-1),
   },
-  // El panel de Claude (`FUN-XL-06`). Ctrl+Alt+C enfoca la última pestaña de
-  // Claude o abre una; en Windows Ctrl+Alt llega a veces como AltGr, así que
-  // se registra también AltGr+C (en los teclados latinoamericano y español no
-  // escribe ningún carácter).
+  // El panel de Claude (`FUN-XL-06`). Ctrl+Shift+A enfoca la última pestaña de
+  // Claude o abre una. No es Ctrl+Alt+C: en Windows Ctrl+Alt llega como AltGr, y
+  // AltGr+C escribe una letra en algunos teclados («ć» en polaco, «©» en inglés
+  // internacional); registrarlo le robaría esa letra a quien escribe.
   {
     id: "claude.abrir",
     titulo: "Abrir Claude",
     detalle: "La última pestaña de Claude, o una nueva",
     icono: IconoClaude,
     categoria: "app",
-    atajos: [{ ctrl: true, alt: true, code: "KeyC" }, { altGr: true, code: "KeyC" }],
+    atajos: [{ ctrl: true, shift: true, code: "KeyA" }],
     ejecutar: (ctx) => enfocarOAbrirClaude(ctx.navegar),
   },
   {
