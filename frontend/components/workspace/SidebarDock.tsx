@@ -9,6 +9,7 @@ import { esTabTerminal, termIdDe } from "@/lib/terminalBase";
 import { findLeaf, useTabsStore } from "@/stores/tabsStore";
 import { EXPLORER_TAB, useSidebarViewerStore } from "@/stores/sidebarViewerStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
+import { useTituloClaude } from "@/lib/claude/useNombresClaude";
 import { useTerminalStore, varColorConsola } from "@/stores/terminalStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import { propsDeSeparador } from "./separador";
@@ -58,7 +59,8 @@ export function SidebarDock({
   const iconosEnPestanas = usePreferencesStore((s) => s.prefs.iconosEnPestanas);
   // Título e ícono por tipo de pestaña, los mismos que en la barra de pestañas
   // del área de trabajo (`FUN-S-11`): salen de la misma tabla (`lib/pestanas.ts`).
-  const tituloDe = (notaId: string) => tituloDePestana(notaId, notas, sesionesTerminal);
+  const tituloClaude = useTituloClaude();
+  const tituloDe = (notaId: string) => tituloDePestana(notaId, notas, sesionesTerminal, tituloClaude);
   const iconoDe = (notaId: string) => iconoDePestana(notaId, notas);
 
   /** El color de la consola, atenuado si esta pestaña no es la que se ve. */

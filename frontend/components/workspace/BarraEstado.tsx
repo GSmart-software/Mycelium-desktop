@@ -16,6 +16,12 @@ import { useSyncStore } from "@/stores/syncStore";
 import { panelMetaAbierto, useTabsStore } from "@/stores/tabsStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import { IconoGrafo } from "./IconoGrafo";
+import { useRouter } from "next/navigation";
+import { useShallow } from "zustand/react/shallow";
+import { enfocarOAbrirClaude } from "@/lib/claude/acciones";
+import { resumenDeSesiones } from "@/lib/claude/estado";
+import { IconoClaude } from "@/lib/claude/icono";
+import { usePanelClaude } from "@/stores/panelClaudeStore";
 import styles from "./BarraEstado.module.css";
 
 /**
@@ -41,6 +47,16 @@ const hora = (ms: number) => {
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
 export function BarraEstado() {
+  const router = useRouter();
+  // El resumen de las sesiones de Claude (`FUN-XL-06`, spec § 3.1): «Claude ·
+  // 2 trabajan · Spec del calendario espera tu permiso»; con una sola, su
+  // línea de actividad.
+  const resumenClaude = usePanelClaude(
+    useShallow((s) => {
+      const r = resumenDeSesiones(Object.values(s.sesiones));
+      return r ? [r.texto, r.tono] : [];
+    }),
+  );
   const { grabacion } = useMacros();
   const notaId = useTabsStore((s) => s.activeNotaId());
   const paneId = useTabsStore((s) => s.activePaneId);
@@ -134,6 +150,18 @@ export function BarraEstado() {
         >
           <span className={styles.punto} aria-hidden />
           Grabando macro · {plural(grabacion.length, "paso", "pasos")}
+        </button>
+      )}
+      {resumenClaude.length > 0 && (
+        <button
+          type="button"
+          className={`${styles.item} ${styles.claude}`}
+          data-tono={resumenClaude[1]}
+          title={`${resumenClaude[0]} (Ctrl+Alt+C)`}
+          onClick={() => enfocarOAbrirClaude((url) => router.replace(url))}
+        >
+          <IconoClaude size={12} aria-hidden />
+          {resumenClaude[0]}
         </button>
       )}
       {esNota && (

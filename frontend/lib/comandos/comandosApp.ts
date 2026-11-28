@@ -58,6 +58,8 @@ import {
   Lock,
 } from "lucide-react";
 import { IconoGrafo } from "@/components/workspace/IconoGrafo";
+import { enfocarOAbrirClaude, nuevaSesion } from "@/lib/claude/acciones";
+import { IconoClaude } from "@/lib/claude/icono";
 import { ATMOSFERAS } from "@/lib/atmosferas";
 import { cerrarPestanaSinPerder, navegarHistorialSinPerder } from "@/lib/conflictosAbiertos";
 import { carpetaDestino, crearYAbrir, pedirYCrearCarpeta } from "@/lib/crear";
@@ -500,6 +502,27 @@ export const COMANDOS_APP: readonly Comando[] = [
     categoria: "paneles",
     disponible: () => useSidebarViewerStore.getState().tabs.length > 0,
     ejecutar: () => ciclarAnclada(-1),
+  },
+  // El panel de Claude (`FUN-XL-06`). Ctrl+Alt+C enfoca la última pestaña de
+  // Claude o abre una; en Windows Ctrl+Alt llega a veces como AltGr, así que
+  // se registra también AltGr+C (en los teclados latinoamericano y español no
+  // escribe ningún carácter).
+  {
+    id: "claude.abrir",
+    titulo: "Abrir Claude",
+    detalle: "La última pestaña de Claude, o una nueva",
+    icono: IconoClaude,
+    categoria: "app",
+    atajos: [{ ctrl: true, alt: true, code: "KeyC" }, { altGr: true, code: "KeyC" }],
+    ejecutar: (ctx) => enfocarOAbrirClaude(ctx.navegar),
+  },
+  {
+    id: "claude.nueva",
+    titulo: "Nueva sesión de Claude",
+    detalle: "En una pestaña nueva",
+    icono: IconoClaude,
+    categoria: "app",
+    ejecutar: (ctx) => nuevaSesion("nueva", undefined, ctx.navegar),
   },
   {
     id: "consola.nueva",

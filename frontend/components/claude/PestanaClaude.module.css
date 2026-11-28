@@ -1,0 +1,557 @@
+/* La pestaña de Claude (`FUN-XL-06`): el cascarón que rodea a la conversación.
+   Maqueta: docs/design/demos/panel-claude-code-maqueta.html (v4).
+
+   Solo tokens `--mic-*`. Los derivados del panel se declaran en `.cc` como
+   variables `--mic-claude-*` (públicas: las lista la plantilla de snippets) y
+   los heredan la conversación y el tablero, que se montan adentro.
+
+   Nada se anima en bucle (spec § 3.6): solo la entrada de 180 ms, una vez, y
+   ni eso con movimiento reducido. */
+
+.cc {
+  /* El color de la hifa: el trazo del turno, los nodos de sesión. */
+  --mic-claude-hifa: color-mix(in srgb, var(--mic-glow) 55%, var(--mic-accent));
+  /* Tinta tenue que sigue en ≥ 4,5:1 (no por opacidad). */
+  --mic-claude-tenue: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  --mic-claude-paso: color-mix(in srgb, var(--mic-text-muted) 55%, var(--mic-text-primary));
+  --mic-claude-tinta: 68%;
+  --mic-claude-aviso-texto: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--mic-callout-warning-border) var(--mic-claude-tinta), var(--mic-text-primary)) 85%,
+    var(--mic-text-primary)
+  );
+  --mic-claude-error-texto: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--mic-callout-error-border) var(--mic-claude-tinta), var(--mic-text-primary)) 85%,
+    var(--mic-text-primary)
+  );
+  --mic-claude-tinta-suave: color-mix(in srgb, var(--mic-text-primary) 7%, transparent);
+  --mic-claude-sombra-menu: 0 8px 24px color-mix(in srgb, var(--mic-raw-base-deep) 22%, transparent);
+  /* Cuánta luz de atmósfera y cuánta red de micelio lleva el fondo (§ 3.6). */
+  --mic-claude-luz: 8%;
+  --mic-claude-red: 0.09;
+
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: cc / inline-size;
+  background: var(--mic-bg-canvas);
+  color: var(--mic-text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+
+:global(:root:not([data-dark="true"])) .cc {
+  --mic-claude-tinta: 50%;
+  --mic-claude-red: 0.12;
+  --mic-claude-luz: 6%;
+}
+:global(:root[data-atmosfera="niebla"]) .cc {
+  --mic-claude-luz: 3%;
+  --mic-claude-red: 0.06;
+}
+:global(:root[data-atmosfera="bosque"]) .cc {
+  --mic-claude-luz: 10%;
+  --mic-claude-red: 0.11;
+}
+:global(:root[data-atmosfera="aurora"]) .cc {
+  --mic-claude-luz: 16%;
+  --mic-claude-red: 0.13;
+}
+
+.cc button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.cc :focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 2px;
+}
+
+.entra {
+  animation: entra 180ms ease-out 1 both;
+}
+@keyframes entra {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .entra {
+    animation: none;
+  }
+}
+
+/* ── Los tres paneles ── */
+.cuerpo {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr) 280px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.cuerpo[data-tablero="plegado"] {
+  grid-template-columns: 224px minmax(0, 1fr) 44px;
+}
+.cuerpo[data-tablero="no"] {
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+.cuerpo[data-izq="tira"] {
+  grid-template-columns: 48px minmax(0, 1fr) 280px;
+}
+.cuerpo[data-izq="tira"][data-tablero="plegado"] {
+  grid-template-columns: 48px minmax(0, 1fr) 44px;
+}
+.cuerpo[data-izq="tira"][data-tablero="no"] {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+/* < 900px: el tablero pasa a un cajón (spec § 3.5). */
+@container cc (max-width: 899px) {
+  .cuerpo,
+  .cuerpo[data-tablero="plegado"] {
+    grid-template-columns: 224px minmax(0, 1fr);
+  }
+  .cuerpo[data-izq="tira"],
+  .cuerpo[data-izq="tira"][data-tablero="plegado"] {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+}
+/* < 680px: el panel izquierdo es la columna de nodos. */
+@container cc (max-width: 679px) {
+  .cuerpo,
+  .cuerpo[data-izq] {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+}
+
+.columnaTablero {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.columnaTablero > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.cajon {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(300px, 88%);
+  z-index: 15;
+  box-shadow: var(--mic-claude-sombra-menu);
+  background: var(--mic-bg-surface);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── El centro ── */
+.chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.centro {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.centro > :not(.fondo) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Fondo: dos luces fijas (acento arriba a la derecha, glow abajo a la
+   izquierda) y una red de micelio estática, muy tenue (§ 3.6). */
+.fondo {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  background:
+    radial-gradient(120% 60% at 100% 0%, color-mix(in srgb, var(--mic-accent) var(--mic-claude-luz), transparent), transparent 60%),
+    radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--mic-glow) var(--mic-claude-luz), transparent), transparent 65%),
+    var(--mic-bg-canvas);
+}
+.fondo svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: var(--mic-claude-red);
+}
+.fondo path {
+  fill: none;
+  stroke: var(--mic-glow);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+.fondo circle {
+  fill: var(--mic-glow);
+}
+
+/* ── Cabecera del chat (§ 3.4) ── */
+.cab {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--mic-border);
+  background: var(--mic-bg-canvas);
+}
+.tt {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.tt b {
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tt input {
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--mic-text-primary);
+  background: var(--mic-bg-surface);
+  border: 1px solid var(--mic-border);
+  border-radius: var(--mic-radius-sm);
+  padding: 1px 6px;
+  min-width: 0;
+}
+.tt small {
+  font-size: 12px;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tt small[data-tono="trabaja"] {
+  color: var(--mic-glow-texto);
+}
+.tt small[data-tono="aviso"] {
+  color: var(--mic-claude-aviso-texto);
+}
+.tt small[data-tono="error"] {
+  color: var(--mic-claude-error-texto);
+}
+
+.pt {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: color-mix(in srgb, var(--mic-text-muted) 70%, transparent);
+}
+.pt[data-tono="trabaja"] {
+  background: var(--mic-glow);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mic-glow) 25%, transparent);
+}
+.pt[data-tono="aviso"] {
+  background: var(--mic-callout-warning-border);
+}
+.pt[data-tono="error"] {
+  background: var(--mic-callout-error-border);
+}
+
+.icbtn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--mic-claude-tenue);
+  flex: none;
+}
+.icbtn:hover,
+.icbtn[aria-expanded="true"],
+.icbtn[aria-pressed="true"] {
+  background: var(--mic-bg-hover);
+  color: var(--mic-text-primary);
+}
+.badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  background: var(--mic-accent);
+  color: var(--mic-bg-canvas);
+}
+:global(:root:not([data-dark="true"])) .badge {
+  color: #fff;
+}
+@container cc (max-width: 679px) {
+  .desp {
+    display: none;
+  }
+}
+
+/* ── Botones ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px !important;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--mic-text-muted) 35%, transparent) !important;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.btn:hover {
+  background: var(--mic-bg-hover);
+}
+.prim {
+  background: var(--mic-accent) !important;
+  color: var(--mic-bg-canvas) !important;
+  border-color: transparent !important;
+  font-weight: 600;
+}
+:global(:root:not([data-dark="true"])) .prim {
+  color: #fff !important;
+}
+:global(:root[data-atmosfera="aurora"][data-dark="true"]) .prim {
+  background: linear-gradient(120deg, var(--mic-glow), var(--mic-accent)) !important;
+  color: var(--mic-raw-base) !important;
+}
+:global(:root[data-atmosfera="aurora"]:not([data-dark="true"])) .prim {
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--mic-raw-glow) 55%, var(--mic-raw-base-deep)),
+    color-mix(in srgb, var(--mic-raw-accent) 70%, var(--mic-raw-base-deep))
+  ) !important;
+  color: #fff !important;
+}
+.chico {
+  height: 24px;
+  padding: 0 9px !important;
+  font-size: 12px;
+}
+
+/* ── Estados globales (§ 7) ── */
+.vacio {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 24px;
+  gap: 12px;
+}
+.ilus {
+  width: 120px;
+  height: 84px;
+}
+.ilus path {
+  fill: none;
+  stroke: var(--mic-claude-hifa);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.ilus circle {
+  fill: var(--mic-glow);
+}
+.ilus[data-aviso] path {
+  stroke: var(--mic-callout-warning-border);
+}
+.ilus[data-aviso] circle {
+  fill: var(--mic-callout-warning-border);
+}
+.vacio h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  max-width: 420px;
+}
+.vacio p {
+  margin: 0;
+  max-width: 420px;
+  color: var(--mic-claude-tenue);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.acc,
+.sugs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 460px;
+}
+.sug {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 12px !important;
+  border-radius: 999px;
+  border: 1px solid var(--mic-border) !important;
+  background: var(--mic-bg-surface) !important;
+  font-size: 12.5px;
+}
+.sug svg {
+  color: var(--mic-glow-texto);
+}
+.powered {
+  font-size: 11px;
+  color: var(--mic-claude-tenue);
+}
+.pasos {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  text-align: left;
+}
+.pasos li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pasos li[data-pendiente] {
+  color: var(--mic-claude-tenue);
+}
+.pasos svg {
+  color: color-mix(in srgb, var(--mic-callout-success-border) var(--mic-claude-tinta), var(--mic-text-primary));
+}
+.hueco {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--mic-glow);
+  flex: none;
+  margin: 0 1px;
+}
+.hueco[data-punteado] {
+  border-style: dashed;
+}
+
+/* El compositor mínimo de la sesión nueva (antes de que exista la sesión). */
+.compNueva {
+  flex: none;
+  margin-top: auto;
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 10px 14px 14px;
+}
+.compNueva textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--mic-text-primary);
+  background: var(--mic-bg-surface);
+  border: 1px solid var(--mic-border);
+  border-radius: 18px;
+  padding: 9px 14px;
+  max-height: 180px;
+}
+.compNueva textarea::placeholder {
+  color: var(--mic-claude-tenue);
+}
+.enviar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50% !important;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.enviar:disabled {
+  opacity: 1;
+  background: var(--mic-claude-tinta-suave) !important;
+  color: var(--mic-claude-tenue) !important;
+  cursor: default;
+}
+
+/* Franja sobre la barra de consumo: la sesión terminó (§ 7). */
+.franja {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-top: 1px solid var(--mic-border);
+  background: var(--mic-bg-surface);
+  font-size: 12.5px;
+  color: var(--mic-claude-tenue);
+}
+.franja b {
+  color: var(--mic-text-primary);
+  font-weight: 600;
+}
+.franja .acc {
+  margin-left: auto;
+}
+
+/* La pestaña-marcador de una sesión desprendida. */
+.lejos {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--mic-claude-tenue);
+  padding: 20px;
+}
+.lejos > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  max-width: 320px;
+}
+.lejos p {
+  margin: 0;
+}

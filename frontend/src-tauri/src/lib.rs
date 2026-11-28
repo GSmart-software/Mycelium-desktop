@@ -195,6 +195,8 @@ pub fn run() {
         // Descargas de diccionarios del corrector en curso (`FUN-L-12`).
         .manage(diccionarios::DescargasState::default())
         .manage(ventanas::VentanasState::default())
+        // Las pestañas de Claude desprendidas en su ventana (`FUN-XL-06`).
+        .manage(ventanas::SatelitesState::default())
         // Carpetas de fuera del vault elegidas en el selector nativo (`DEF-161`).
         .manage(dialogos::ElegidasState::default())
         // Archivos elegidos en «Guardar como» para exportar (`FUN-M-22`).
@@ -260,6 +262,7 @@ pub fn run() {
             ventanas::registrar_vault,
             ventanas::soltar_vault,
             ventanas::abrir_vault_en_ventana,
+            ventanas::claude_desprender,
             control::mcp_control_encender,
             control::mcp_control_apagar,
             control::mcp_responder,

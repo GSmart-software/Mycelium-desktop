@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Qué vault tiene abierto cada ventana: etiqueta → ruta de la carpeta.
 ///
@@ -81,13 +81,147 @@ fn validar_base(mapa: &HashMap<String, String>, label: &str, pedida: &str) -> Re
 /// Atajo para los comandos: la carpeta del vault de `ventana`, comprobada
 /// contra la que pidió el frontend. Ver [`vault_de`].
 pub fn base_de_ventana<R: tauri::Runtime>(ventana: &tauri::Window<R>, pedida: &str) -> Result<String, String> {
-    vault_de(&ventana.state::<VentanasState>(), ventana.label(), pedida)
+    match vault_de(&ventana.state::<VentanasState>(), ventana.label(), pedida) {
+        Ok(base) => Ok(base),
+        // Una pestaña de Claude desprendida (`FUN-XL-06`) trabaja sobre el
+        // vault de la ventana de la que salió: el mismo control, contra esa.
+        Err(e) => match vault_de_satelite(ventana) {
+            Some(registrada) if misma_carpeta(&registrada, pedida) => Ok(registrada),
+            _ => Err(e),
+        },
+    }
 }
 
 /// La carpeta del vault de `ventana`, sin compararla con nada: para los comandos
 /// que no reciben la ruta (la terminal, que solo la usa para acotar el cwd).
 pub fn vault_de_ventana<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<String> {
-    ventana.state::<VentanasState>().0.lock().ok()?.get(ventana.label()).cloned()
+    let propio = ventana.state::<VentanasState>().0.lock().ok()?.get(ventana.label()).cloned();
+    propio.or_else(|| vault_de_satelite(ventana))
+}
+
+// ── Pestañas de Claude desprendidas (`FUN-XL-06`) ────────────────────────────
+
+/// Una pestaña de Claude llevada a su propia ventana («Desprender», spec § 3.1
+/// del panel de Claude): de qué sesión es, de qué ventana salió y sobre qué
+/// vault trabaja.
+///
+/// No es una ventana de vault: no abre el índice ni lanza un watcher —eso
+/// rompería la regla de un vault por ventana— y por eso **no** entra en
+/// [`VentanasState`]. Los comandos que validan la base la aceptan igual
+/// ([`base_de_ventana`]), porque es el vault de la ventana de la que salió.
+#[derive(Clone)]
+pub struct Satelite {
+    pub sesion: String,
+    pub origen: String,
+    pub vault: String,
+}
+
+/// Etiqueta de la ventana desprendida → su [`Satelite`].
+#[derive(Default)]
+pub struct SatelitesState(pub Mutex<HashMap<String, Satelite>>);
+
+fn vault_de_satelite<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<String> {
+    let estado = ventana.try_state::<SatelitesState>()?;
+    let mapa = estado.0.lock().ok()?;
+    mapa.get(ventana.label()).map(|s| s.vault.clone())
+}
+
+/// Prefijo de la etiqueta de una ventana desprendida. Empieza por `vault-` para
+/// heredar la capability de las ventanas de vault.
+pub const PREFIJO_DESPRENDIDA: &str = "vault-claude-";
+
+/// Evento que recibe la ventana de origen cuando la desprendida se cierra
+/// (con «Volver a Mycelium» o con la ×): `{ sesion }`. La pestaña vuelve a ella.
+pub const EVENTO_DESPRENDIDA_CERRADA: &str = "panel-claude-desprendida-cerrada";
+
+/// Lleva una pestaña de Claude a una ventana propia del sistema (`FUN-XL-06`).
+/// Si la sesión ya tiene la suya, la trae al frente. Devuelve la etiqueta.
+///
+/// La etiqueta empieza por `vault-` para heredar la capability de las ventanas
+/// de vault (eventos, ventana, diálogos), igual que `abrir_vault_en_ventana`; y
+/// es `async` por el mismo motivo que esa (`DEF-073`).
+#[tauri::command]
+pub async fn claude_desprender(
+    app: AppHandle,
+    ventana: tauri::Window,
+    sesion: String,
+    titulo: String,
+) -> Result<String, String> {
+    if sesion.is_empty() || !sesion.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Id de sesión inválido.".to_string());
+    }
+    let existente = {
+        let estado = app.state::<SatelitesState>();
+        let mapa = estado.0.lock().map_err(|_| "Registro de ventanas no disponible".to_string())?;
+        mapa.iter().find(|(_, s)| s.sesion == sesion).map(|(label, _)| label.clone())
+    };
+    if let Some(label) = existente {
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+            return Ok(label);
+        }
+        if let Ok(mut mapa) = app.state::<SatelitesState>().0.lock() {
+            mapa.remove(&label);
+        }
+    }
+    let vault = vault_de_ventana(&ventana).ok_or_else(|| "Esta ventana no tiene ningún vault abierto.".to_string())?;
+    let label = format!("{PREFIJO_DESPRENDIDA}{}", sufijo_unico());
+    // Antes de crearla: su primera llamada ya tiene que encontrar el vault.
+    app.state::<SatelitesState>()
+        .0
+        .lock()
+        .map_err(|_| "Registro de ventanas no disponible".to_string())?
+        .insert(
+            label.clone(),
+            Satelite { sesion: sesion.clone(), origen: ventana.label().to_string(), vault: vault.clone() },
+        );
+    // Misma distinción de rutas que en `abrir_vault_en_ventana`.
+    let pagina = if tauri::is_dev() { "/claude" } else { "claude.html" };
+    let destino = format!(
+        "{pagina}?sesion={}&vault={}&origen={}",
+        urlencode(&sesion),
+        urlencode(&vault),
+        urlencode(ventana.label())
+    );
+    let titulo: String = titulo.chars().filter(|c| !c.is_control()).take(120).collect();
+    let creada = crate::pellizco::con_pellizco(WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(destino.into())))
+        .title(format!("Claude · {titulo} — Mycelium"))
+        .decorations(false)
+        .shadow(true)
+        // `DEF-124`: el arrastre nativo de Tauri se comería el de las notas.
+        .disable_drag_drop_handler()
+        .inner_size(960.0, 760.0)
+        .min_inner_size(480.0, 400.0)
+        .build();
+    if let Err(e) = creada {
+        if let Ok(mut mapa) = app.state::<SatelitesState>().0.lock() {
+            mapa.remove(&label);
+        }
+        return Err(format!("No se pudo abrir la ventana: {e}"));
+    }
+    Ok(label)
+}
+
+/// Al cerrarse una ventana desprendida: se olvida y se le avisa a su origen.
+/// Al cerrarse una ventana de Mycelium: se cierran sus desprendidas, que sin
+/// ella no tienen a dónde volver.
+fn al_cerrar_satelite(app: &AppHandle, label: &str) {
+    let Some(estado) = app.try_state::<SatelitesState>() else { return };
+    let hijas: Vec<String> = estado
+        .0
+        .lock()
+        .map(|m| m.iter().filter(|(_, s)| s.origen == label).map(|(l, _)| l.clone()).collect())
+        .unwrap_or_default();
+    for hija in hijas {
+        if let Some(win) = app.get_webview_window(&hija) {
+            let _ = win.close();
+        }
+    }
+    let quitado = estado.0.lock().ok().and_then(|mut m| m.remove(label));
+    if let Some(s) = quitado {
+        let _ = app.emit_to(s.origen.as_str(), EVENTO_DESPRENDIDA_CERRADA, serde_json::json!({ "sesion": s.sesion }));
+    }
 }
 
 /// La entrada de `vaults.json` que corresponde a `ruta` (`DEF-161`): solo se
@@ -298,6 +432,7 @@ fn urlencode(s: &str) -> String {
 /// siempre —no se podría volver a abrir en ninguna— y sus shells corriendo sin
 /// nadie que las lea.
 pub fn al_cerrar(app: &AppHandle, label: &str) {
+    al_cerrar_satelite(app, label);
     crate::vault_watch::detener_de(&app.state::<crate::vault_watch::WatcherState>(), label);
     crate::terminal::cerrar_de_ventana(&app.state::<crate::terminal::TerminalesState>(), label);
     crate::control::detener_de(&app.state::<crate::control::ControlState>(), label);

@@ -567,3 +567,23 @@
   z-index: 1;
   background: var(--aurora-ambiente);
 }
+
+/* El punto de estado de una pestaña de Claude (`FUN-XL-06`, spec § 3.1): fijo,
+   sin latido. Glow con anillo si trabaja, ámbar si espera, rojo si falló. */
+.tabPuntoClaude {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mic-text-muted) 70%, transparent);
+}
+.tabPuntoClaude[data-tono="trabaja"] {
+  background: var(--mic-glow);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mic-glow) 25%, transparent);
+}
+.tabPuntoClaude[data-tono="aviso"] {
+  background: var(--mic-callout-warning-border);
+}
+.tabPuntoClaude[data-tono="error"] {
+  background: var(--mic-callout-error-border);
+}
