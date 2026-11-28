@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { EventoSesion, IdSesion, OrdenSesion } from "@/lib/ia/sesion/protocolo";
-import { vistaVacia, type MensajeEnCola, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { reducir, type EventoReductor } from "@/lib/ia/sesion/reductor";
+import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
+import { reducir, reducirMods, type EventoReductor } from "@/lib/ia/sesion/reductor";
 import { EVENTO_TAURI, EVENTO_TAURI_FIN } from "@/lib/ia/sesion/canal";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
@@ -22,6 +22,11 @@ import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
  *   `localStorage` (sobrevive a cerrar la pestaña y a reiniciar la app; las
  *   sesiones son uuid, así que no chocan entre vaults).
  * - **Tareas abierto o cerrado** (§ 4.10), que Mycelium recuerda.
+ * - **Lo que dibujan los otros mods** (`mods`, spec § 10.1), aparte de la vista:
+ *   cambia cada pocos segundos y no debe redibujar la conversación. Solo llega
+ *   mientras alguien lo mira: la franja y la vista «Mods» se suscriben con
+ *   `suscribirMods`, y el store pide `mods_suscribir` al primero y lo suelta
+ *   con el último (y lo vuelve a pedir si el adaptador se reconecta).
  *
  * Las órdenes al adaptador van por `panelClaude.ordenar`. Las sesiones de
  * **demostración** (`cargarDemo`) no tienen proceso: sus órdenes se simulan con
@@ -90,6 +95,17 @@ type Estado = {
   /** Pide la lista de comandos `/` (al abrir el autocompletado si está vacía). */
   pedirComandos: (sesion: IdSesion) => Promise<void>;
   alternarTareas: (abiertas?: boolean) => void;
+
+  // ── Agregado por la interfaz de los mods ──
+  /** Lo que dibujan los otros mods, por sesión (`reducirMods`). */
+  mods: Record<IdSesion, VistaMods>;
+  /**
+   * Que `quien` (la franja, la vista «Mods») mira o deja de mirar los mods de
+   * una sesión. Devuelve con qué soltarlo.
+   */
+  suscribirMods: (sesion: IdSesion, quien: string) => () => void;
+  /** Corre un comando `/` de la sesión (abrir el panel de un mod). */
+  correrComando: (sesion: IdSesion, nombre: string, argumentos?: string) => Promise<boolean>;
 };
 
 // ── Persistencia (localStorage: comodidad de esta máquina) ──────────────────
@@ -134,6 +150,9 @@ function vistaNueva(sesion: IdSesion): VistaSesion {
 
 /** Sesiones a las que ya se les mandó el primero de la cola y todavía no arrancaron. */
 const saliendo = new Map<IdSesion, number>();
+
+/** Quién mira los mods de cada sesión (la franja, la vista «Mods»). */
+const miranMods = new Map<IdSesion, Set<string>>();
 const ESPERA_SALIDA_MS = 15_000;
 
 export const usePanelClaude = create<Estado>()((set, get) => {
@@ -267,15 +286,34 @@ export const usePanelClaude = create<Estado>()((set, get) => {
     demos: {},
     errores: {},
     tareasAbiertas: typeof window === "undefined" ? false : leerTareas(),
+    mods: {},
 
-    aplicar: (sesion, eventos) => cambiarVista(sesion, (v) => eventos.reduce<VistaSesion>((x, e) => reducir(x, e), v)),
+    aplicar: (sesion, eventos) => {
+      // Lo que dibujan los mods va a su lugar, sin tocar la vista de la sesión.
+      const deMods = eventos.filter((e) => e.tipo === "ui_mod" || e.tipo === "chau");
+      if (deMods.length) {
+        set((s) => {
+          const previos = s.mods[sesion];
+          const nuevos = deMods.reduce<VistaMods | undefined>((m, e) => reducirMods(m, e), previos);
+          return nuevos === previos || !nuevos ? s : { mods: { ...s.mods, [sesion]: nuevos } };
+        });
+      }
+      const resto = deMods.length ? eventos.filter((e) => e.tipo !== "ui_mod") : eventos;
+      if (resto.length) cambiarVista(sesion, (v) => resto.reduce<VistaSesion>((x, e) => reducir(x, e), v));
+      // Un adaptador que vuelve a saludar (retomar) no sabe que alguien miraba.
+      if (miranMods.get(sesion)?.size && resto.some((e) => e.tipo === "hola")) {
+        void ordenar(sesion, { orden: "mods_suscribir", id: nuevoId(), activo: true });
+      }
+    },
     aplicarLocal: (sesion, eventos) => cambiarVista(sesion, (v) => eventos.reduce<VistaSesion>((x, e) => reducir(x, e), v)),
     olvidar: (sesion) => {
       saliendo.delete(sesion);
       set((s) => {
         const resto = { ...s.sesiones };
         delete resto[sesion];
-        return { sesiones: resto };
+        const mods = { ...s.mods };
+        delete mods[sesion];
+        return { sesiones: resto, mods };
       });
     },
 
@@ -412,6 +450,32 @@ export const usePanelClaude = create<Estado>()((set, get) => {
         // es solo una comodidad
       }
       set({ tareasAbiertas: valor });
+    },
+
+    suscribirMods: (sesion, quien) => {
+      const quienes = miranMods.get(sesion) ?? new Set<string>();
+      miranMods.set(sesion, quienes);
+      const antes = quienes.size;
+      quienes.add(quien);
+      const v = get().sesiones[sesion];
+      if (antes === 0 && v?.capacidades.includes("mods") && v.estado !== "terminada") {
+        void ordenar(sesion, { orden: "mods_suscribir", id: nuevoId(), activo: true });
+      }
+      return () => {
+        const q = miranMods.get(sesion);
+        if (!q?.delete(quien) || q.size > 0) return;
+        miranMods.delete(sesion);
+        const w = get().sesiones[sesion];
+        if (w?.capacidades.includes("mods") && w.estado !== "terminada") {
+          void ordenar(sesion, { orden: "mods_suscribir", id: nuevoId(), activo: false });
+        }
+      };
+    },
+
+    correrComando: async (sesion, nombre, argumentos) => {
+      const v = get().sesiones[sesion];
+      if (!v || !v.capacidades.includes("comandos") || v.estado === "terminada") return false;
+      return ordenar(sesion, { orden: "comando", id: nuevoId(), nombre, ...(argumentos ? { argumentos } : {}) });
     },
   };
   return estado;

@@ -306,3 +306,58 @@ test("formatos: duraciones y frases", () => {
   assert.equal(F.esNotaDelVault("npm test"), false);
   assert.equal(F.tituloDeRuta("docs/Bandeja de entrada.md"), "Bandeja de entrada");
 });
+
+// ── La interfaz de los otros mods (`ui_mod`, spec § 10.1) ───────────────────
+
+const fixtureMods = async (nombre) =>
+  JSON.parse(await readFile(fileURLToPath(new URL(`./fixtures/mods/${nombre}.json`, import.meta.url)), "utf8"));
+
+test("ui_mod no toca la vista de la sesión: ni la identidad ni la actividad", async () => {
+  const v = aplicar([hola(), { tipo: "espera_terminal", sesion: "s1", ts: T0 + 1 }]);
+  const banda = await fixtureMods("banda-120col");
+  const v2 = R.reducir(v, banda);
+  assert.equal(v2, v);
+  assert.ok(v2.esperaTerminal, "un dibujo de un mod no resuelve la espera en la terminal");
+});
+
+test("reducirMods arma la franja con los árboles reales y conserva lo que no cambió", async () => {
+  const banda = await fixtureMods("banda-120col");
+  const m1 = R.reducirMods(undefined, banda);
+  assert.deepEqual(m1.banda.map((f) => f.mod), banda.orden);
+  assert.equal(m1.columnasBanda, banda.columnas);
+  // Solo cambia una fila: la otra conserva su identidad.
+  const [primera, segunda] = banda.orden;
+  const m2 = R.reducirMods(m1, { tipo: "ui_mod", sesion: "s1", ts: T0 + 5, sitio: "banda", orden: banda.orden, filas: [{ mod: primera, arbol: "nuevo" }], columnas: banda.columnas });
+  assert.equal(m2.banda[0].arbol, "nuevo");
+  assert.equal(m2.banda[1], m1.banda[1]);
+  // Sin cambios, el mismo objeto.
+  assert.equal(R.reducirMods(m2, { tipo: "ui_mod", sesion: "s1", ts: T0 + 6, sitio: "banda", orden: banda.orden, filas: [], columnas: banda.columnas }), m2);
+  // Un mod que deja la franja se quita.
+  const m3 = R.reducirMods(m2, { tipo: "ui_mod", sesion: "s1", ts: T0 + 7, sitio: "banda", orden: [segunda], filas: [] });
+  assert.deepEqual(m3.banda.map((f) => f.mod), [segunda]);
+  // Otros eventos no lo tocan.
+  assert.equal(R.reducirMods(m3, hola()), m3);
+});
+
+test("reducirMods: un panel a la vista a la vez, su último dibujo se conserva y chau lo saca de la vista", async () => {
+  const progreso = await fixtureMods("panel-progreso");
+  const config = await fixtureMods("panel-mods-config");
+  let m = R.reducirMods(undefined, { ...progreso, a_la_vista: true, comando: { nombre: "progreso", argumentos: "tablero" } });
+  assert.equal(m.paneles.length, 1);
+  assert.equal(m.paneles[0].aLaVista, true);
+  assert.deepEqual(m.paneles[0].comando, { nombre: "progreso", argumentos: "tablero" });
+  m = R.reducirMods(m, { ...config, a_la_vista: true });
+  assert.deepEqual(m.paneles.map((p) => [p.id, p.aLaVista]), [["progreso", false], ["mods-config", true]]);
+  assert.ok(m.paneles[0].arbol, "el panel que dejó la vista conserva su último dibujo");
+  // Un cambio de estado sin árbol conserva el árbol y el comando.
+  const arbolConfig = m.paneles[1].arbol;
+  m = R.reducirMods(m, { tipo: "ui_mod", sesion: "s1", ts: T0 + 9, sitio: "panel", panel: "mods-config", mod: "mods-config", a_la_vista: false, cerrado: true });
+  assert.equal(m.paneles[1].arbol, arbolConfig);
+  assert.equal(m.paneles[1].cerrado, true);
+  assert.equal(m.paneles[1].aLaVista, false);
+  m = R.reducirMods(m, { ...progreso, ts: T0 + 10, a_la_vista: true });
+  assert.equal(m.paneles[0].aLaVista, true);
+  assert.deepEqual(m.paneles[0].comando, { nombre: "progreso", argumentos: "tablero" });
+  m = R.reducirMods(m, { tipo: "chau", sesion: "s1", ts: T0 + 11 });
+  assert.ok(m.paneles.every((p) => !p.aLaVista));
+});

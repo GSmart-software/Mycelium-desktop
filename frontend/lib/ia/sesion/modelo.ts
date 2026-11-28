@@ -10,6 +10,7 @@
  * - El reductor es el único que escribe una `VistaSesion`.
  */
 import type {
+  ArbolMod,
   Capacidad,
   ClasePaso,
   ComandoDisponible,
@@ -263,4 +264,49 @@ export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
     creada: ahora,
     actualizada: ahora,
   };
+}
+
+// ── La interfaz de los otros mods (capacidad `mods`, spec § 10.1) ───────────
+
+/** Una fila de la franja de los mods: la de un mod, con su último dibujo. */
+export type FilaMod = { mod: string; arbol: ArbolMod };
+
+/** El panel de un mod (`$.ui.open`), con su último dibujo. */
+export type PanelMod = {
+  /** El id con el que el mod lo abrió. */
+  id: string;
+  mod: string;
+  titulo?: string;
+  /** El último dibujo (sigue aunque el panel ya no esté a la vista). */
+  arbol?: ArbolMod;
+  /** El ancho, en columnas de terminal, con el que dibujó. */
+  columnas?: number;
+  /** Si la terminal oculta lo dibuja ahora (solo uno a la vez). */
+  aLaVista: boolean;
+  /** Se cerró: no vuelve a dibujarse sin su comando. */
+  cerrado?: boolean;
+  /** El comando que lo abrió, si el adaptador lo vio. */
+  comando?: { nombre: string; argumentos?: string };
+  /** Cuándo llegó su último dibujo. */
+  actualizado: number;
+};
+
+/**
+ * Lo que dibujan los otros mods en la terminal oculta de una sesión. No es
+ * parte de `VistaSesion` a propósito: cambia cada pocos segundos (los relojes
+ * de los mods) y, metido ahí, haría volver a dibujar la conversación entera.
+ * El store lo guarda aparte (`panelClaudeStore.mods`) y lo arma `reducirMods`.
+ */
+export type VistaMods = {
+  /** La franja, una fila por mod, en el orden de la terminal. */
+  banda: FilaMod[];
+  /** El ancho de la franja en columnas de terminal. */
+  columnasBanda?: number;
+  /** Los paneles, en el orden en que aparecieron. */
+  paneles: PanelMod[];
+  actualizada: number;
+};
+
+export function modsVacios(ahora: number): VistaMods {
+  return { banda: [], paneles: [], actualizada: ahora };
 }

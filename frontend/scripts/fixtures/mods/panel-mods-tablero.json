@@ -1,0 +1,28 @@
+{
+ "sesion": "s1",
+ "ts": 1795892803744,
+ "tipo": "ui_mod",
+ "sitio": "panel",
+ "superficie": "terminal",
+ "vista": {
+  "columns": 99,
+  "rows": 45,
+  "isFullscreen": true
+ },
+ "panel": "mods-tablero",
+ "mod": "mods-config",
+ "arbol": {
+  "type": "Text",
+  "props": {
+   "dimColor": true
+  },
+  "children": [
+   "Vacío. En /mods-config, elija un elemento y pulse t para traerlo acá."
+  ],
+  "part": {
+   "plugin": "mods-config"
+  }
+ },
+ "columnas": 60,
+ "ubicacion": "dock"
+}
