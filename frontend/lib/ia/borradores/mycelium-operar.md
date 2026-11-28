@@ -1,6 +1,6 @@
 ---
 name: mycelium-operar
-description: Operar la app Mycelium con las herramientas mycelium_* del MCP de control — qué va por los archivos y qué por la app, consultar su índice (buscar en las notas indexadas, enlaces y backlinks de una nota, filas de una tabla .base, salud del vault y validar una nota al cerrarla), mirar qué tiene abierto el usuario antes de escribir, mostrar algo en un panel elegido o dividir la pantalla, leer y vaciar las bandejas (la del vault y la personal), coordinarse con otras sesiones de IA del mismo vault (declarar la tarea, reservar notas o carpetas), renombrar/mover/borrar sin romper enlaces, qué hacer con RECHAZADO y los demás errores, el diccionario del vault, y cómo trabajar sin el MCP (mv, rm y los enlaces a mano). Usar al empezar a trabajar en el vault, antes de mostrarle algo al usuario, renombrar, mover o borrar notas o carpetas, tocar el calendario o el diccionario, revisar o procesar la bandeja, o cuando las herramientas mycelium_* no respondan.
+description: Operar la app Mycelium con las herramientas mycelium_* del MCP de control — qué va por los archivos y qué por la app, consultar su índice (buscar en las notas indexadas, enlaces y backlinks de una nota, filas de una tabla .base, salud del vault y validar una nota al cerrarla), mirar qué tiene abierto el usuario antes de escribir, mostrar algo en un panel elegido o dividir la pantalla, leer y vaciar las bandejas (la del vault y la personal), anotar en el tablero de la sesión del panel de Claude (decisiones, anotaciones, fijados «para mirar», pendientes y propuestas de llevar algo al vault), coordinarse con otras sesiones de IA del mismo vault (declarar la tarea, reservar notas o carpetas), renombrar/mover/borrar sin romper enlaces, qué hacer con RECHAZADO y los demás errores, el diccionario del vault, y cómo trabajar sin el MCP (mv, rm y los enlaces a mano). Usar al empezar a trabajar en el vault, antes de mostrarle algo al usuario, renombrar, mover o borrar notas o carpetas, tocar el calendario o el diccionario, revisar o procesar la bandeja, trabajar desde el panel de Claude de Mycelium, o cuando las herramientas mycelium_* no respondan.
 ---
 <!-- mycelium-ia v{{VERSION_IA}} -->
 # Operar Mycelium (herramientas `mycelium_*`)
@@ -146,6 +146,31 @@ pide «revisá la bandeja» sin decir cuál, son las dos.
 - Quitar escribe por el mismo camino que la app (no pisa una captura ni lo que el usuario
   tenga en el editor) y queda en el registro de actividad con **Deshacer**. **No vacíes las
   bandejas escribiendo los archivos a mano.**
+
+## El tablero de la sesión (panel de Claude)
+
+Si la sesión corre **en el panel de Claude de Mycelium**, tiene un **tablero** a la vista del
+usuario y la herramienta `mycelium_tablero` para escribir en él. Fuera del panel responde
+`SIN_SESION`: no hay tablero, y no pasa nada.
+
+- **Es memoria de trabajo de corto plazo**, de esta sesión: lo que se decidió, lo que hay que
+  saber dentro de un rato, lo que conviene tener a mano. **No es la memoria del vault**: lo que
+  deba durar va a una nota enlazada, como siempre.
+- **Anota poco y con criterio**. `decidir` (con `porque` si lo hay) cuando se cierra una
+  decisión con el usuario; `anotar` para un hallazgo que se usará más adelante en la sesión. No
+  anotes cada paso, ni lo que ya está en la conversación o en una nota: el tablero que se llena
+  de ruido deja de servir. Una o dos entradas por tema cerrado es lo normal.
+- `fijar` (con `ruta` del vault y `motivo`) recomienda **mirar** una nota o archivo; `desfijar`
+  quita **solo lo que fijaste tú**: lo que fijó el usuario responde `FIJADO_POR_USUARIO`, y es
+  una respuesta, no algo para rodear. No se fijan mensajes: eso lo hace el usuario.
+- `pendiente` deja algo **para después**: los pendientes son del vault y los ven todas las
+  sesiones. `completar` (con el `id` que da `leer`) cierra uno ya hecho.
+- **No escribes en el vault desde el tablero**. Si una decisión o anotación merece una nota,
+  usa `proponer` (con el `id` del elemento en `sobre`, la nota `destino` y el motivo en `texto`):
+  el usuario decide si la lleva y cómo. Editar notas durante tu turno, como siempre, es otra cosa.
+- `leer` devuelve el tablero y los pendientes abiertos, con los ids, y marca **NUEVO** lo que
+  escribió el usuario desde tu última lectura: léelo al retomar una sesión o cuando el usuario
+  diga que te dejó algo ahí.
 
 ## Lo que pregunta y lo que no
 
