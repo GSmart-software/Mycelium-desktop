@@ -31,8 +31,18 @@ type Bloque =
   | { tipo: "turno"; id: string; turno: string; elementos: Elemento[]; ts: number }
   | { tipo: "suelto"; el: Elemento };
 
+/**
+ * La hora de un elemento. Un rastro no tiene la suya: es la de su primer paso
+ * (sin esto, un turno que empieza con pasos decía «Claude · 21:00», la hora 0).
+ */
+function horaDe(el: Elemento, pasos: VistaSesion["pasos"]): number {
+  if ("ts" in el) return el.ts;
+  if (el.tipo === "pasos") return pasos[el.pasos[0]]?.inicio ?? Date.now();
+  return Date.now();
+}
+
 /** Junta los elementos seguidos de un mismo turno de la IA en una hifa. */
-function enBloques(elementos: Elemento[]): Bloque[] {
+function enBloques(elementos: Elemento[], pasos: VistaSesion["pasos"]): Bloque[] {
   const bloques: Bloque[] = [];
   for (const el of elementos) {
     const deTurno = el.tipo === "ia" || el.tipo === "pasos" || el.tipo === "permiso";
@@ -42,7 +52,7 @@ function enBloques(elementos: Elemento[]): Bloque[] {
     }
     const ultimo = bloques[bloques.length - 1];
     if (ultimo?.tipo === "turno" && ultimo.turno === el.turno) ultimo.elementos.push(el);
-    else bloques.push({ tipo: "turno", id: `h:${el.id}`, turno: el.turno, elementos: [el], ts: "ts" in el ? el.ts : 0 });
+    else bloques.push({ tipo: "turno", id: `h:${el.id}`, turno: el.turno, elementos: [el], ts: horaDe(el, pasos) });
   }
   return bloques;
 }
@@ -63,7 +73,7 @@ export function Hilo({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const alFondo = useRef(true);
-  const bloques = useMemo(() => enBloques(vista.elementos), [vista.elementos]);
+  const bloques = useMemo(() => enBloques(vista.elementos, vista.pasos), [vista.elementos, vista.pasos]);
   const escribiendo = vista.elementos.some((e) => e.tipo === "ia" && !e.completo);
 
   // Lo que ya estaba al montar no se anima; lo que llega después, sí (una vez: la
