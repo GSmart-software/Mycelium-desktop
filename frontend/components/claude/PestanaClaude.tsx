@@ -4,9 +4,9 @@
  * conversación.
  *
  * ```
- * ┌ Sesiones ◂ │ cabecera                       │ Tablero ┐
- * │ ══ divisor │ conversación · Tareas ·        │ (280px, │
- * │ Subagentes │ línea de actividad · compositor│ plegable)│
+ * ┌ Sesiones ◂ │ cabecera                       ┊ Tablero ┐
+ * │ ══ divisor │ conversación · Tareas ·        ┊ (≥ 280px│
+ * │ Subagentes │ línea de actividad · compositor┊ plegable)│
  * ├────────────┴────────────────────────────────┴─────────┤
  * │ Barra de consumo                                      │
  * └───────────────────────────────────────────────────────┘
@@ -14,6 +14,10 @@
  *
  * - El centro (`Conversacion`) y el tablero (`Tablero`) son de otras ramas; acá
  *   se montan con sus props.
+ * - El panel derecho (Tablero · Mods) se ensancha arrastrando su borde
+ *   izquierdo (`DivisorDerecho`): de 280px hasta donde el chat conserve sus
+ *   420px; el ancho se recuerda (`claudeUiStore.anchoTablero`) y también vale
+ *   para el cajón, con su propio tope (el 88 % de la pestaña).
  * - Ancho por container queries (`cc`): ≥ 900px los tres paneles; < 900px el
  *   tablero pasa a un cajón; < 680px el panel izquierdo es una columna de
  *   nodos. Lo que cambia de estructura se decide además con un
@@ -26,7 +30,7 @@
  */
 import { ArrowUp, CircleCheck, ExternalLink, FlaskConical, RotateCw, Sprout, Terminal, Text } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import Conversacion from "@/components/claude/conversacion/Conversacion";
 import Tablero from "@/components/claude/tablero/Tablero";
 import { SelectorDerecho } from "@/components/claude/mods/SelectorDerecho";
@@ -53,7 +57,7 @@ import {
 import { desprender, escucharDesprendidas, traerAqui, volverAMycelium } from "@/lib/claude/desprender";
 import { esBorrador, tabIdDeSesion } from "@/lib/claude/pestana";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
-import { useClaudeUi } from "@/stores/claudeUiStore";
+import { ANCHO_CHAT_MIN, ANCHO_TABLERO_MIN, useClaudeUi } from "@/stores/claudeUiStore";
 import { iniciarEscuchaPanelClaude, usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { BarraConsumo } from "./BarraConsumo";
@@ -107,6 +111,62 @@ const RED = (() => {
   rama(-20, 300, 0.2, 150, 1);
   return { d, nodos };
 })();
+
+/** El paso de las flechas en el divisor del panel derecho, en px. */
+const PASO_DIVISOR = 24;
+
+/**
+ * El divisor del borde izquierdo del panel derecho: se arrastra, se mueve con
+ * ← → (de a `PASO_DIVISOR`), Inicio (el mínimo) y Fin (el máximo), y con
+ * doble clic vuelve al ancho por defecto. `valor` es el ancho que se ve.
+ */
+function DivisorDerecho({ valor, maximo }: { valor: number; maximo: number }) {
+  const poner = (px: number) => useClaudeUi.getState().setAnchoTablero(Math.min(maximo, Math.max(ANCHO_TABLERO_MIN, px)));
+  const alArrastrar = (e: PointerEvent<HTMLDivElement>) => {
+    const panel = e.currentTarget.parentElement;
+    if (!panel || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    // El borde derecho queda quieto: el ancho es la distancia hasta él.
+    const derecha = panel.getBoundingClientRect().right;
+    const mov = (ev: globalThis.PointerEvent) => poner(derecha - ev.clientX);
+    const fin = () => {
+      window.removeEventListener("pointermove", mov);
+      window.removeEventListener("pointerup", fin);
+      window.removeEventListener("pointercancel", fin);
+    };
+    window.addEventListener("pointermove", mov);
+    window.addEventListener("pointerup", fin);
+    window.addEventListener("pointercancel", fin);
+  };
+  const alTecla = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "ArrowLeft") poner(valor + PASO_DIVISOR);
+    else if (e.key === "ArrowRight") poner(valor - PASO_DIVISOR);
+    else if (e.key === "Home") poner(ANCHO_TABLERO_MIN);
+    else if (e.key === "End") poner(maximo);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return (
+    <div
+      className={styles.divisorDer}
+      role="separator"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-valuemin={ANCHO_TABLERO_MIN}
+      aria-valuemax={maximo}
+      aria-valuenow={valor}
+      aria-valuetext={`${valor} px`}
+      aria-label="Ajustar el ancho del panel derecho"
+      title="Arrastra para ajustar el ancho (← → con el teclado; doble clic, ancho por defecto)"
+      onPointerDown={alArrastrar}
+      onKeyDown={alTecla}
+      onDoubleClick={() => useClaudeUi.getState().setAnchoTablero(ANCHO_TABLERO_MIN)}
+    />
+  );
+}
 
 function Fondo() {
   return (
@@ -228,6 +288,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const primerMensaje = useClaudeUi((s) => s.primerMensaje[sesion]);
   const izqGlobal = useClaudeUi((s) => s.izqPlegado);
   const tableroPlegado = useClaudeUi((s) => s.tableroPlegado);
+  const anchoTablero = useClaudeUi((s) => s.anchoTablero);
   const nuevosTablero = useTablero((s) => s.nuevos(sesion));
   const vistaDerecha = useClaudeUi((s) => s.vistaDerecha);
   const panelesMods = usePanelClaude((s) => s.mods[sesion]?.paneles.length ?? 0);
@@ -241,6 +302,8 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   });
 
   const [ancho, setAncho] = useState<Ancho>("ancho");
+  /** El ancho de la pestaña en px (para acotar el panel derecho). */
+  const [anchoPx, setAnchoPx] = useState(0);
   const [agente, setAgente] = useState<IdAgente | null>(null);
   const [cajon, setCajon] = useState(false);
   // Abierta «al lado»: arranca con el panel izquierdo en su tira (spec § 3.3).
@@ -271,6 +334,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
     if (!el) return;
     const medir = () => {
       const w = el.getBoundingClientRect().width;
+      setAnchoPx(Math.round(w));
       setAncho(w >= 900 ? "ancho" : w >= 680 ? "medio" : "angosto");
     };
     medir();
@@ -529,6 +593,13 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const derecha = hayMods ? vistaDerecha : "tablero";
   const selector = hayMods ? <SelectorDerecho actual={derecha} paneles={panelesMods} /> : undefined;
   const tira = izqPlegado || ancho === "angosto";
+  // El panel derecho: lo guardado, acotado a lo que entra. En columna, que el
+  // chat conserve `ANCHO_CHAT_MIN` junto al panel izquierdo (224px o su tira
+  // de 48px); en cajón, que tape como mucho el 88 % de la pestaña.
+  const maxColumna = Math.max(ANCHO_TABLERO_MIN, anchoPx - (tira ? 48 : 224) - ANCHO_CHAT_MIN);
+  const maxCajon = Math.max(ANCHO_TABLERO_MIN, Math.floor(anchoPx * 0.88));
+  const anchoColumna = Math.min(maxColumna, Math.max(ANCHO_TABLERO_MIN, anchoTablero));
+  const anchoCajon = Math.min(maxCajon, Math.max(ANCHO_TABLERO_MIN, anchoTablero));
 
   return (
     <div
@@ -539,7 +610,12 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
       onKeyDown={alTecla}
       onFocus={() => !ventanaPropia && useClaudeUi.getState().setUltimaPestana(tabId)}
     >
-      <div className={styles.cuerpo} data-izq={tira ? "tira" : "abierto"} data-tablero={conTablero ? tableroComo : "no"}>
+      <div
+        className={styles.cuerpo}
+        data-izq={tira ? "tira" : "abierto"}
+        data-tablero={conTablero ? tableroComo : "no"}
+        style={{ ["--ancho-der" as string]: `${anchoColumna}px`, ["--ancho-cajon" as string]: `${anchoCajon}px` }}
+      >
         <PanelSesiones
           sesion={sesion}
           origen={origen}
@@ -590,6 +666,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
         </div>
         {conTablero && ancho === "ancho" && (
           <div className={styles.columnaTablero} data-seccion-claude="tablero">
+            {!tableroPlegado && <DivisorDerecho valor={anchoColumna} maximo={maxColumna} />}
             {derecha === "mods" && !tableroPlegado ? (
               <VistaMods sesion={sesion} selector={selector} onPlegar={(v) => useClaudeUi.getState().setTableroPlegado(v)} />
             ) : (
@@ -604,6 +681,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
         )}
         {conTablero && ancho !== "ancho" && cajon && (
           <div className={`${styles.cajon} ${styles.entra}`} data-seccion-claude="tablero">
+            <DivisorDerecho valor={anchoCajon} maximo={maxCajon} />
             {derecha === "mods" ? (
               <VistaMods sesion={sesion} selector={selector} onPlegar={() => setCajon(false)} cajon onCerrar={() => setCajon(false)} />
             ) : (
