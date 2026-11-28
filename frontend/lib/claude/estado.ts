@@ -85,11 +85,14 @@ export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto">): string
  * La línea de estado de una sesión (spec § 3.3): si trabaja, su línea de
  * actividad abreviada; si no, la palabra del estado.
  */
-export function lineaDeEstado(v: VistaSesion): string {
+export function lineaDeEstado(v: VistaSesion, ahora = Date.now()): string {
   if (trabaja(v) && v.estado !== "sin_conexion" && v.estado !== "arrancando") return fraseDeActividad(v.actividad);
-  if (v.estado === "quieta" && v.ultimoTurnoMs !== undefined) return `Lista · ${haceCuanto(v.actualizada, Date.now())}`;
+  if (lineaConHace(v)) return `Lista · ${haceCuanto(v.actualizada, ahora)}`;
   return estadoEnPalabras(v).texto;
 }
+
+/** Si la línea de estado dice «Lista · hace X»: cambia con el reloj, no con la sesión. */
+export const lineaConHace = (v: Pick<VistaSesion, "estado" | "ultimoTurnoMs">) => v.estado === "quieta" && v.ultimoTurnoMs !== undefined;
 
 /** «hace 12 min», «hace 3 h», «ayer». */
 export function haceCuanto(ts: number, ahora: number): string {

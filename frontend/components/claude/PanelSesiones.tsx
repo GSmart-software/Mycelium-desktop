@@ -14,7 +14,7 @@
  *   dos veces: si ya tiene pestaña, se enfoca.
  */
 import { ChevronDown, ChevronLeft, ChevronRight, GitFork, Plus } from "lucide-react";
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import {
   abiertaEnOtra,
@@ -33,6 +33,7 @@ import {
   fraseDeActividad,
   haceCuanto,
   horaLocal,
+  lineaConHace,
   lineaDeEstado,
   type Tono,
 } from "@/lib/claude/estado";
@@ -70,14 +71,37 @@ type Fila = {
   permisos: number;
   viva: boolean;
   dondeMas: "" | "pestana" | "ventana";
+  /** La línea dice «hace X»: se renueva con el reloj (`useMinuto`). */
+  relativa?: boolean;
 };
 
 /** Cuántos terminados recientes se muestran antes de «Anteriores de esta sesión». */
 const RECIENTES = 5;
 
-function filaDeVista(v: VistaSesion): Omit<Fila, "dondeMas" | "viva"> {
+function filaDeVista(v: VistaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
   const e = estadoEnPalabras(v);
-  return { id: v.id, titulo: v.titulo, linea: lineaDeEstado(v), tono: e.tono, permisos: v.permisosPendientes.length };
+  return { id: v.id, titulo: v.titulo, linea: lineaDeEstado(v, ahora), tono: e.tono, permisos: v.permisosPendientes.length, relativa: lineaConHace(v) };
+}
+
+/**
+ * La hora, renovada **una vez por minuto** y solo mientras `activo` (hay un
+ * «hace X» a la vista). No es una animación: es un texto que cambia una vez
+ * por minuto, y sin nada relativo a la vista no corre ningún reloj.
+ */
+function useMinuto(activo: boolean): number {
+  const [ahora, setAhora] = useState(() => Date.now());
+  useEffect(() => {
+    if (!activo) return;
+    const tic = () => setAhora(Date.now());
+    // Al activarse, la hora guardada puede ser vieja: se renueva enseguida.
+    const primero = setTimeout(tic, 0);
+    const cada = setInterval(tic, 60_000);
+    return () => {
+      clearTimeout(primero);
+      clearInterval(cada);
+    };
+  }, [activo]);
+  return ahora;
 }
 
 /** El estado de un agente en palabras («Trabajando», «Terminó 14:20:52»). */
@@ -129,6 +153,9 @@ export function PanelSesiones({
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [verAnteriores, setVerAnteriores] = useState(false);
   const navRef = useRef<HTMLElement>(null);
+  const [hayRelativas, setHayRelativas] = useState(false);
+  // El reloj de «hace X» corre solo con las líneas a la vista (ni plegado a la tira ni la mitad plegada).
+  const ahora = useMinuto(hayRelativas && !tira && mitades !== "ses" && mitades !== "ambas");
 
   // ── Las sesiones ──
   const { vivas, anteriores } = useMemo(() => {
@@ -136,13 +163,13 @@ export function PanelSesiones({
     for (const r of resumenes) {
       const v = vistas[r.id];
       const base = v
-        ? filaDeVista(v)
-        : { id: r.id, titulo: r.titulo, linea: r.viva ? "Lista" : haceCuanto(r.actualizada, Date.now()), tono: "quieta" as Tono, permisos: 0 };
+        ? filaDeVista(v, ahora)
+        : { id: r.id, titulo: r.titulo, linea: r.viva ? "Lista" : haceCuanto(r.actualizada, ahora), tono: "quieta" as Tono, permisos: 0, relativa: !r.viva };
       porId.set(r.id, { ...base, viva: r.viva && v?.estado !== "terminada", dondeMas: "" });
     }
     for (const v of Object.values(vistas)) {
       const viva = (lanzadas[v.id] !== undefined || demos[v.id] !== undefined) && v.estado !== "terminada";
-      if (!porId.has(v.id)) porId.set(v.id, { ...filaDeVista(v), viva, dondeMas: "" });
+      if (!porId.has(v.id)) porId.set(v.id, { ...filaDeVista(v, ahora), viva, dondeMas: "" });
       else if (viva) porId.set(v.id, { ...porId.get(v.id)!, viva: true });
     }
     if (esBorrador(sesion) && !porId.has(sesion)) {
@@ -159,8 +186,12 @@ export function PanelSesiones({
       vivas: filas.filter((f) => f.viva || f.id === sesion).sort(ordenar),
       anteriores: filas.filter((f) => !f.viva && f.id !== sesion).sort(ordenar),
     };
-    // `origen` y las pestañas cambian el «en otra pestaña».
-  }, [resumenes, vistas, lanzadas, demos, desprendidas, sesion, origen, root]);
+    // `origen` y las pestañas cambian el «en otra pestaña»; `ahora`, el «hace X».
+  }, [resumenes, vistas, lanzadas, demos, desprendidas, sesion, origen, root, ahora]);
+
+  // ¿Hay algún «hace X» en lo que se muestra? (Las anteriores se muestran hasta 20.)
+  const relativas = vivas.some((f) => f.relativa) || anteriores.slice(0, 20).some((f) => f.relativa);
+  if (relativas !== hayRelativas) setHayRelativas(relativas);
 
   // ── Los subagentes de esta sesión ──
   const agentes = vista ? vista.ordenAgentes.map((id) => vista.agentes[id]).filter(Boolean) : [];
