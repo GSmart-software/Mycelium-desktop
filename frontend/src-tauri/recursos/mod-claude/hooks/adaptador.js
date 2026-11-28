@@ -1,0 +1,959 @@
+/**
+ * El adaptador de Claude Code del panel de Claude de Mycelium (`FUN-XL-06`).
+ *
+ * Mycelium lanza `claude --session-id <uuid> --plugin-dir <este mod>` en un PTY
+ * oculto con `MYCELIUM_PANEL_URL`, `MYCELIUM_PANEL_TOKEN`, `MYCELIUM_PANEL_SESION`
+ * y `MYCELIUM_PANEL_VAULT`. Este módulo de hooks de función observa la sesión y
+ * la traduce al protocolo de Mycelium (`frontend/lib/ia/sesion/protocolo.ts`),
+ * por el canal de `frontend/lib/ia/sesion/canal.ts`; y ejecuta las órdenes que
+ * llegan de la pestaña (enviar, interrumpir, responder un permiso…).
+ *
+ * **Sin las tres primeras variables no hace nada**: en una consola cualquiera
+ * cada hook pasa de largo. Observar no cuesta tokens: nada de lo que se manda lo
+ * escribe el modelo.
+ *
+ * La API de hooks de función es *early access* (Claude Code 2.1.332 al
+ * escribirlo): la autoridad es la declaración de tipos del motor. Todo hook
+ * protege su parte con `try` para que un error del adaptador nunca frene la
+ * sesión, y los que deciden (el permiso) llevan su `.catch`.
+ */
+import { crearCanal, esperarOrdenes } from "./canal.js";
+import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import {
+  HERRAMIENTAS_AGENTE,
+  HERRAMIENTAS_DE_LA_PERSONA,
+  HERRAMIENTAS_EDICION,
+  argumentos,
+  clasePaso,
+  crearRelativizador,
+  objetoPaso,
+  planDeTodoWrite,
+  primeraLinea,
+  recortarEntrada,
+  resumenPedido,
+  resumenResultado,
+  salidaRecortada,
+} from "./pasos.js";
+
+const PROTOCOLO_VERSION = "1.0.0";
+/** Si no se puede leer `plugin.json`; debe coincidir con su `version`. */
+const VERSION_RESERVA = "1.0.0";
+
+/** Cuánto espera un permiso la respuesta de Mycelium antes de negarlo (el motor da 20 min de llamadas a `$`). */
+const ESPERA_PERMISO_MS = 15 * 60 * 1000;
+/** Cada pedido de órdenes del hook de un permiso: corto, porque la respuesta puede llegar por el bucle de fondo. */
+const ESPERA_ORDENES_PERMISO_MS = 1000;
+/** Cuánto espera `enviar_ahora` a que la sesión quede quieta tras cortar el turno. */
+const ESPERA_QUIETA_MS = 10_000;
+/** Lo mínimo entre dos lecturas de consumo seguidas. */
+const INTERVALO_CONSUMO_MS = 1000;
+/** Tope de lo que se lee de un archivo para la diferencia (el motor corta en 4 MiB). */
+const TOPE_ARCHIVO = 2 * 1024 * 1024;
+/** Tope del encargo de un subagente en `agente_inicio`. */
+const TOPE_ENCARGO = 4 * 1024;
+
+const CAPACIDADES = [
+  "conversacion",
+  "herramientas",
+  "cambios",
+  "estado",
+  "consumo",
+  "permisos",
+  "escribir",
+  "interrumpir",
+  // "avisar" no se declara: el aviso llega en el próximo paso, pero el modelo lo
+  // tomó por una instrucción inyectada y lo ignoró (prueba del 2026-11-28). La
+  // orden sigue respondiendo por si una versión futura lo hace confiable.
+  "modelo",
+  "comandos",
+  "tareas",
+  "agentes",
+  "avisos",
+];
+
+const VENTANAS = { five_hour: "cinco_horas", seven_day: "semana" };
+
+/** Todo el estado del adaptador; se pierde con una recarga del módulo, y está bien. */
+const st = {
+  activo: false,
+  canal: null,
+  sesion: "",
+  relativa: (r) => r,
+  /** El turno de la conversación principal en curso, y cuándo empezó. */
+  turno: null,
+  turnoInicio: 0,
+  /** El último turno principal, para lo que llega fuera de uno (un agente en segundo plano). */
+  ultimoTurno: null,
+  /** El texto del próximo mensaje del usuario, guardado en `prompt.submit` hasta su `turn.start`. */
+  mensajePendiente: null,
+  /** El último `enviar` (texto sin las menciones y adjuntos), para su `mensaje_usuario`. */
+  envio: null,
+  titulado: false,
+  /** Quien espera a que la sesión quede quieta (`enviar_ahora`). */
+  esperandoQuieta: [],
+  /** Pasos en curso: tool_use_id → lo que hace falta al terminar. */
+  pasos: new Map(),
+  /** Permisos esperando respuesta: id → { resolver, clave }. */
+  permisos: new Map(),
+  /** Lo que el usuario permitió «siempre en esta sesión». */
+  permitidosSiempre: new Set(),
+  /** Pasos que negó el usuario, para marcar `negado` en su `paso_fin`. */
+  negados: new Set(),
+  /** Subagentes conocidos: agentId → { padre, turno, inicio, pasos }. */
+  agentes: new Map(),
+  /** Promesas de alta de un subagente, para no anunciarlo dos veces. */
+  altasAgente: new Map(),
+  /** Llamadas a Agent/Task sin subagente asignado todavía (`agent.spawn`). */
+  encargos: [],
+  /** Avisos enviados que el modelo todavía no vio. */
+  avisosPendientes: [],
+  /** Consumo: cuándo se leyó y si hay una lectura programada. */
+  consumoUltimo: 0,
+  consumoProgramado: false,
+  consumoClave: "",
+  limitesAvisados: new Set(),
+  comandosClave: "",
+  /** El plan de TaskCreate/TaskUpdate, si Claude usa esas herramientas en vez de TodoWrite. */
+  tareas: new Map(),
+  /** Los globos de texto abiertos, para cerrarlos si el turno termina de golpe. */
+  cierresTexto: new Set(),
+};
+
+const emitir = (ev) => st.canal?.emitir(ev);
+const turnoActual = () => st.turno ?? st.ultimoTurno ?? "sin-turno";
+
+/** @type {import("claude-code").Register} */
+export const register = (on) => {
+  // ── Arranque y cierre ──────────────────────────────────────────────────────
+
+  on("session.start", async ($, e, next) => {
+    const r = await next(e);
+    try {
+      await arrancar($, e);
+    } catch {
+      // Sin canal, el mod no hace nada: la sesión sigue igual.
+    }
+    return r;
+  });
+
+  on("session.end", async ($, e, next) => {
+    if (st.activo && e.reason !== "clear") {
+      try {
+        cerrarTextoPendiente();
+        // Lo que esperaba (permisos, enviar_ahora) se suelta: la sesión termina.
+        for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "terminal", motivo: "La sesión terminó." });
+        emitir({ tipo: "chau", motivo: e.reason });
+        const resto = next.budget?.remainingMs ?? 1000;
+        await st.canal.vaciar(Math.max(100, Math.min(1500, resto - 200)));
+        st.canal.cerrar();
+        st.activo = false;
+      } catch {
+        // Cerrar nunca frena la salida.
+      }
+    }
+    return next(e);
+  });
+
+  // ── Mensajes y turnos ──────────────────────────────────────────────────────
+
+  on("prompt.submit", async ($, e, next) => {
+    if (!st.activo) return next(e);
+    let texto = null;
+    try {
+      if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
+      // El turno empieza antes de que `next(e)` resuelva: el texto se deja listo.
+      // Uno que la persona no escribió (el aviso de un subagente que terminó, por
+      // ejemplo) abre un turno sin mensaje del usuario: queda en "".
+      if (!e.turnId) st.mensajePendiente = e.isMeta ? "" : texto;
+    } catch {
+      texto = null;
+    }
+    const r = await next(e);
+    try {
+      if (r.drop !== undefined) {
+        st.mensajePendiente = null;
+      } else if (texto && e.turnId) {
+        // Escrito con un turno en curso: Claude lo lee dentro de ese turno.
+        emitir({ tipo: "mensaje_usuario", turno: e.turnId, texto });
+      }
+    } catch {
+      // Observar nunca cambia lo que entra.
+    }
+    return r;
+  });
+
+  on("turn.start", async ($, e, next) => {
+    try {
+      if (st.activo) {
+        if (e.agentId === undefined) {
+          st.turno = e.turnId;
+          st.ultimoTurno = e.turnId;
+          st.turnoInicio = Date.now();
+          // Sin `prompt.submit` antes (no debería pasar), el texto con que empieza el turno.
+          let texto = st.mensajePendiente !== null ? st.mensajePendiente : e.text || null;
+          let adjuntos;
+          const envio = st.envio;
+          st.mensajePendiente = null;
+          st.envio = null;
+          if (envio && texto === envio.compuesto) {
+            // Lo mandó la pestaña: el globo lleva su texto y los adjuntos aparte.
+            texto = envio.texto;
+            adjuntos = envio.adjuntos;
+          }
+          if (texto) {
+            emitir({ tipo: "mensaje_usuario", turno: e.turnId, texto, ...(adjuntos?.length ? { adjuntos } : {}) });
+            if (!st.titulado) {
+              st.titulado = true;
+              const titulo = primeraLinea(texto.replace(/^@\S+\s*/gm, ""));
+              if (titulo) emitir({ tipo: "titulo", titulo: titulo.length > 60 ? `${titulo.slice(0, 59)}…` : titulo });
+            }
+          }
+          emitir({ tipo: "turno_inicio", turno: e.turnId });
+        } else {
+          await asegurarAgente($, e.agentId, e.text);
+        }
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("turn.step", async function* ($, e, next) {
+    if (!st.activo) {
+      return yield* next(e);
+    }
+    const agente = e.agentId;
+    let turno = turnoActual();
+    try {
+      if (agente !== undefined) {
+        await asegurarAgente($, agente);
+        turno = st.agentes.get(agente)?.turno ?? turno;
+      } else if (st.avisosPendientes.length > 0) {
+        // Un aviso agregado con `$.session.append` sale en el próximo pedido del
+        // bucle principal: este.
+        for (const aviso of st.avisosPendientes.splice(0)) emitir({ tipo: "aviso_visto", aviso });
+      }
+      emitir({ tipo: "pensando", turno, ...(agente ? { agente } : {}) });
+    } catch {
+      // Observar.
+    }
+
+    // Cada bloque de texto de la respuesta es un globo.
+    let bloqueAbierto = null;
+    let ultimoTipo = null;
+    const prefijo = `${agente ?? "s"}.${e.turnId}.${e.index}`;
+    const cerrarBloque = () => {
+      if (bloqueAbierto) {
+        emitir({ tipo: "texto", turno, bloque: bloqueAbierto, delta: "", fin: true, ...(agente ? { agente } : {}) });
+        bloqueAbierto = null;
+      }
+    };
+    cerrarBloque.agente = agente;
+    st.cierresTexto.add(cerrarBloque);
+
+    // Con el turno cortado el generador se cierra a mitad: el `finally` cierra el globo igual.
+    try {
+      for await (const pieza of next(e)) {
+        try {
+          if (pieza.kind === "text") {
+            const bloque = `${prefijo}.${pieza.index}`;
+            if (bloqueAbierto && bloqueAbierto !== bloque) cerrarBloque();
+            bloqueAbierto = bloque;
+            if (pieza.text) emitir({ tipo: "texto", turno, bloque, delta: pieza.text, ...(agente ? { agente } : {}) });
+          } else if (pieza.kind === "thinking") {
+            cerrarBloque();
+            if (ultimoTipo !== "thinking") emitir({ tipo: "pensando", turno, ...(agente ? { agente } : {}) });
+          } else if (pieza.kind === "tool" || pieza.kind === "stop") {
+            cerrarBloque();
+          }
+          if (pieza.kind !== "input" && pieza.kind !== "engine") ultimoTipo = pieza.kind;
+        } catch {
+          // Observar.
+        }
+        yield pieza;
+      }
+    } finally {
+      try {
+        cerrarBloque();
+      } catch {
+        // Observar.
+      }
+      st.cierresTexto.delete(cerrarBloque);
+    }
+  });
+
+  on("turn.complete", async ($, e, next) => {
+    try {
+      if (st.activo) {
+        if (e.agentId === undefined) {
+          if (st.turno === e.turnId || st.turno === null) {
+            // Solo los globos de la conversación principal: un subagente en segundo
+            // plano puede seguir escribiendo después del fin del turno.
+            cerrarTextoPendiente(true);
+            const motivo = e.reason === "aborted" ? "interrumpido" : e.reason === "answer" ? "terminado" : "error";
+            emitir({ tipo: "turno_fin", turno: e.turnId, motivo, duracion_ms: e.durationMs });
+            st.turno = null;
+            const esperando = st.esperandoQuieta.splice(0);
+            for (const r of esperando) r(true);
+            void emitirConsumo($, true);
+            void emitirComandos($, false);
+          }
+        } else {
+          const ag = st.agentes.get(e.agentId);
+          if (ag) {
+            emitir({
+              tipo: "agente_fin",
+              agente: e.agentId,
+              ok: e.reason === "answer",
+              pasos: ag.pasos,
+              duracion_ms: Date.now() - ag.inicio,
+              ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
+            });
+          }
+        }
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // ── Herramientas ───────────────────────────────────────────────────────────
+
+  on("tool.call", async ($, e, next) => {
+    if (!st.activo || !e.tool_use_id) return next(e);
+    const herramienta = String(e.tool);
+    const id = e.tool_use_id;
+    let paso = null;
+    try {
+      paso = await prepararPaso($, e, herramienta);
+    } catch {
+      paso = null;
+    }
+
+    const r = await next(e);
+
+    try {
+      if (paso) await terminarPaso($, paso, r);
+    } catch {
+      // Observar.
+    } finally {
+      st.pasos.delete(id);
+      st.negados.delete(id);
+    }
+    return r;
+  });
+
+  // ── Permisos ───────────────────────────────────────────────────────────────
+
+  // El permiso se pide en `classic.PermissionRequest`: es el momento en que el
+  // motor mostraría el diálogo a la persona (después de las reglas, del modo y,
+  // en modo auto, del clasificador). Contestarlo ahí evita que la terminal
+  // oculta se quede esperando una tecla. `tool.check` no sirve: corre antes de
+  // que el modo decida, así que en modo auto le quitaría la decisión al
+  // clasificador.
+  on("classic.PermissionRequest", async ($, e, next) => {
+    if (!st.activo) return next(e);
+    const herramienta = String(e.tool_name);
+    // Una pregunta o un plan: los responde la persona en la terminal (espera_terminal).
+    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
+    const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
+    const paso = buscarPasoPendiente(herramienta, args, e.agent_id);
+    const clave = herramienta === "Bash" || herramienta === "PowerShell" ? `${herramienta}:${args.command}` : herramienta;
+    if (st.permitidosSiempre.has(clave)) return { decision: { behavior: "allow" } };
+
+    const permiso = `perm-${paso?.id ?? `${Date.now()}`}`;
+    if (st.canal.caido()) {
+      // Sin Mycelium que conteste, la terminal oculta esperaría una tecla para siempre.
+      if (paso) st.negados.add(paso.id);
+      emitir({ tipo: "permiso_resuelto", permiso, decision: "negar", por: "terminal" });
+      return { decision: { behavior: "deny", message: "Mycelium no respondió el pedido de permiso: se negó por seguridad." } };
+    }
+
+    emitir({
+      tipo: "permiso_pedido",
+      turno: paso?.turno ?? turnoActual(),
+      permiso,
+      ...(paso ? { paso: paso.id } : {}),
+      pedido: {
+        herramienta,
+        clase: clasePaso(herramienta),
+        resumen: resumenPedido(herramienta, args, st.relativa),
+        ...(paso?.propuesta ? { diferencia: paso.propuesta } : {}),
+        entrada: recortarEntrada(args),
+      },
+      ...(e.agent_id ? { agente: e.agent_id } : {}),
+    });
+
+    // La respuesta llega por una orden `responder_permiso`. El hook no puede
+    // esperar una promesa propia (su presupuesto es de 10 s de tiempo propio):
+    // espera con sus propios GET /ordenes cortos, que no cuentan (son llamadas a `$`).
+    let respuesta = null;
+    st.permisos.set(permiso, {
+      clave,
+      resolver: (valor) => {
+        if (respuesta === null) respuesta = valor;
+      },
+    });
+    const desde = Date.now();
+    while (respuesta === null) {
+      if (next.signal?.aborted) respuesta = { decision: "negar", por: "terminal", motivo: "Se cortó el turno." };
+      else if (Date.now() - desde > ESPERA_PERMISO_MS) respuesta = { decision: "negar", por: "terminal", motivo: "Nadie respondió el permiso a tiempo." };
+      else if (st.canal.caido()) respuesta = { decision: "negar", por: "terminal", motivo: "Se perdió el canal con Mycelium." };
+      else await esperarOrdenes($, st.canal, ESPERA_ORDENES_PERMISO_MS);
+    }
+    st.permisos.delete(permiso);
+
+    emitir({ tipo: "permiso_resuelto", permiso, decision: respuesta.decision, por: respuesta.por });
+    if (respuesta.decision === "permitir") {
+      if (respuesta.siempre) st.permitidosSiempre.add(clave);
+      return { decision: { behavior: "allow" } };
+    }
+    if (paso) st.negados.add(paso.id);
+    const mensaje = respuesta.por === "usuario"
+      ? respuesta.motivo ? `El usuario lo negó desde Mycelium: ${respuesta.motivo}` : "El usuario lo negó desde Mycelium."
+      : `No se ejecutó: ${respuesta.motivo ?? "nadie respondió el permiso"} (se niega por seguridad).`;
+    return { decision: { behavior: "deny", message: mensaje } };
+  }).catch(() => ({
+    // Si el adaptador falla esperando, la terminal oculta quedaría pidiendo una
+    // tecla: un pedido sin respuesta se niega.
+    decision: { behavior: "deny", message: "El panel de Mycelium falló al pedir el permiso." },
+  }));
+
+  // ── Subagentes ─────────────────────────────────────────────────────────────
+
+  on("agent.spawn", async ($, e, next) => {
+    try {
+      if (st.activo && e.tool_use_id) {
+        const encargo = st.encargos.find((x) => x.paso === e.tool_use_id);
+        if (encargo) encargo.encargo = e.prompt;
+        else st.encargos.push({ paso: e.tool_use_id, descripcion: e.description, tipo: e.subagentType, encargo: e.prompt, turno: turnoActual() });
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.SubagentStop", async ($, e, next) => {
+    try {
+      const ag = st.agentes.get(e.agent_id);
+      if (ag && e.agent_transcript_path) ag.transcripcion = e.agent_transcript_path;
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // ── Lo que pasa fuera de los hooks de herramientas ─────────────────────────
+
+  on("classic.Notification", async ($, e, next) => {
+    try {
+      // `idle_prompt` es «Claude espera tu mensaje»: eso la pestaña ya lo sabe. Y el
+      // aviso de permiso del diálogo que el panel ya está pidiendo no es una espera
+      // en la terminal (el TUI lo muestra igual, en paralelo al hook).
+      const tipo = e.notification_type;
+      const permisoDelPanel = tipo === "permission_prompt" && st.permisos.size > 0;
+      if (st.activo && tipo !== "idle_prompt" && !permisoDelPanel) {
+        emitir({ tipo: "espera_terminal", detalle: e.message });
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.Elicitation", async ($, e, next) => {
+    try {
+      if (st.activo) emitir({ tipo: "espera_terminal", detalle: e.message ?? "Un servidor MCP pide datos." });
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.PostModelSwitch", async ($, e, next) => {
+    try {
+      if (st.activo) emitir({ tipo: "modelo", modelo: e.to_model });
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.StopFailure", async ($, e, next) => {
+    try {
+      if (st.activo) {
+        emitir({ tipo: "error", mensaje: e.error_details || String(e.error), codigo: String(e.error) });
+        if (e.error === "rate_limit") void emitirConsumo($, true);
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("session.append", async ($, e, next) => {
+    // Los avisos del motor que la transcripción muestra: el de reintento trae el
+    // número de intento (es la única vía: en `turn.step` el reintento es opaco).
+    try {
+      if (st.activo && e.door === "notice") observarAviso(e.message);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("session.measure", async ($, e, next) => {
+    try {
+      if (st.activo) enviarConsumo({ context: e.context, rateLimits: e.rateLimits, cost: e.cost });
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+};
+
+async function arrancar($, e) {
+  if (st.activo) return;
+  const url = await $.env.get("MYCELIUM_PANEL_URL");
+  const token = await $.env.get("MYCELIUM_PANEL_TOKEN");
+  const sesion = await $.env.get("MYCELIUM_PANEL_SESION");
+  const vault = await $.env.get("MYCELIUM_PANEL_VAULT");
+  if (!url || !token || !sesion) return;
+
+  st.sesion = sesion;
+  st.relativa = crearRelativizador(vault || e.cwd);
+  st.canal = crearCanal($, { url, token, sesion }, (orden) => manejarOrden($, orden));
+  st.activo = true;
+
+  let version = VERSION_RESERVA;
+  try {
+    version = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)).version ?? version;
+  } catch {
+    // La de reserva.
+  }
+  let versionServicio;
+  try {
+    versionServicio = (await $.session.version()).version;
+  } catch {
+    versionServicio = undefined;
+  }
+  let modelo;
+  try {
+    modelo = await $.session.model();
+  } catch {
+    modelo = undefined;
+  }
+  try {
+    st.titulado = (await $.session.turns()) > 0;
+  } catch {
+    st.titulado = false;
+  }
+  // El plan nativo solo si la sesión tiene la herramienta (en 2.1.332, con la
+  // configuración del usuario, ni TodoWrite ni TaskCreate estaban).
+  let capacidades = CAPACIDADES;
+  try {
+    const herramientas = new Set((await $.tool.list()).map((t) => t.name));
+    if (!herramientas.has("TodoWrite") && !herramientas.has("TaskCreate")) capacidades = CAPACIDADES.filter((c) => c !== "tareas");
+  } catch {
+    // Sin la lista, se declara: el bloque queda vacío si nunca llega un plan.
+  }
+
+  emitir({
+    tipo: "hola",
+    protocolo: PROTOCOLO_VERSION,
+    servicio: "claude-code",
+    version_servicio: versionServicio,
+    version_adaptador: version,
+    capacidades,
+    cwd: e.cwd,
+    modelo,
+  });
+  if (modelo) emitir({ tipo: "modelo", modelo });
+  st.canal.arrancarOrdenes();
+  void emitirComandos($, true);
+  void emitirConsumo($, true);
+}
+
+function cerrarTextoPendiente(soloPrincipal = false) {
+  for (const cerrar of st.cierresTexto) {
+    if (soloPrincipal && cerrar.agente !== undefined) continue;
+    try {
+      cerrar();
+    } catch {
+      // Nada.
+    }
+    st.cierresTexto.delete(cerrar);
+  }
+}
+
+async function prepararPaso($, e, herramienta) {
+  const id = e.tool_use_id;
+  const agente = e.agentId;
+  let turno = turnoActual();
+  if (agente !== undefined) {
+    await asegurarAgente($, agente);
+    const ag = st.agentes.get(agente);
+    if (ag) {
+      ag.pasos++;
+      turno = ag.turno;
+    }
+  }
+  const args = argumentos(e);
+  const clase = clasePaso(herramienta);
+  const objeto = objetoPaso(herramienta, args, st.relativa);
+  const paso = { id, herramienta, clase, objeto, turno, agente, args, inicio: Date.now() };
+
+  // Una edición: el contenido de antes, para la diferencia (y la propuesta, para el permiso).
+  if (HERRAMIENTAS_EDICION.has(herramienta) && typeof args.file_path === "string") {
+    paso.ruta = args.file_path;
+    paso.viejo = await leerArchivo($, args.file_path);
+    let propuesto = null;
+    if (herramienta === "Write") propuesto = normalizarFinales(args.content ?? "");
+    else if (herramienta === "Edit") propuesto = aplicarEdicion(paso.viejo, [args]);
+    else if (Array.isArray(args.edits)) propuesto = aplicarEdicion(paso.viejo, args.edits);
+    if (propuesto !== null && paso.viejo !== undefined) {
+      paso.propuesta = diferenciaDeTextos(st.relativa(args.file_path), paso.viejo, propuesto);
+    }
+  }
+  if (HERRAMIENTAS_AGENTE.has(herramienta)) {
+    st.encargos.push({ paso: id, descripcion: args.description, tipo: args.subagent_type, encargo: args.prompt, turno });
+  }
+  st.pasos.set(id, paso);
+
+  emitir({
+    tipo: "paso_inicio",
+    turno,
+    paso: id,
+    herramienta,
+    clase,
+    ...(objeto !== undefined ? { objeto } : {}),
+    entrada: recortarEntrada(args),
+    ...(agente ? { agente } : {}),
+  });
+
+  if (herramienta === "TodoWrite") {
+    emitir({ tipo: "plan", turno, items: planDeTodoWrite(args.todos) });
+  }
+  if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) {
+    emitir({
+      tipo: "espera_terminal",
+      detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta.",
+    });
+  }
+  return paso;
+}
+
+async function terminarPaso($, paso, r) {
+  const negado = typeof r?.deny === "string" || st.negados.has(paso.id);
+  const ok = !negado && !r?.isError;
+  let diferencia;
+  if (ok && paso.ruta && paso.viejo !== undefined) {
+    const nuevo = await leerArchivo($, paso.ruta);
+    if (nuevo !== undefined && nuevo !== null) {
+      diferencia = diferenciaDeTextos(st.relativa(paso.ruta), paso.viejo, nuevo) ?? undefined;
+    }
+  }
+  if (ok && (paso.herramienta === "TaskCreate" || paso.herramienta === "TaskUpdate")) {
+    actualizarTareas(paso, r);
+  }
+  emitir({
+    tipo: "paso_fin",
+    turno: paso.turno,
+    paso: paso.id,
+    ok,
+    resumen: negado ? "negado" : resumenResultado(paso.herramienta, r, diferencia),
+    salida: salidaRecortada(r),
+    ...(diferencia ? { diferencia } : {}),
+    ...(negado ? { negado: true } : {}),
+    ...(paso.agente ? { agente: paso.agente } : {}),
+  });
+  programarConsumo($);
+}
+
+/** El plan de las herramientas TaskCreate/TaskUpdate, armado como el de TodoWrite. */
+function actualizarTareas(paso, r) {
+  const res = r?.result && typeof r.result === "object" ? r.result : {};
+  if (paso.herramienta === "TaskCreate") {
+    const tid = String(res.task?.id ?? res.id ?? res.taskId ?? st.tareas.size + 1);
+    st.tareas.set(tid, { content: paso.args.subject, status: "pending", activeForm: paso.args.activeForm });
+  } else {
+    const tid = String(paso.args.taskId ?? paso.args.id ?? "");
+    const t = st.tareas.get(tid);
+    if (!t) return;
+    if (paso.args.status === "deleted") st.tareas.delete(tid);
+    else {
+      if (paso.args.status) t.status = paso.args.status;
+      if (paso.args.subject) t.content = paso.args.subject;
+      if (paso.args.activeForm) t.activeForm = paso.args.activeForm;
+    }
+  }
+  emitir({ tipo: "plan", turno: paso.turno, items: planDeTodoWrite([...st.tareas.values()]) });
+}
+
+/**
+ * El paso en curso al que corresponde un pedido de permiso. `PermissionRequest`
+ * no trae el id de la llamada: se busca por herramienta, subagente y entrada.
+ */
+function buscarPasoPendiente(herramienta, args, agente) {
+  let firma;
+  try {
+    firma = JSON.stringify(args);
+  } catch {
+    firma = undefined;
+  }
+  let candidato;
+  for (const paso of st.pasos.values()) {
+    if (paso.herramienta !== herramienta || paso.agente !== (agente || undefined)) continue;
+    let igual = false;
+    try {
+      igual = firma !== undefined && JSON.stringify(paso.args) === firma;
+    } catch {
+      igual = false;
+    }
+    if (igual) return paso;
+    candidato = paso;
+  }
+  return candidato;
+}
+
+async function leerArchivo($, ruta) {
+  try {
+    if (!(await $.fs.exists(ruta))) return null;
+    const { size } = await $.fs.stat(ruta);
+    if (typeof size === "number" && size > TOPE_ARCHIVO) return undefined;
+    return await $.fs.read(ruta);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Anuncia un subagente la primera vez que aparece (su turno, un paso o un pedido). */
+function asegurarAgente($, agentId, textoInicio) {
+  if (st.agentes.has(agentId)) return Promise.resolve();
+  let alta = st.altasAgente.get(agentId);
+  if (alta) return alta;
+  alta = (async () => {
+    let info;
+    try {
+      info = (await $.agent.list()).find((a) => a.id === agentId);
+    } catch {
+      info = undefined;
+    }
+    // Su llamada a Agent/Task: por el encargo exacto, por la descripción, o la más vieja.
+    let idx = textoInicio ? st.encargos.findIndex((x) => x.encargo === textoInicio) : -1;
+    if (idx < 0 && info) idx = st.encargos.findIndex((x) => x.descripcion === info.description);
+    if (idx < 0 && st.encargos.length > 0) idx = 0;
+    const encargo = idx >= 0 ? st.encargos.splice(idx, 1)[0] : undefined;
+    const turno = encargo?.turno ?? turnoActual();
+    let transcripcion;
+    try {
+      const { transcriptPath } = await $.session.info();
+      if (transcriptPath) transcripcion = transcriptPath.replace(/\.jsonl$/, "") + `/subagents/agent-${agentId}.jsonl`;
+    } catch {
+      transcripcion = undefined;
+    }
+    st.agentes.set(agentId, { turno, inicio: info?.startTime ?? Date.now(), pasos: 0, transcripcion });
+    const texto = encargo?.encargo ?? textoInicio;
+    emitir({
+      tipo: "agente_inicio",
+      agente: agentId,
+      ...(encargo?.paso ? { padre_paso: encargo.paso } : {}),
+      tipo_agente: info?.type ?? encargo?.tipo ?? "general-purpose",
+      tarea: info?.description ?? encargo?.descripcion ?? "",
+      ...(texto ? { encargo: texto.length > TOPE_ENCARGO ? `${texto.slice(0, TOPE_ENCARGO)}…` : texto } : {}),
+      ...(transcripcion ? { transcripcion } : {}),
+    });
+  })();
+  st.altasAgente.set(agentId, alta);
+  return alta;
+}
+
+function observarAviso(mensaje) {
+  const nombre = mensaje?.name ?? mensaje?.subtype;
+  if (nombre !== "api_error") return;
+  const m = mensaje;
+  const intento = m.retryAttempt ?? m.attempt;
+  if (typeof intento !== "number") return;
+  const espera = m.retryInMs;
+  emitir({
+    tipo: "reintento",
+    intento,
+    ...(typeof m.maxRetries === "number" ? { maximo: m.maxRetries } : {}),
+    ...(typeof espera === "number" ? { a_las: Date.now() + espera } : {}),
+    ...(m.error?.message ? { motivo: String(m.error.message) } : {}),
+  });
+}
+
+function enviarConsumo(u) {
+  st.consumoUltimo = Date.now();
+  const limites = (u.rateLimits ?? []).map((l) => ({
+    ventana: VENTANAS[l.kind] ?? l.kind,
+    usado: l.percentUsed,
+    ...(l.resetsAt ? { reinicia: l.resetsAt } : {}),
+  }));
+  const consumo = {
+    ...(typeof u.context?.percent === "number" ? { contexto: u.context.percent } : {}),
+    ...(typeof u.context?.tokens === "number" ? { tokens: u.context.tokens } : {}),
+    ...(typeof u.cost?.usd === "number" ? { costo_usd: u.cost.usd } : {}),
+    limites,
+  };
+  // La misma lectura dos veces seguidas (session.measure y el fin del turno) no se repite.
+  const clave = JSON.stringify(consumo);
+  if (clave !== st.consumoClave) {
+    st.consumoClave = clave;
+    emitir({ tipo: "consumo", consumo });
+  }
+  for (const l of limites) {
+    const claveLimite = `${l.ventana}|${l.reinicia ?? ""}`;
+    if (l.usado >= 100 && !st.limitesAvisados.has(claveLimite)) {
+      st.limitesAvisados.add(claveLimite);
+      emitir({ tipo: "limite_alcanzado", ventana: l.ventana, ...(l.reinicia ? { vuelve: l.reinicia } : {}) });
+    }
+  }
+}
+
+async function emitirConsumo($, forzar) {
+  if (!st.activo) return;
+  if (!forzar && Date.now() - st.consumoUltimo < INTERVALO_CONSUMO_MS) return programarConsumo($);
+  try {
+    enviarConsumo(await $.session.usage());
+  } catch {
+    // Sin lectura no se inventa nada.
+  }
+}
+
+function programarConsumo($) {
+  if (st.consumoProgramado) return;
+  st.consumoProgramado = true;
+  const falta = Math.max(0, INTERVALO_CONSUMO_MS - (Date.now() - st.consumoUltimo));
+  $.clock.after(falta, () => {
+    st.consumoProgramado = false;
+    void emitirConsumo($, true);
+  });
+}
+
+async function emitirComandos($, forzar) {
+  if (!st.activo) return;
+  try {
+    const lista = await $.command.list();
+    const comandos = lista.map((c) => ({
+      nombre: c.name,
+      ...(c.description ? { descripcion: c.description } : {}),
+      // `user` son los archivos propios del usuario o del proyecto: en un vault de
+      // Mycelium, sus skills. `plugin` y `mcp` (los prompts de un servidor MCP) van
+      // como plugin. El motor no distingue skill de comando propio.
+      origen: c.source === "builtin" ? "servicio" : c.source === "user" ? "skill" : "plugin",
+    }));
+    const clave = JSON.stringify(comandos);
+    if (!forzar && clave === st.comandosClave) return;
+    st.comandosClave = clave;
+    emitir({ tipo: "comandos", comandos });
+  } catch {
+    // Sin lista, no se manda.
+  }
+}
+
+/**
+ * El aviso como le llega al modelo: un recordatorio del plugin pegado al
+ * resultado de una herramienta. Tal cual, el modelo lo tomó por una instrucción
+ * inyectada en el archivo que leía y lo ignoró (prueba del 2026-11-28): por eso
+ * dice de quién es.
+ */
+function textoAviso(texto) {
+  return [
+    "Mensaje del usuario, escrito en el panel de Claude de Mycelium mientras trabajas.",
+    "No viene de un archivo ni de una herramienta: lo escribió la persona con la que conversas.",
+    "Tenlo en cuenta sin abandonar la tarea en curso:",
+    "",
+    String(texto ?? ""),
+  ].join("\n");
+}
+
+function textoConAdjuntos(texto, adjuntos) {
+  if (!Array.isArray(adjuntos) || adjuntos.length === 0) return texto;
+  const menciones = adjuntos.map((a) => `@${String(a).replace(/\\/g, "/")}`).join(" ");
+  return texto ? `${texto}\n\n${menciones}` : menciones;
+}
+
+function esperarQuieta($) {
+  if (st.turno === null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let hecho = false;
+    const fin = (v) => {
+      if (hecho) return;
+      hecho = true;
+      resolve(v);
+    };
+    st.esperandoQuieta.push(fin);
+    $.clock.after(ESPERA_QUIETA_MS, () => fin(st.turno === null));
+  });
+}
+
+async function enviar($, orden) {
+  const adjuntos = Array.isArray(orden.adjuntos) && orden.adjuntos.length ? orden.adjuntos : undefined;
+  const compuesto = textoConAdjuntos(orden.texto ?? "", adjuntos);
+  st.envio = { compuesto, texto: orden.texto ?? "", adjuntos };
+  const r = await $.prompt.submit({ text: compuesto, asUser: true });
+  if (r.drop !== undefined) {
+    st.envio = null;
+    return { ok: false, error: r.drop };
+  }
+  return { ok: true };
+}
+
+/** Corta el turno en curso; los permisos que esperaban se niegan (cortar es no permitir). */
+async function cortarTurno($) {
+  for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "usuario", motivo: "Interrumpió el turno." });
+  if (st.turno !== null) await $.turn.abort({ turnId: st.turno });
+}
+
+async function manejarOrden($, orden) {
+  switch (orden?.orden) {
+    case "enviar":
+      if (st.turno !== null) return { ok: false, error: "Claude está trabajando: la sesión no está quieta." };
+      return enviar($, orden);
+    case "interrumpir":
+      await cortarTurno($);
+      return { ok: true };
+    case "enviar_ahora": {
+      await cortarTurno($);
+      const quieta = await esperarQuieta($);
+      if (!quieta) return { ok: false, error: "La sesión no quedó quieta tras cortar el turno." };
+      return enviar($, orden);
+    }
+    case "avisar": {
+      const r = await $.session.append({ message: { type: "user", content: [{ type: "text", text: textoAviso(orden.texto) }] } });
+      if (r.deny !== undefined) return { ok: false, error: r.deny };
+      st.avisosPendientes.push(orden.aviso);
+      return { ok: true };
+    }
+    case "responder_permiso": {
+      const p = st.permisos.get(orden.permiso);
+      if (!p) return { ok: false, error: "Ese permiso ya no está pendiente." };
+      p.resolver({ decision: orden.decision === "permitir" ? "permitir" : "negar", por: "usuario", siempre: orden.siempre, motivo: orden.motivo });
+      return { ok: true };
+    }
+    case "comando": {
+      const r = await $.command.run({ command: String(orden.nombre).replace(/^\//, ""), ...(orden.argumentos ? { args: orden.argumentos } : {}) });
+      if (orden.nombre === "model" || orden.nombre === "/model") {
+        try {
+          emitir({ tipo: "modelo", modelo: await $.session.model() });
+        } catch {
+          // El evento PostModelSwitch también lo avisa.
+        }
+      }
+      return { ok: r?.exitCode === undefined || r.exitCode === 0, ...(r?.exitCode ? { error: r.text } : {}) };
+    }
+    case "pedir_comandos":
+      await emitirComandos($, true);
+      return { ok: true };
+    case "pedir_consumo":
+      await emitirConsumo($, true);
+      return { ok: true };
+    default:
+      return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
+  }
+}
