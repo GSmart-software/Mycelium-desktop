@@ -91,3 +91,13 @@ test("el plan de TodoWrite", () => {
     { texto: "c", estado: "pendiente" },
   ]);
 });
+
+test("nombres legibles de los modelos", async () => {
+  const { nombreModelo } = await import("../hooks/pasos.js");
+  assert.equal(nombreModelo("claude-sonnet-5-5"), "Sonnet 5.5");
+  assert.equal(nombreModelo("claude-haiku-5-5"), "Haiku 5.5");
+  assert.equal(nombreModelo("claude-opus-5"), "Opus 5");
+  assert.equal(nombreModelo("claude-opus-4-8[1m]"), "Opus 4.8 (1M)");
+  assert.equal(nombreModelo("sonnet"), "Sonnet");
+  assert.equal(nombreModelo("otro-modelo"), "otro-modelo");
+});

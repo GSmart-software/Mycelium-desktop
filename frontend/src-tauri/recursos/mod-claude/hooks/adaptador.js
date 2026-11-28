@@ -25,6 +25,7 @@ import {
   HERRAMIENTAS_EDICION,
   argumentos,
   clasePaso,
+  nombreModelo,
   crearRelativizador,
   objetoPaso,
   planDeTodoWrite,
@@ -115,6 +116,10 @@ const st = {
   comandosClave: "",
   /** El plan de TaskCreate/TaskUpdate, si Claude usa esas herramientas en vez de TodoWrite. */
   tareas: new Map(),
+  /** El modelo elegido en el panel para esta sesión (alias o id); `null`: el de Claude Code. */
+  modeloSesion: null,
+  /** El último modelo informado en un evento `modelo` (id o alias, sin traducir). */
+  modeloInformado: null,
   /** Los globos de texto abiertos, para cerrarlos si el turno termina de golpe. */
   cierresTexto: new Set(),
 };
@@ -254,7 +259,10 @@ export const register = (on) => {
 
     // Con el turno cortado el generador se cierra a mitad: el `finally` cierra el globo igual.
     try {
-      for await (const pieza of next(e)) {
+      // El modelo elegido en el panel vale para la conversación principal; los
+      // subagentes siguen con el suyo (el de su definición o el heredado).
+      const pedido = agente === undefined && st.modeloSesion ? { ...e, model: st.modeloSesion } : e;
+      for await (const pieza of next(pedido)) {
         try {
           if (pieza.kind === "text") {
             const bloque = `${prefijo}.${pieza.index}`;
@@ -266,6 +274,8 @@ export const register = (on) => {
             if (ultimoTipo !== "thinking") emitir({ tipo: "pensando", turno, ...(agente ? { agente } : {}) });
           } else if (pieza.kind === "tool" || pieza.kind === "stop") {
             cerrarBloque();
+            // El modelo que de verdad contestó este paso (el alias ya resuelto).
+            if (pieza.kind === "stop" && agente === undefined && pieza.usage?.model) informarModelo(pieza.usage.model);
           }
           if (pieza.kind !== "input" && pieza.kind !== "engine") ultimoTipo = pieza.kind;
         } catch {
@@ -475,7 +485,7 @@ export const register = (on) => {
 
   on("classic.PostModelSwitch", async ($, e, next) => {
     try {
-      if (st.activo) emitir({ tipo: "modelo", modelo: e.to_model });
+      if (st.activo && !st.modeloSesion) informarModelo(e.to_model);
     } catch {
       // Observar.
     }
@@ -569,12 +579,19 @@ async function arrancar($, e) {
     version_adaptador: version,
     capacidades,
     cwd: e.cwd,
-    modelo,
+    ...(modelo ? { modelo: nombreModelo(modelo) } : {}),
   });
-  if (modelo) emitir({ tipo: "modelo", modelo });
+  if (modelo) informarModelo(modelo, true);
   st.canal.arrancarOrdenes();
   void emitirComandos($, true);
   void emitirConsumo($, true);
+}
+
+/** Manda `modelo` si cambió (o siempre, con `forzar`). */
+function informarModelo(modelo, forzar = false) {
+  if (!modelo || (!forzar && modelo === st.modeloInformado)) return;
+  st.modeloInformado = modelo;
+  emitir({ tipo: "modelo", modelo: nombreModelo(modelo) });
 }
 
 function cerrarTextoPendiente(soloPrincipal = false) {
@@ -936,15 +953,20 @@ async function manejarOrden($, orden) {
       p.resolver({ decision: orden.decision === "permitir" ? "permitir" : "negar", por: "usuario", siempre: orden.siempre, motivo: orden.motivo });
       return { ok: true };
     }
+    case "modelo": {
+      const modelo = typeof orden.modelo === "string" ? orden.modelo.trim() : "";
+      if (!modelo) return { ok: false, error: "Falta el modelo." };
+      st.modeloSesion = modelo;
+      informarModelo(modelo, true);
+      return { ok: true };
+    }
     case "comando": {
-      const r = await $.command.run({ command: String(orden.nombre).replace(/^\//, ""), ...(orden.argumentos ? { args: orden.argumentos } : {}) });
-      if (orden.nombre === "model" || orden.nombre === "/model") {
-        try {
-          emitir({ tipo: "modelo", modelo: await $.session.model() });
-        } catch {
-          // El evento PostModelSwitch también lo avisa.
-        }
-      }
+      const nombre = String(orden.nombre).replace(/^\//, "");
+      // `/model` guarda el modelo como predeterminado del usuario para todas las
+      // sesiones y, a mitad de una conversación, abre un diálogo de confirmación
+      // en la terminal oculta. El panel cambia el modelo con la orden `modelo`.
+      if (nombre === "model") return { ok: false, error: "Para cambiar el modelo usa la orden «modelo»: /model cambia el predeterminado del usuario." };
+      const r = await $.command.run({ command: nombre, ...(orden.argumentos ? { args: orden.argumentos } : {}) });
       return { ok: r?.exitCode === undefined || r.exitCode === 0, ...(r?.exitCode ? { error: r.text } : {}) };
     }
     case "pedir_comandos":
