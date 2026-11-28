@@ -43,6 +43,7 @@ import {
   rutaDeVault,
   useConsolaDestino,
 } from "@/lib/consolaSoltar";
+import { alSoltarEnClaude, claudeEnPunto, useClaudeDestino } from "@/lib/ia/sesion/soltar";
 import { useShallow } from "zustand/react/shallow";
 import { collectFromDataTransfer } from "@/lib/import";
 import { useAuthStore } from "@/stores/authStore";
@@ -126,6 +127,8 @@ const dropMasProfundo: CollisionDetection = (args) => {
   // `FUN-S-43`: sobre una consola (también la anclada en el visor del
   // explorador, que no es un pane) soltar escribe la ruta: no se mueve nada.
   if (p && consolaEnPunto(p.x, p.y)) return [];
+  // `FUN-XL-06`: sobre el compositor del panel de Claude, soltar adjunta la nota.
+  if (p && claudeEnPunto(p.x, p.y)) return [];
   const dentro = pointerWithin(args);
   if (dentro.length === 0) return rectIntersection(args);
   const area = (id: string | number) => {
@@ -503,6 +506,7 @@ export function ExplorerPanel() {
     useTabsStore.getState().setDraggingNota(null);
     useTabsStore.getState().setNotaDropTarget(null);
     useConsolaDestino.getState().fijar(null);
+    useClaudeDestino.getState().fijar(null);
   }
 
   function onDragStart(event: DragStartEvent) {
@@ -530,7 +534,10 @@ export function ExplorerPanel() {
     // en vez del previo de abrir la nota ahí.
     const consola = consolaObjetivoEnPunto(x, y);
     useConsolaDestino.getState().fijar(consola);
-    if (esNota) useTabsStore.getState().setNotaDropTarget(consola ? null : paneObjetivoEnPunto(x, y));
+    // `FUN-XL-06`: sobre el compositor de Claude, «Suelta para adjuntar» (solo notas).
+    const claude = esNota && !consola ? claudeEnPunto(x, y) : null;
+    useClaudeDestino.getState().fijar(claude);
+    if (esNota) useTabsStore.getState().setNotaDropTarget(consola || claude ? null : paneObjetivoEnPunto(x, y));
   }
 
   function onDragEnd(event: DragEndEvent) {
@@ -546,6 +553,14 @@ export function ExplorerPanel() {
       const relativa = dragged.slice(dragged.indexOf(":") + 1);
       const absoluta = rutaDeVault(relativa);
       if (absoluta) void escribirRutasEnConsola(consola, [absoluta]);
+      limpiarDragNota();
+      return;
+    }
+
+    // Soltar una nota sobre el compositor de Claude la adjunta al mensaje (`FUN-XL-06`).
+    const claude = dragged.startsWith("nota:") ? claudeEnPunto(fin.x, fin.y) : null;
+    if (claude) {
+      alSoltarEnClaude(claude, dragged.slice("nota:".length));
       limpiarDragNota();
       return;
     }
