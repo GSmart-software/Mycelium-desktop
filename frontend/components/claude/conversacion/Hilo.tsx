@@ -14,6 +14,7 @@ import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } fro
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
+import { enBloques, claveDe, turnoIgual } from "./bloques";
 import s from "./Conversacion.module.css";
 
 export type AccionesHilo = {
@@ -26,36 +27,6 @@ export type AccionesHilo = {
   onRetomar?: () => void;
   onEnviarAviso?: (texto: string) => void;
 };
-
-type Bloque =
-  | { tipo: "turno"; id: string; turno: string; elementos: Elemento[]; ts: number }
-  | { tipo: "suelto"; el: Elemento };
-
-/**
- * La hora de un elemento. Un rastro no tiene la suya: es la de su primer paso
- * (sin esto, un turno que empieza con pasos decía «Claude · 21:00», la hora 0).
- */
-function horaDe(el: Elemento, pasos: VistaSesion["pasos"]): number {
-  if ("ts" in el) return el.ts;
-  if (el.tipo === "pasos") return pasos[el.pasos[0]]?.inicio ?? Date.now();
-  return Date.now();
-}
-
-/** Junta los elementos seguidos de un mismo turno de la IA en una hifa. */
-function enBloques(elementos: Elemento[], pasos: VistaSesion["pasos"]): Bloque[] {
-  const bloques: Bloque[] = [];
-  for (const el of elementos) {
-    const deTurno = el.tipo === "ia" || el.tipo === "pasos" || el.tipo === "permiso";
-    if (!deTurno) {
-      bloques.push({ tipo: "suelto", el });
-      continue;
-    }
-    const ultimo = bloques[bloques.length - 1];
-    if (ultimo?.tipo === "turno" && ultimo.turno === el.turno) ultimo.elementos.push(el);
-    else bloques.push({ tipo: "turno", id: `h:${el.id}`, turno: el.turno, elementos: [el], ts: horaDe(el, pasos) });
-  }
-  return bloques;
-}
 
 export function Hilo({
   vista,
@@ -73,6 +44,7 @@ export function Hilo({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const alFondo = useRef(true);
+  // Los bloques que no cambiaron conservan su objeto: un delta solo vuelve a dibujar su turno.
   const bloques = useMemo(() => enBloques(vista.elementos, vista.pasos), [vista.elementos, vista.pasos]);
   const escribiendo = vista.elementos.some((e) => e.tipo === "ia" && !e.completo);
 
@@ -80,7 +52,8 @@ export function Hilo({
   // clase queda, pero la animación de entrada no se repite).
   const [montado] = useState(() => Date.now());
 
-  const primerasEdiciones = useMemo(() => {
+  // Como texto, para que los mismos ids den el mismo conjunto (y no rompan el `memo` de los turnos).
+  const clavesEdiciones = useMemo(() => {
     const vistos = new Set<string>();
     const ids = new Set<string>();
     for (const el of vista.elementos) {
@@ -94,8 +67,9 @@ export function Hilo({
         }
       }
     }
-    return ids;
+    return [...ids].join("\n");
   }, [vista.elementos, vista.pasos]);
+  const primerasEdiciones = useMemo(() => new Set(clavesEdiciones ? clavesEdiciones.split("\n") : []), [clavesEdiciones]);
 
   const ctx: ContextoRastro = {
     vista,
@@ -163,14 +137,12 @@ export function Hilo({
             <Turno key={k} bloque={b} vista={vista} ctx={ctx} acciones={acciones} clase={entra} sub={sub} />
           );
         }
-        return <Suelto key={k} el={b.el} acciones={acciones} clase={entra} sub={!!sub} vista={vista} />;
+        return <Suelto key={k} el={b.el} acciones={acciones} clase={entra} sub={!!sub} estado={vista.estado} />;
       })}
       {bloques.length === 0 && !sub && <p className={s.vacioHilo}>Escribe abajo para empezar. Cada nota que Claude toque será un enlace, y nada se ejecuta sin tu permiso.</p>}
     </div>
   );
 }
-
-const claveDe = (b: Bloque) => (b.tipo === "turno" ? b.id : b.el.id);
 
 /** El encargo que Claude le dio a un subagente: a la derecha, punteado, sin ser del usuario (§ 4.11). */
 function Encargo({ texto }: { texto: string }) {
@@ -182,7 +154,11 @@ function Encargo({ texto }: { texto: string }) {
   );
 }
 
-/** Un turno de la IA: una hifa con sus globos, sus rastros y su compuerta. */
+/**
+ * Un turno de la IA: una hifa con sus globos, sus rastros y su compuerta. Se
+ * vuelve a dibujar solo si cambió lo que muestra (`turnoIgual`), no por cada
+ * evento de la sesión.
+ */
 const Turno = memo(function Turno({
   bloque,
   vista,
@@ -255,7 +231,7 @@ const Turno = memo(function Turno({
       })}
     </div>
   );
-});
+}, turnoIgual);
 
 /** Lo que va fuera de una hifa: marcas, globos del usuario, mensajes del sistema. */
 const Suelto = memo(function Suelto({
@@ -263,13 +239,14 @@ const Suelto = memo(function Suelto({
   acciones,
   clase,
   sub,
-  vista,
+  estado,
 }: {
   el: Elemento;
   acciones: AccionesHilo;
   clase: string;
   sub: boolean;
-  vista: VistaSesion;
+  /** Lo único de la vista que lee: con la vista entera, el `memo` no servía. */
+  estado: VistaSesion["estado"];
 }) {
   if (el.tipo === "marca") return <Marca el={el} clase={clase} />;
   if (el.tipo === "usuario") {
@@ -291,7 +268,7 @@ const Suelto = memo(function Suelto({
       </div>
     );
   }
-  if (el.tipo === "sistema") return <Sistema el={el} acciones={acciones} clase={clase} vista={vista} />;
+  if (el.tipo === "sistema") return <Sistema el={el} acciones={acciones} clase={clase} estado={estado} />;
   return null;
 });
 
@@ -332,12 +309,12 @@ function Sistema({
   el,
   acciones,
   clase,
-  vista,
+  estado,
 }: {
   el: Extract<Elemento, { tipo: "sistema" }>;
   acciones: AccionesHilo;
   clase: string;
-  vista: VistaSesion;
+  estado: VistaSesion["estado"];
 }) {
   const tono = el.nivel === "error" ? s.sistemaError : el.nivel === "aviso" ? s.sistemaAviso : "";
   const comun = { className: `${s.sistema} ${tono} ${clase}`, "data-nav": "", tabIndex: -1 } as const;
@@ -353,7 +330,7 @@ function Sistema({
           <code>{el.detalle ? `${el.detalle} · ${el.texto}` : el.texto}</code>
         </details>
         <div className={s.acc}>
-          {acciones.onReintentar && vista.estado === "error" && (
+          {acciones.onReintentar && estado === "error" && (
             <button className={`${s.btn} ${s.prim}`} onClick={acciones.onReintentar}>
               Reintentar el último mensaje
             </button>

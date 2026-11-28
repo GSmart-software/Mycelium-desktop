@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Columns2, Eye, ShieldAlert } from "lucide-react";
 import type { EventoSesion } from "@/lib/ia/sesion/protocolo";
-import type { VistaSesion } from "@/lib/ia/sesion/modelo";
+import { vistaVacia, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { horaLarga } from "@/lib/ia/sesion/formato";
 import { vistaDeAgente } from "@/lib/ia/sesion/reductor";
@@ -57,7 +57,15 @@ export function VistaAgente({
     };
   }, [demo, vault, vista.id, agente, a?.pasos, a?.estado]);
 
-  const sub = useMemo(() => vistaDeAgente(vista, agente, eventos), [vista, agente, eventos]);
+  // Solo lo que `vistaDeAgente` lee de la sesión: así un delta de la conversación
+  // principal no vuelve a reducir la transcripción entera del subagente.
+  const { id, creada, pasos } = vista;
+  const sub = useMemo(
+    () => vistaDeAgente({ ...vistaVacia(id, creada), pasos, agentes: a ? { [agente]: a } : {} }, agente, eventos),
+    [id, creada, pasos, a, agente, eventos],
+  );
+  const accionesSub = useMemo(() => ({ ...acciones, onResponderPermiso: undefined }), [acciones]);
+  const datosSub = useMemo(() => (a ? { tipoAgente: a.tipoAgente, tarea: a.tarea, inicio: a.inicio } : undefined), [a]);
   // El encargo: el primer mensaje de la transcripción; si no hay, la tarea que se anunció.
   const tieneEncargo = sub.elementos.some((e) => e.tipo === "usuario");
 
@@ -116,8 +124,8 @@ export function VistaAgente({
         <FondoMicelio />
         <Hilo
           vista={sub}
-          acciones={{ ...acciones, onResponderPermiso: undefined }}
-          sub={{ tipoAgente: a.tipoAgente, tarea: a.tarea, inicio: a.inicio }}
+          acciones={accionesSub}
+          sub={datosSub}
           encargo={tieneEncargo ? undefined : a.tarea}
           etiqueta="Conversación del subagente (solo lectura)"
         />
