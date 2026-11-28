@@ -316,6 +316,9 @@ export async function abrirPty(termId: string): Promise<void> {
       await invoke("terminal_abrir", { id: termId, shell: "", cwd: null, cols: inst.term.cols, rows: inst.term.rows });
     } catch {
       inst.term.write("\x1b[2mLa sesión de Claude de esta terminal cruda ya no está corriendo.\x1b[0m\r\n");
+      // Que la próxima vez se vuelva a intentar: si la sesión se retoma, la misma
+      // consola tiene que poder adjuntarse al proceso nuevo.
+      inst.ptyAbierto = false;
     }
     return;
   }

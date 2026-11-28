@@ -39,7 +39,12 @@ export type EventoLocal =
   /** Se mandó la orden `avisar`: un paso «Le avisaste «…»» sobre la hifa. */
   | { tipo: "local_aviso"; sesion: string; ts: number; aviso: string; texto: string }
   /** Se mandó `enviar_ahora`: el turno que se corte dirá por qué. */
-  | { tipo: "local_enviar_ahora"; sesion: string; ts: number };
+  | { tipo: "local_enviar_ahora"; sesion: string; ts: number }
+  /**
+   * Se volvió a lanzar el proceso (*Retomar*): la vista deja de estar terminada y
+   * espera el `hola` del adaptador nuevo, como una sesión que arranca.
+   */
+  | { tipo: "local_relanzada"; sesion: string; ts: number };
 
 export type EventoReductor = EventoSesion | EventoLocal;
 
@@ -528,6 +533,12 @@ export function reducir(vista: VistaSesion, evento: EventoReductor): VistaSesion
 
     case "local_enviar_ahora":
       b.paraEnviar = true;
+      break;
+
+    case "local_relanzada":
+      b.terminada = undefined;
+      b.conectada = false;
+      b.actividad = { verbo: "Conectando", desde: evento.ts, tono: "quieta", clase: "conectando" };
       break;
 
     default:

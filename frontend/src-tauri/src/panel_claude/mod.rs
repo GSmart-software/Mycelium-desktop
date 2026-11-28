@@ -385,9 +385,12 @@ pub async fn claude_sesion_crear(
     );
 
     // Hilo lector: guarda la salida y, con la terminal cruda adjunta, la emite.
+    // Sin ella, contesta las consultas de terminal (ver `respuestas_de_terminal`).
     {
         let app = app.clone();
         let compartido = compartido.clone();
+        let estado_lector = estado.clone();
+        let id_lector = id.clone();
         let id_terminal = format!("{PREFIJO_TERMINAL}{id}");
         let mut reader = reader;
         std::thread::spawn(move || {
@@ -407,6 +410,14 @@ pub async fn claude_sesion_crear(
                         agregar_historial(&mut c.historial, &datos);
                         if let Some(v) = c.cruda.clone() {
                             let _ = app.emit_to(v.as_str(), "terminal-datos", json!({ "id": id_terminal, "datos": datos }));
+                        } else {
+                            let respuesta = respuestas_de_terminal(&datos);
+                            if !respuesta.is_empty() {
+                                drop(c);
+                                if let Some(v) = bloquear(&estado_lector.0.vivas).get_mut(&id_lector) {
+                                    let _ = v.writer.write_all(respuesta.as_bytes()).and_then(|_| v.writer.flush());
+                                }
+                            }
                         }
                     }
                 }
@@ -426,6 +437,26 @@ pub async fn claude_sesion_crear(
     }
 
     Ok(id)
+}
+
+/// Lo que una terminal le contestaría a las consultas que aparecen en `datos`.
+///
+/// El PTY de la sesión no tiene terminal mientras nadie mira la cruda, y en
+/// Windows **ConPTY pregunta la posición del cursor (`ESC[6n`) al arrancar y
+/// no deja correr al programa hasta recibir la respuesta**: Claude Code quedaba
+/// congelado antes de cargar el mod y la pestaña decía «El complemento no
+/// respondió» hasta que alguien abría la terminal cruda, cuyo xterm sí contesta.
+/// Se contesta lo mínimo que contesta xterm: la posición (`ESC[6n` → `ESC[1;1R`)
+/// y los atributos del dispositivo (`ESC[c` / `ESC[0c` → un VT100 con opciones).
+fn respuestas_de_terminal(datos: &str) -> String {
+    let mut r = String::new();
+    for _ in 0..datos.matches("\x1b[6n").count() {
+        r.push_str("\x1b[1;1R");
+    }
+    for _ in 0..(datos.matches("\x1b[c").count() + datos.matches("\x1b[0c").count()) {
+        r.push_str("\x1b[?1;2c");
+    }
+    r
 }
 
 /// El proceso de una sesión terminó: fuera del mapa (eso cierra el PTY), fuera
@@ -738,6 +769,20 @@ pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
         if c.cruda.as_deref() == Some(etiqueta) {
             c.cruda = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_terminal {
+    use super::respuestas_de_terminal;
+
+    #[test]
+    fn contesta_la_posicion_del_cursor_y_los_atributos() {
+        assert_eq!(respuestas_de_terminal("hola"), "");
+        assert_eq!(respuestas_de_terminal("\x1b[6n"), "\x1b[1;1R");
+        assert_eq!(respuestas_de_terminal("a\x1b[6nb\x1b[6n"), "\x1b[1;1R\x1b[1;1R");
+        assert_eq!(respuestas_de_terminal("\x1b[c"), "\x1b[?1;2c");
+        assert_eq!(respuestas_de_terminal("\x1b[0c\x1b[6n"), "\x1b[1;1R\x1b[?1;2c");
     }
 }
 

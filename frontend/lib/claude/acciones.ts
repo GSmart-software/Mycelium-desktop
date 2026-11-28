@@ -254,6 +254,9 @@ export async function retomar(sesion: IdSesion) {
       usePanelClaude.getState().aplicar(nueva, []);
       reapuntar(sesion, nueva);
     }
+    // La vista estaba «Terminada»: vuelve a esperar el saludo del adaptador (así
+    // se ve «Arrancando» y, si no saluda, «Ver la terminal cruda»).
+    usePanelClaude.getState().aplicarLocal(nueva, [{ tipo: "local_relanzada", sesion: nueva, ts: Date.now() }]);
     void refrescarSesiones();
   } catch (e) {
     avisarFallo("retomar la sesión de Claude")(e);
