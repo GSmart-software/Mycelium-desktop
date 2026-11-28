@@ -71,6 +71,11 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   debajo su salida, plegada si es larga. Si el comando abre un diálogo en la terminal, la
   conversación te avisa para que lo respondas allí. El modelo se cambia con el selector de la
   cabecera, no con `/model`.
+- **Modo `!`**: escribe `!` y un comando para correrlo sin pasar por Claude, como en la consola
+  (`!git status`, `!npm test`). Se ve como tu mensaje y debajo su salida; la salida queda en el
+  contexto de la sesión, igual que en la consola. Funciona con la sesión quieta (si Claude está
+  trabajando, te lo dice y el texto vuelve al campo), corre **una sola línea** y no lleva notas
+  adjuntas: con adjuntos, el texto se envía como un mensaje.
 
 Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
 modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a

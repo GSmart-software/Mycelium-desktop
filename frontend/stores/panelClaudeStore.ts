@@ -5,6 +5,7 @@ import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/
 import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS } from "@/lib/ia/sesion/canal";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
+import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
 import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
 
 /**
@@ -232,6 +233,8 @@ export const usePanelClaude = create<Estado>()((set, get) => {
     if (orden.orden === "enviar" || orden.orden === "enviar_ahora") {
       texto = orden.texto;
       adjuntos = orden.adjuntos ?? [];
+    } else if (orden.orden === "bash") {
+      texto = `!${orden.comando}`;
     } else if (orden.orden === "comando" && !orden.silencioso) {
       texto = `/${orden.nombre.replace(/^\//, "")}${orden.argumentos ? ` ${orden.argumentos}` : ""}`;
     }
@@ -276,6 +279,12 @@ export const usePanelClaude = create<Estado>()((set, get) => {
       case "modelo":
         ev.push({ tipo: "modelo", sesion, ts, modelo: orden.modelo });
         break;
+      case "bash":
+        ev.push(
+          { tipo: "comando_inicio", sesion, ts, comando: `bash:${orden.id}`, nombre: orden.comando, clase: "bash", orden: orden.id },
+          { tipo: "comando_fin", sesion, ts: ts + 1, comando: `bash:${orden.id}`, ok: true, salida: "Esta es una sesión de demostración: no hay una consola detrás." },
+        );
+        break;
       case "avisar":
         ev.push({ tipo: "aviso_visto", sesion, ts: ts + 1, aviso: orden.aviso });
         break;
@@ -306,6 +315,18 @@ export const usePanelClaude = create<Estado>()((set, get) => {
     const v = get().sesiones[sesion];
     if (!v || !v.capacidades.includes("escribir") || v.estado === "terminada" || v.estado === "limite") return "no";
     if (!texto.trim() && adjuntos.length === 0) return "no";
+    // `!comando`: el modo `!` de la consola, sin pasar por el modelo. Con la
+    // sesión ocupada no se encola: se dice por qué y el texto queda en el compositor.
+    const bash = textoBash(texto, adjuntos);
+    if (bash) {
+      const motivo = "error" in bash ? bash.error : bashNoAhora(v);
+      if (motivo !== null || !("comando" in bash)) {
+        get().aplicarLocal(sesion, [{ tipo: "local_orden_fallida", sesion, ts: Date.now(), orden: `bash-${nuevoId()}`, error: motivo ?? undefined }]);
+        return "no";
+      }
+      const ok = await ordenar(sesion, { orden: "bash", id: nuevoId(), comando: bash.comando });
+      return ok ? "enviado" : "no";
+    }
     if (v.estado === "quieta" && !v.cola.some((m) => !m.noEnviado)) {
       const ok = await ordenar(sesion, { orden: "enviar", id: nuevoId(), texto, adjuntos });
       return ok ? "enviado" : "no";
@@ -333,7 +354,7 @@ export const usePanelClaude = create<Estado>()((set, get) => {
         });
       }
       // Las pulsaciones de sus botones (`mods_pulsar_*`) las sigue `pulsarModsStore`.
-      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_");
+      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_") || e.tipo === "bash_teclas";
       const resto = eventos.some(aparte) ? eventos.filter((e) => !aparte(e)) : eventos;
       // El lote entero en una pasada: una sola vista nueva, no una por evento.
       if (resto.length) cambiarVista(sesion, (v) => reducirTodos(v, resto));

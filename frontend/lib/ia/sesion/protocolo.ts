@@ -43,7 +43,8 @@ export type Capacidad =
   | "sesiones" // listar sesiones anteriores y retomarlas
   | "avisos" // reintentos, errores, límites
   | "mods" // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod`; se pide con `mods_suscribir`
-  | "mods_pulsar"; // pulsar los botones de esos mods desde la pestaña (`mods_pulsar`); sin ella, se dibujan deshabilitados
+  | "mods_pulsar" // pulsar los botones de esos mods desde la pestaña (`mods_pulsar`); sin ella, se dibujan deshabilitados
+  | "bash"; // el modo `!` de la consola desde el compositor (orden `bash`)
 
 /** Identificadores. */
 export type IdSesion = string;
@@ -161,7 +162,19 @@ export type EventoSesion =
    * abre un turno (un skill, `/compact`), llegan además sus eventos de siempre,
    * sin otro `mensaje_usuario`.
    */
-  | (Base & { tipo: "comando_inicio"; comando: string; nombre: string; argumentos?: string; orden?: string })
+  | (Base & {
+      tipo: "comando_inicio";
+      comando: string;
+      nombre: string;
+      argumentos?: string;
+      orden?: string;
+      /**
+       * Agregado (modo `!`): `bash` es un comando de la consola corrido con `!`
+       * (orden `bash`, o escrito en la terminal cruda); `nombre` es el comando
+       * entero, tal cual, y se ve como `!nombre`. Sin `clase`, un comando `/`.
+       */
+      clase?: "bash";
+    })
   /**
    * Terminó el comando. `salida`: lo que mostró como texto (la tabla de
    * `/context`), recortada; `error`: por qué falló, en palabras.
@@ -278,6 +291,14 @@ export type EventoSesion =
   | (Base & { tipo: "mods_pulsar_fin"; pulsar: string; ok: boolean; error?: string })
   /** El atajo cayó en otro botón armado antes: no corrió, y la pulsación sigue en pie. */
   | (Base & { tipo: "mods_pulsar_desvio"; pulsar: string; mod: string; elemento: string })
+  /**
+   * El modo `!` (orden `bash`): el adaptador pide a **Rust** teclear un paso en
+   * el prompt oculto (`salir`: Retroceso; `modo`: `!`; `texto`: el comando de
+   * la orden `bash` con id `bash`; `enter`: Enter) o, con `fin`, que olvide el
+   * comando. Rust escribe solo esos pasos y solo para esa orden
+   * (`panel_claude/bash.rs`). La pestaña lo ignora.
+   */
+  | (Base & { tipo: "bash_teclas"; bash: string; paso: "salir" | "modo" | "texto" | "enter" | "fin" })
   | (Base & { tipo: "chau"; motivo?: string });
 
 export type TipoEvento = EventoSesion["tipo"];
@@ -325,7 +346,16 @@ export type OrdenSesion =
    * `pulsar` (`error`: `sin_atajo`). El adaptador la termina con ese error.
    */
   | { orden: "mods_pulsar_cancelar"; id: string; pulsar: string; error?: string }
-  | { orden: "pedir_consumo"; id: string };
+  | { orden: "pedir_consumo"; id: string }
+  /**
+   * El modo `!` de la consola: correr `comando` (una línea, sin caracteres de
+   * control) como si se escribiera `!comando` en la terminal, sin pasar por el
+   * modelo. Solo con la capacidad `bash` y la sesión quieta. Se ve como un
+   * `comando_inicio` con `clase: "bash"` y su `comando_fin` con la salida; la
+   * respuesta dice si llegó a correr o por qué no (el texto vuelve al
+   * compositor). Rust guarda `comando`: es lo único que teclea como texto.
+   */
+  | { orden: "bash"; id: string; comando: string };
 
 /** Respuesta del adaptador a una orden (por el mismo canal de eventos). */
 export type RespuestaOrden = { orden_id: string; ok: boolean; error?: string };

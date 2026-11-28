@@ -530,3 +530,35 @@ test("un comando de la pestaña: lo escrito y su salida, sin repetir su error; l
   const bloques = B.enBloques(deUna.elementos, deUna.pasos);
   assert.deepEqual(bloques.map((b) => b.tipo), ["suelto", "suelto"]);
 });
+
+test("el modo !: qué texto del compositor es un comando de consola y cuándo se corre", async () => {
+  const Bash = await import(await fuente("../lib/ia/sesion/bash.ts"));
+  assert.deepEqual(Bash.textoBash("!git status"), { comando: "git status" });
+  assert.deepEqual(Bash.textoBash("  ! echo \"a; b\" 'c'  "), { comando: "echo \"a; b\" 'c'" });
+  // No es un `!`: se envía como siempre.
+  for (const t of ["git status", "hola !x", "!", "!   "]) assert.equal(Bash.textoBash(t), null, t);
+  assert.equal(Bash.textoBash("!ls", ["Notas/a.md"]), null, "con adjuntos es un mensaje");
+  assert.match(Bash.textoBash("!ls\nrm x").error, /una sola línea/);
+  assert.match(Bash.textoBash("!echo \u001b[2J").error, /control/);
+  assert.match(Bash.textoBash("!" + "x".repeat(Bash.TOPE_COMANDO_BASH + 1)).error, /largo/);
+  const v = { capacidades: ["escribir", "bash"], estado: "quieta", cola: [] };
+  assert.equal(Bash.bashNoAhora(v), null);
+  assert.match(Bash.bashNoAhora({ ...v, estado: "trabajando" }), /sesión quieta/);
+  assert.match(Bash.bashNoAhora({ ...v, cola: [{}] }), /sesión quieta/);
+  assert.match(Bash.bashNoAhora({ ...v, capacidades: ["escribir"] }), /sesión nueva/);
+});
+
+test("un ! se ve como se escribió, con su salida, y su error no se repite", () => {
+  let v = vistaVacia("s1");
+  v = R.reducirTodos(v, [
+    { tipo: "comando_inicio", sesion: "s1", ts: 1, comando: "bash:o1", nombre: "git status", clase: "bash", orden: "o1" },
+    { tipo: "comando_fin", sesion: "s1", ts: 2, comando: "bash:o1", ok: true, salida: "On branch main" },
+    { tipo: "local_orden_fallida", sesion: "s1", ts: 3, orden: "o1", error: "x" },
+  ]);
+  const cmds = v.elementos.filter((e) => e.tipo === "comando");
+  assert.equal(cmds.length, 1);
+  assert.equal(cmds[0].bash, true);
+  assert.equal(cmds[0].nombre, "git status");
+  assert.equal(cmds[0].salida, "On branch main");
+  assert.equal(v.elementos.filter((e) => e.tipo === "sistema").length, 0);
+});

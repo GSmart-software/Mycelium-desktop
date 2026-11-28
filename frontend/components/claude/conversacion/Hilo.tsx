@@ -282,14 +282,16 @@ const LINEAS_PLEGAR = 14;
  * larga. Un comando que abre un turno se ve además con ese turno.
  */
 function Comando({ el, clase }: { el: Extract<Elemento, { tipo: "comando" }>; clase: string }) {
-  const escrito = `/${el.nombre}${el.argumentos ? ` ${el.argumentos}` : ""}`;
+  // Un `!` se ve como se escribió (`!git status`); un comando `/`, con su barra.
+  const escrito = el.bash ? `!${el.nombre}` : `/${el.nombre}${el.argumentos ? ` ${el.argumentos}` : ""}`;
+  const corto = el.bash ? (escrito.length > 40 ? `${escrito.slice(0, 39)}…` : escrito) : `/${el.nombre}`;
   const texto = el.error ?? el.salida;
   const lineas = texto ? texto.split("\n").length : 0;
   const larga = lineas > LINEAS_PLEGAR || (texto?.length ?? 0) > 1500;
   let titulo: string;
-  if (el.estado === "corriendo") titulo = `Corriendo /${el.nombre}…`;
-  else if (el.estado === "error") titulo = el.error ? `/${el.nombre} no se pudo correr` : `/${el.nombre} no terminó`;
-  else titulo = texto ? `Salida de /${el.nombre}` : `/${el.nombre} terminó sin mostrar texto`;
+  if (el.estado === "corriendo") titulo = `Corriendo ${corto}…`;
+  else if (el.estado === "error") titulo = el.error ? `${corto} no se pudo correr` : `${corto} no terminó`;
+  else titulo = texto ? `Salida de ${corto}` : `${corto} terminó sin mostrar texto`;
   return (
     <>
       <div className={`${s.tu} ${s.tuComando} ${clase}`} data-nav="" tabIndex={-1} aria-label={`Tú, comando ${escrito}, ${horaCorta(el.ts)}`}>

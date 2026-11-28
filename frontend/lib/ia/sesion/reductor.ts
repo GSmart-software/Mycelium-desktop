@@ -326,6 +326,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         id: evento.comando,
         nombre: evento.nombre,
         ...(evento.argumentos ? { argumentos: evento.argumentos } : {}),
+        ...(evento.clase === "bash" ? { bash: true } : {}),
         ts: evento.ts,
         estado: "corriendo",
         ...(evento.orden ? { orden: evento.orden } : {}),

@@ -215,6 +215,9 @@ export function modsPanel($, m, e, arbol) {
   p.ubicacion = e.props?.placement;
   p.titulo = e.props?.title;
   p.superficie = e.surface;
+  // Si tiene el teclado en la terminal (Ctrl+X Tab, un clic, `open({ focus })`):
+  // el modo `!` no teclea mientras tanto (`modsFocoAjeno`).
+  p.foco = e.props?.isFocused === true;
   p.cerrado = false;
   p.sucio = true;
   if (m.aLaVista !== id) {
@@ -233,6 +236,15 @@ export function modsCerrado($, m, id) {
   p.sucio = true;
   if (m.aLaVista === id) m.aLaVista = null;
   programar($, m);
+}
+
+/**
+ * El mod cuyo panel tiene el teclado en la terminal, o `undefined`. Lo que se
+ * teclee en el PTY iría a ese panel y no al prompt (orden `bash`).
+ */
+export function modsFocoAjeno(m) {
+  for (const p of m.paneles.values()) if (p.foco && !p.cerrado) return p.mod;
+  return undefined;
 }
 
 /** `command.run`: se recuerda el último comando de cada mod. */
