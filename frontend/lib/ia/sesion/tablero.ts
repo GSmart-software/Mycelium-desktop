@@ -54,8 +54,8 @@ export type AccionTablero =
   | { accion: "leer" }
   | { accion: "decidir"; texto: string; porque?: string }
   | { accion: "anotar"; texto: string }
-  | { accion: "enlazar"; ruta: string; motivo: string } // fija una nota «para mirar»
-  | { accion: "quitar_enlace"; ruta: string } // solo lo que fijó la IA
+  | { accion: "fijar"; ruta: string; motivo: string } // fija una nota o archivo «para mirar»
+  | { accion: "desfijar"; ruta: string } // solo lo que fijó la IA; si no, FIJADO_POR_USUARIO
   | { accion: "pendiente"; texto: string }
   | { accion: "completar"; id: string }
   | { accion: "proponer"; sobre: string; destino: string; texto: string };
