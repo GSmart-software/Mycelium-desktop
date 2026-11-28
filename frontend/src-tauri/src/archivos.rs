@@ -1923,6 +1923,30 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
+    /// Los otros archivos son lo que la búsqueda encuentra por nombre
+    /// (`FUN-S-47`): lo que el `.mycignore` del vault oculta —una carpeta, un
+    /// patrón de extensión— no entra en la lista, así que tampoco en la búsqueda.
+    #[test]
+    fn listar_otros_respeta_el_mycignore() {
+        let base = std::env::temp_dir().join(format!("mycelium-otros-ign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("privado")).unwrap();
+        std::fs::create_dir_all(base.join("Assets")).unwrap();
+        std::fs::write(base.join(".mycignore"), ".*\nprivado/\n*.psd\n").unwrap();
+        std::fs::write(base.join("privado/clave.png"), "x").unwrap();
+        std::fs::write(base.join("Assets/boceto.psd"), "x").unwrap();
+        std::fs::write(base.join("Assets/luz.png"), "x").unwrap();
+
+        let otros: Vec<String> = listar_otros_archivos_en(base.to_string_lossy().to_string())
+            .unwrap()
+            .into_iter()
+            .map(|a| a.ruta_relativa)
+            .collect();
+        assert_eq!(otros, vec!["Assets/luz.png".to_string()]);
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// `listar_directorios` enumera TODOS los subdirectorios (incluidos los
     /// vacíos) con ruta relativa POSIX, e ignora ocultos y `.mycelium`.
     #[test]

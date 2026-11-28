@@ -14,8 +14,11 @@ import {
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { nombreSinExtension } from "@/lib/accionesOtroArchivo";
+import { buscarArchivosPorNombre } from "@/lib/db/fts";
 import { setPendingMatch } from "@/lib/editor/pendingMatch";
-import { ICONO_POR_TIPO } from "@/lib/iconosDeTipo";
+import { ICONO_OTRO_ARCHIVO, ICONO_POR_TIPO } from "@/lib/iconosDeTipo";
+import { tabIdDeArchivo, type OtroArchivo } from "@/lib/otrosArchivos";
 import { navegarFilas, primerControl } from "@/lib/teclado/listaDom";
 import {
   agruparEnArbol,
@@ -42,10 +45,14 @@ type AccionesFila = Pick<
   menuNota: (e: React.MouseEvent, notaId: string) => void;
   /** Clic derecho (o tecla Menú) sobre una carpeta. */
   menuCarpeta: (e: React.MouseEvent, carpetaId: string) => void;
+  /** Clic derecho (o tecla Menú) sobre un archivo no indexado (`FUN-S-47`). */
+  menuArchivo: (e: React.MouseEvent, archivo: OtroArchivo) => void;
+  /** Abre un archivo no indexado en el visor, como desde el explorador. */
+  abrirArchivo: (archivo: OtroArchivo) => void;
 };
 
 /** ¿Se está renombrando ESTE elemento? */
-const renombrando = (r: RenameState, type: "nota" | "carpeta", id: string | null) =>
+const renombrando = (r: RenameState, type: "nota" | "carpeta" | "otro", id: string | null) =>
   r !== null && r.type === type && r.id === id;
 
 type Resultado = {
@@ -54,6 +61,30 @@ type Resultado = {
   carpeta_id: string | null;
   fragmento: string;
 };
+
+/**
+ * Un archivo que Mycelium no indexa y cuyo nombre coincide (`FUN-S-47`), con la
+ * forma de un resultado para que el agrupado por carpeta (`agruparEnArbol`) lo
+ * cuelgue de la suya. `nota_id` es el id de su pestaña de visor
+ * (`archivo:<ruta>`), que no choca con el de ninguna nota.
+ */
+type ResultadoArchivo = {
+  nota_id: string;
+  carpeta_id: string | null;
+  archivo: OtroArchivo;
+};
+
+/** Lo que puede colgar del árbol de resultados: una nota o un archivo. */
+type ResultadoEnArbol = Resultado | ResultadoArchivo;
+
+const esArchivo = (r: ResultadoEnArbol): r is ResultadoArchivo => "archivo" in r;
+
+/**
+ * Cuántos archivos no indexados se muestran como mucho (`FUN-S-47`). Un nombre
+ * corto como «png» coincide con todas las imágenes del vault; pasado el tope,
+ * el panel dice cuántos más hay y que afinar la búsqueda los trae.
+ */
+const TOPE_ARCHIVOS = 50;
 
 const DEBOUNCE_MS = 200;
 
@@ -116,13 +147,17 @@ export function SearchPanel() {
       return;
     }
     if (e.key === "F2") {
-      const { notaId, carpetaId } = fila.dataset;
+      const { notaId, carpetaId, otroRuta } = fila.dataset;
       const vs = useVaultStore.getState();
       const nota = notaId ? vs.notas.find((n) => n.id === notaId) : undefined;
       const carpeta = carpetaId ? vs.carpetas.find((c) => c.id === carpetaId) : undefined;
+      const otro = otroRuta ? vs.otros.find((o) => o.ruta === otroRuta) : undefined;
       if (nota) archivo.setRenaming({ type: "nota", id: nota.id, valor: nota.titulo });
       else if (carpeta) archivo.setRenaming({ type: "carpeta", id: carpeta.id, valor: carpeta.nombre });
-      else return;
+      // Un archivo se renombra sin la extensión, como en el explorador (`FUN-S-27`).
+      else if (otro && archivo.rutaVault) {
+        archivo.setRenaming({ type: "otro", id: otro.ruta, valor: nombreSinExtension(otro) });
+      } else return;
       e.preventDefault();
       return;
     }
@@ -136,6 +171,10 @@ export function SearchPanel() {
   // Un texto pedido desde otra vista (una etiqueta de la salud del vault).
   const [query, setQuery] = useState(() => verBusquedaPendiente() ?? "");
   const [resultados, setResultados] = useState<Resultado[]>([]);
+  // La consulta que produjo `resultados` (`FUN-S-47`): los archivos se filtran
+  // con ella y no con lo que hay escrito, para que lleguen junto con las notas,
+  // con el mismo debounce, y no una letra antes.
+  const [consultaHecha, setConsultaHecha] = useState("");
   const [loading, setLoading] = useState(false);
   const [buscado, setBuscado] = useState(false);
   // Número de la última consulta lanzada (`DEF-111`). Limpiar el debounce no
@@ -163,6 +202,10 @@ export function SearchPanel() {
   const notas = useVaultStore((s) => s.notas);
   const tipos = useMemo(() => new Map(notas.map((n) => [n.id, n.tipo])), [notas]);
   const vaultId = useVaultStore((s) => s.vaultId);
+  // Los archivos que Mycelium no indexa (`FUN-S-47`): la misma lista que pinta
+  // el explorador, ya sin lo que oculta el `.mycignore`. No están en el índice
+  // de búsqueda —no son notas—, así que se buscan por nombre acá, en memoria.
+  const otros = useVaultStore((s) => s.otros);
 
   // El menú contextual del explorador, el mismo (`DEF-185`): renombrar, mover,
   // duplicar o borrar desde un resultado sin ir a buscarlo al árbol.
@@ -189,6 +232,11 @@ export function SearchPanel() {
       vs.setActiveFolder(carpeta.id);
       archivo.abrirMenu(e, archivo.carpetaMenu(carpeta));
     },
+    menuArchivo: (e, otro) => {
+      e.preventDefault();
+      archivo.abrirMenu(e, archivo.otroMenu(otro));
+    },
+    abrirArchivo: (otro) => archivo.abrirOtro(otro),
   };
 
   /**
@@ -214,7 +262,8 @@ export function SearchPanel() {
     if (!antes || archivo.renaming) return;
     const cuadro = requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
-      const atributo = antes.type === "carpeta" ? "data-carpeta-id" : "data-nota-id";
+      const atributo =
+        antes.type === "carpeta" ? "data-carpeta-id" : antes.type === "otro" ? "data-otro-ruta" : "data-nota-id";
       const fila =
         resultadosRef.current?.querySelector<HTMLElement>(`[${atributo}="${CSS.escape(antes.id)}"]`) ??
         primerControl(resultadosRef.current);
@@ -249,6 +298,7 @@ export function SearchPanel() {
       // respuesta de la consulta anterior ya no tiene dónde caer.
       consultaRef.current++;
       setResultados([]);
+      setConsultaHecha("");
       setBuscado(false);
       setLoading(false);
       return;
@@ -264,8 +314,13 @@ export function SearchPanel() {
         );
         if (consulta !== consultaRef.current) return; // ya hay una más nueva
         setResultados(data.resultados);
+        setConsultaHecha(term);
       } catch {
-        if (consulta === consultaRef.current) setResultados([]);
+        if (consulta === consultaRef.current) {
+          setResultados([]);
+          // Que falle el índice no impide buscar los archivos por su nombre.
+          setConsultaHecha(term);
+        }
       } finally {
         if (consulta === consultaRef.current) {
           setLoading(false);
@@ -275,6 +330,25 @@ export function SearchPanel() {
     }, DEBOUNCE_MS);
     return () => clearTimeout(handle);
   }, [query, vaultId, exacto, campo, firmaVault]);
+
+  // Los archivos cuyo nombre coincide (`FUN-S-47`), con las reglas del nombre
+  // de una nota (`lib/db/fts.ts`). Sin archivos con «solo el contenido» ni con
+  // filtros `clave:valor` o etiquetas: eso no lo tiene un archivo.
+  const halladosArchivos = useMemo(
+    () => buscarArchivosPorNombre(otros, consultaHecha, exacto, campo, TOPE_ARCHIVOS),
+    [otros, consultaHecha, exacto, campo],
+  );
+  const resultadosArchivo: ResultadoArchivo[] = useMemo(
+    () =>
+      halladosArchivos.archivos.map((a) => ({
+        nota_id: tabIdDeArchivo(a.ruta),
+        carpeta_id: a.carpetaId,
+        archivo: a,
+      })),
+    [halladosArchivos],
+  );
+  const restantesArchivos = halladosArchivos.total - resultadosArchivo.length;
+  const hayResultados = resultados.length > 0 || resultadosArchivo.length > 0;
 
   const restoreExplorer = () => {
     usePanelLayoutStore.getState().toggleSection("explorer");
@@ -386,11 +460,11 @@ export function SearchPanel() {
         </p>
       )}
 
-      {loading && resultados.length === 0 && (
+      {loading && !hayResultados && (
         <p className={styles.status}>Buscando…</p>
       )}
 
-      {buscado && !loading && resultados.length === 0 && (
+      {buscado && !loading && !hayResultados && (
         <p className={styles.status}>
           Sin resultados para «{query.trim()}».
           <br />
@@ -403,8 +477,10 @@ export function SearchPanel() {
       <div ref={resultadosRef} style={{ display: "contents" }} onKeyDown={alTeclaEnResultados} data-lista="button">
       {arbol ? (
         <div className={styles.results}>
+          {/* Los archivos caen en su carpeta, después de las notas de esa
+              carpeta: el agrupado conserva el orden de llegada. */}
           <Rama
-            nodo={agruparEnArbol(resultados, carpetas)}
+            nodo={agruparEnArbol<ResultadoEnArbol>([...resultados, ...resultadosArchivo], carpetas)}
             raiz
             tipos={tipos}
             onAbrir={openResult}
@@ -427,9 +503,31 @@ export function SearchPanel() {
               />
             </li>
           ))}
+          {/* En lista, los archivos van en su propia sección, después de las
+              notas: se ordenan por nombre y no por relevancia, así que
+              mezclarlos rompería el orden de las notas sin decirlo. */}
+          {resultadosArchivo.length > 0 && (
+            <li className={styles.seccion} aria-hidden>
+              Archivos
+            </li>
+          )}
+          {resultadosArchivo.map((r) => (
+            <li key={r.nota_id}>
+              <FilaArchivo
+                resultado={r}
+                ruta={folderPath(r.carpeta_id, carpetas)}
+                acciones={accionesFila}
+              />
+            </li>
+          ))}
         </ul>
       )}
       </div>
+      {restantesArchivos > 0 && (
+        <p className={styles.status}>
+          Y {restantesArchivos} {restantesArchivos === 1 ? "archivo más" : "archivos más"}. Afina la búsqueda para verlos.
+        </p>
+      )}
       {/* El menú contextual, «Mover a…» y el selector de «Importar archivos…». */}
       {archivo.capas}
     </div>
@@ -505,6 +603,66 @@ function Fila({
 }
 
 /**
+ * Un archivo que Mycelium no indexa y cuyo nombre coincide (`FUN-S-47`): una
+ * imagen, un PDF, código. Se ve como en el explorador —el mismo ícono y el
+ * nombre con su extensión— y hace lo mismo: el clic lo abre en el visor
+ * (`FUN-L-11`), el clic medio en una pestaña de fondo, y el clic derecho
+ * despliega el menú de archivo (abrir al lado, renombrar, eliminar…).
+ *
+ * No tiene fragmento: la coincidencia es siempre el nombre, que ya se ve.
+ */
+function FilaArchivo({
+  resultado,
+  ruta,
+  acciones,
+}: {
+  resultado: ResultadoArchivo;
+  ruta: string;
+  acciones: AccionesFila;
+}) {
+  const otro = resultado.archivo;
+  if (renombrando(acciones.renaming, "otro", otro.ruta)) {
+    return (
+      <div className={styles.result}>
+        <span className={styles.resultHead}>
+          <ICONO_OTRO_ARCHIVO size={13} className={styles.resultIcon} aria-hidden />
+          <RenameInput
+            renameValue={acciones.renaming?.valor ?? ""}
+            onRenameChange={acciones.cambiarRenombre}
+            onRenameCommit={acciones.commitRename}
+            onRenameCancel={() => acciones.setRenaming(null)}
+          />
+        </span>
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${styles.result} ${styles.resultArchivo}`}
+      title={otro.ruta}
+      onClick={() => acciones.abrirArchivo(otro)}
+      // Evita el auto-scroll del navegador al pulsar la rueda sobre la fila.
+      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+      onAuxClick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          useTabsStore.getState().openNoteBackground(tabIdDeArchivo(otro.ruta));
+        }
+      }}
+      onContextMenu={(e) => acciones.menuArchivo(e, otro)}
+      data-otro-ruta={otro.ruta}
+    >
+      <span className={styles.resultHead}>
+        <ICONO_OTRO_ARCHIVO size={13} className={styles.resultIcon} aria-hidden />
+        <span className={styles.resultTitle}>{otro.nombre}</span>
+      </span>
+      {ruta !== "" && <span className={styles.resultPath}>{ruta}</span>}
+    </button>
+  );
+}
+
+/**
  * Una carpeta del árbol de resultados y lo que cuelga de ella (`FUN-M-20`).
  *
  * Se dibuja **plegable y abierta**: quien busca quiere ver las coincidencias, no
@@ -528,7 +686,7 @@ function Rama({
   onAbrir,
   acciones,
 }: {
-  nodo: NodoResultados<Resultado>;
+  nodo: NodoResultados<ResultadoEnArbol>;
   raiz?: boolean;
   tipos: Map<string, NotaTipo>;
   onAbrir: (notaId: string) => void;
@@ -538,16 +696,20 @@ function Rama({
 
   const contenido = (
     <>
-      {nodo.resultados.map((r) => (
-        <Fila
-          key={r.nota_id}
-          resultado={r}
-          ruta=""
-          tipo={tipos.get(r.nota_id)}
-          onAbrir={onAbrir}
-          acciones={acciones}
-        />
-      ))}
+      {nodo.resultados.map((r) =>
+        esArchivo(r) ? (
+          <FilaArchivo key={r.nota_id} resultado={r} ruta="" acciones={acciones} />
+        ) : (
+          <Fila
+            key={r.nota_id}
+            resultado={r}
+            ruta=""
+            tipo={tipos.get(r.nota_id)}
+            onAbrir={onAbrir}
+            acciones={acciones}
+          />
+        ),
+      )}
       {nodo.hijos.map((h) => (
         <Rama key={h.id} nodo={h} tipos={tipos} onAbrir={onAbrir} acciones={acciones} />
       ))}

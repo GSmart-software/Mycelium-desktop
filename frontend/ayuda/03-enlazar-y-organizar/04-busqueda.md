@@ -17,7 +17,8 @@ frase que escribiste hace meses o todas las notas con una etiqueta o una propied
 
 1. **Ctrl+O** abre la paleta: escribe parte del nombre y **Enter** abre la nota. Si no
    existe, la última opción la crea con ese nombre. Sin escribir nada, lista las últimas
-   notas que abriste.
+   notas que abriste. En la app de escritorio también encuentra por su nombre los otros
+   archivos del vault —una imagen, un PDF— y los abre en el visor.
 2. **Ctrl+P** abre la paleta en modo comandos, con un `>` adelante: nueva nota, grafo,
    calendario, modo oscuro, configuración, ayuda y más.
 3. El ícono **Búsqueda global** del rail busca en todo el vault. Un clic en un resultado
@@ -70,6 +71,26 @@ Debajo de cada resultado va un fragmento con la coincidencia resaltada, escrito 
 los enlaces por su texto y sin las marcas del formato. Si lo que coincidió es una propiedad,
 el fragmento es esa propiedad (`familia: solanáceas`); en un lienzo, el texto de sus
 tarjetas.
+
+### Archivos que no son notas
+
+En la app de escritorio, la búsqueda global también encuentra los archivos del vault que
+no son notas —imágenes, PDF, código— **por su nombre**, con las mismas reglas que el nombre de
+una nota. Los `_`, `-`, `.` y los espacios separan palabras, así que
+`transporte_militar_v3_piso1_luz.png` aparece escribiéndolo entero o por partes, como
+`militar piso1` o `luz.png`. Su contenido no se busca.
+
+- En la lista van aparte, en la sección **Archivos**, después de las notas; agrupando por
+  carpeta, cada uno cae en la suya.
+- Un clic lo abre en el visor, el clic medio en una pestaña de fondo y el clic derecho
+  muestra su menú, como en el explorador.
+- Se muestran hasta 50; si hay más, el panel dice cuántos y basta con afinar la búsqueda.
+- No aparecen buscando en **solo el contenido**, ni cuando la búsqueda tiene un filtro
+  `clave:valor` o una etiqueta: un archivo no tiene propiedades ni etiquetas.
+- Lo que oculta el `.mycignore` tampoco aparece acá: solo los archivos que ves en el
+  explorador.
+
+### Opciones
 
 - El botón dentro del campo cambia **dónde** se busca: **nombre y contenido**, **solo el
   nombre** o **solo el contenido**.

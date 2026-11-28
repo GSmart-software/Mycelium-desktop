@@ -264,3 +264,116 @@ export function palabrasDeConsulta(raw: string): string[] {
   }
   return palabras;
 }
+
+// ── Archivos que no se indexan (`FUN-S-47`) ──────────────────────────────────
+
+/**
+ * Las palabras de un texto como las corta el tokenizador `unicode61` de
+ * `notas_fts`: plegado (`plegar`) y cortado en todo lo que no sea letra o
+ * número. Así `transporte_militar_v3.png` son las palabras `transporte`,
+ * `militar`, `v3` y `png`, igual que lo serían en el título de una nota.
+ */
+function palabrasDe(texto: string): string[] {
+  return plegar(texto)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((p) => p !== "");
+}
+
+/**
+ * ¿Aparece la frase `frase` en `palabras`, palabra tras palabra? Es lo que hace
+ * FTS5 con un término entrecomillado: `"luz.png"*` es la frase `luz png`, con el
+ * prefijo SOLO en la última palabra. `exacto` («Búsqueda exacta», sin `*`) pide
+ * también la última completa. Devuelve dónde empieza, o -1.
+ */
+function posicionDeFrase(palabras: string[], frase: string[], exacto: boolean): number {
+  const ultima = frase.length - 1;
+  for (let i = 0; i + ultima < palabras.length; i++) {
+    let ok = true;
+    for (let k = 0; k <= ultima && ok; k++) {
+      const p = palabras[i + k];
+      const q = frase[k];
+      ok = k < ultima || exacto ? p === q : p.startsWith(q);
+    }
+    if (ok) return i;
+  }
+  return -1;
+}
+
+/**
+ * Las frases que tiene que contener el nombre de un archivo para coincidir con
+ * la consulta, o `null` si la consulta no busca archivos (`FUN-S-47`):
+ *
+ * - con `campo` = «solo el contenido»: de un archivo no indexado no se lee el
+ *   contenido, así que no hay nada en qué buscar;
+ * - con un filtro `clave:valor` o una etiqueta (`tag:x`, `#x`): un archivo no
+ *   tiene propiedades ni etiquetas, así que ninguno cumpliría el filtro;
+ * - sin texto libre con alguna letra o número.
+ *
+ * Cada token de la consulta (una palabra suelta, o una frase entre comillas) es
+ * una frase, y tienen que estar TODAS (el AND implícito de la búsqueda). Los
+ * tokens se cortan con `tokensDeConsulta`, el mismo corte de las notas.
+ */
+export function frasesDeArchivo(raw: string, campo: CampoBusqueda = "ambos"): string[][] | null {
+  if (campo === "contenido") return null;
+  const { filtros, etiquetas, resto } = separarFiltrosPropiedad(raw ?? "");
+  if (filtros.length > 0 || etiquetas.length > 0) return null;
+  const frases = tokensDeConsulta(resto)
+    .map((t) => palabrasDe(t.length > 2 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t))
+    .filter((f) => f.length > 0);
+  return frases.length > 0 ? frases : null;
+}
+
+/**
+ * ¿El nombre de un archivo (con su extensión) coincide con la consulta? Con las
+ * mismas reglas que el nombre de una nota en la búsqueda (`buildFtsQuery` con
+ * `campo` = nombre): por palabras, sin tildes ni mayúsculas, con prefijo en la
+ * última palabra de cada término salvo con «Búsqueda exacta».
+ */
+export function coincideNombreArchivo(
+  nombre: string,
+  raw: string,
+  exacto = false,
+  campo: CampoBusqueda = "ambos",
+): boolean {
+  const frases = frasesDeArchivo(raw, campo);
+  if (!frases) return false;
+  const palabras = palabrasDe(nombre);
+  return frases.every((f) => posicionDeFrase(palabras, f, exacto) !== -1);
+}
+
+/**
+ * Los archivos no indexados cuyo nombre coincide con la consulta (`FUN-S-47`),
+ * ordenados como los títulos de las notas (`DEF-146`): primero los que EMPIEZAN
+ * con lo buscado, del nombre más corto al más largo; después el resto, por
+ * nombre. Devuelve los primeros `tope` y cuántos coincidieron en total, para el
+ * «y N más» del panel.
+ *
+ * Corre en el cliente, sobre la lista que el explorador ya tiene en memoria
+ * (`vaultStore.otros`): esos archivos no están en el índice SQLite a propósito
+ * (no son notas), y la lista ya viene sin lo que oculta el `.mycignore`.
+ */
+export function buscarArchivosPorNombre<T extends { nombre: string }>(
+  archivos: readonly T[],
+  raw: string,
+  exacto = false,
+  campo: CampoBusqueda = "ambos",
+  tope = 50,
+): { archivos: T[]; total: number } {
+  const frases = frasesDeArchivo(raw, campo);
+  if (!frases) return { archivos: [], total: 0 };
+  const hallados: { a: T; empieza: boolean }[] = [];
+  for (const a of archivos) {
+    const palabras = palabrasDe(a.nombre);
+    if (!frases.every((f) => posicionDeFrase(palabras, f, exacto) !== -1)) continue;
+    // «Empieza con lo buscado»: todas las palabras de la consulta, en orden,
+    // desde la primera del nombre (el `^` de `consultasDeTitulo`).
+    hallados.push({ a, empieza: posicionDeFrase(palabras, frases.flat(), exacto) === 0 });
+  }
+  hallados.sort(
+    (x, y) =>
+      Number(y.empieza) - Number(x.empieza) ||
+      (x.empieza ? x.a.nombre.length - y.a.nombre.length : 0) ||
+      x.a.nombre.localeCompare(y.a.nombre, "es"),
+  );
+  return { archivos: hallados.slice(0, Math.max(0, tope)).map((h) => h.a), total: hallados.length };
+}
