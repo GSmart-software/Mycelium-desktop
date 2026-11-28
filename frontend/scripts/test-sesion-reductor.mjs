@@ -1,0 +1,308 @@
+// El reductor de sesiones del panel de Claude (`FUN-XL-06`): cada evento del
+// protocolo se aplica a la vista de la sesión (globos, rastro, compuertas,
+// agentes, plan, consumo y la línea de actividad), sin efectos.
+//
+//   node --test scripts/test-sesion-reductor.mjs
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import ts from "typescript";
+
+const aUrl = (codigo) => `data:text/javascript,${encodeURIComponent(codigo)}`;
+
+async function fuente(ruta, mapa = {}) {
+  const texto = await readFile(fileURLToPath(new URL(ruta, import.meta.url)), "utf8");
+  let { outputText } = ts.transpileModule(texto, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  for (const [especificador, url] of Object.entries(mapa)) {
+    outputText = outputText.split(`"${especificador}"`).join(`"${url}"`);
+  }
+  return aUrl(outputText);
+}
+
+const formatoUrl = await fuente("../lib/ia/sesion/formato.ts");
+const modeloUrl = await fuente("../lib/ia/sesion/modelo.ts");
+const F = await import(formatoUrl);
+const { vistaVacia } = await import(modeloUrl);
+const R = await import(await fuente("../lib/ia/sesion/reductor.ts", { "./modelo": modeloUrl, "./formato": formatoUrl }));
+const { sesionDemo } = await import(await fuente("../lib/ia/sesion/demo.ts"));
+
+const T0 = Date.UTC(2026, 10, 28, 17, 20, 0);
+const nueva = (id = "s1") => vistaVacia(id, T0);
+const hola = (sesion = "s1", ts = T0) => ({
+  tipo: "hola", sesion, ts, protocolo: "1.0.0", servicio: "claude-code", version_adaptador: "1.0.0",
+  capacidades: ["conversacion", "herramientas", "permisos"], modelo: "Opus 4.5", titulo: "Prueba",
+});
+const aplicar = (eventos, v = nueva()) => R.reducirTodos(v, eventos);
+
+test("la sesión de demostración se reduce entera, con todo en su lugar", () => {
+  const v = aplicar(sesionDemo("s1", T0));
+  assert.equal(v.titulo, "Procesar la bandeja");
+  assert.equal(v.modelo, "Opus 4.5");
+  assert.equal(v.estado, "esperando_permiso");
+  assert.equal(v.actividad.clase, "permiso");
+  assert.equal(v.actividad.verbo, "Esperando tu permiso");
+  assert.match(v.actividad.objeto, /git commit/);
+  assert.deepEqual(v.permisosPendientes, ["perm1"]);
+  const tipos = v.elementos.map((e) => e.tipo);
+  assert.deepEqual(tipos.slice(0, 3), ["marca", "usuario", "pasos"]); // día, usuario, «Pensó»
+  assert.ok(tipos.includes("ia"));
+  assert.equal(tipos[tipos.length - 1], "permiso");
+  // Los pasos del agente no van a la conversación principal.
+  const enConversacion = v.elementos.filter((e) => e.tipo === "pasos").flatMap((e) => e.pasos);
+  assert.ok(!enConversacion.includes("a1p1"));
+  assert.ok(v.pasos.a1p1);
+  assert.equal(v.agentes.a1.estado, "terminado");
+  assert.equal(v.agentes.a1.pasos, 4);
+  assert.deepEqual(v.pasos.p3.agentes, ["a1", "a2"]);
+  // El plan, con su paso en el rastro.
+  assert.equal(v.plan.length, 3);
+  const pPlan = Object.values(v.pasos).find((p) => p.especial === "plan");
+  assert.deepEqual(pPlan.plan, { total: 3, posicion: 2, primero: true });
+  // El consumo.
+  assert.equal(v.consumo.contexto, 38);
+  // La edición, en «Cambios».
+  assert.deepEqual(R.cambiosDeSesion(v).map((c) => [c.ruta, c.agregadas, c.quitadas]), [["docs/Bugs_errores_y_defectos.md", 3, 0]]);
+});
+
+test("un evento de otra sesión no cambia nada (ni la identidad)", () => {
+  const v = aplicar([hola()]);
+  const otra = R.reducir(v, { ...hola("otra"), titulo: "Otra" });
+  assert.equal(otra, v);
+});
+
+test("paso_fin sin inicio se ignora sin romper", () => {
+  const v = aplicar([hola(), { tipo: "paso_fin", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "x", ok: true }]);
+  assert.equal(v.pasos.x, undefined);
+  assert.equal(v.elementos.length, 0);
+  assert.equal(v.estado, "quieta");
+});
+
+test("un texto en varios deltas es un solo globo que crece; la línea dice «Escribiendo»", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "mensaje_usuario", sesion: "s1", ts: T0 + 1, turno: "t1", texto: "Hola" },
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 2, turno: "t1" },
+    { tipo: "texto", sesion: "s1", ts: T0 + 3, turno: "t1", bloque: "b1", delta: "Uno, " },
+    { tipo: "texto", sesion: "s1", ts: T0 + 4, turno: "t1", bloque: "b1", delta: "dos" },
+  ]);
+  const globos = v.elementos.filter((e) => e.tipo === "ia");
+  assert.equal(globos.length, 1);
+  assert.equal(globos[0].texto, "Uno, dos");
+  assert.equal(globos[0].completo, false);
+  assert.equal(v.estado, "escribiendo");
+  assert.equal(v.actividad.clase, "escribiendo");
+  assert.equal(v.actividad.desde, T0 + 3); // desde el primer delta, no el último
+  const antes = v.elementos[0];
+  v = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 5, turno: "t1", bloque: "b1", delta: ".", fin: true });
+  assert.equal(v.elementos.find((e) => e.tipo === "ia").texto, "Uno, dos.");
+  assert.equal(v.elementos.find((e) => e.tipo === "ia").completo, true);
+  assert.equal(v.elementos[0], antes, "lo que no cambió conserva su identidad");
+  assert.equal(v.estado, "pensando");
+});
+
+test("pasos seguidos forman un rastro; un globo lo corta", () => {
+  const v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "t1", paso: "p1", herramienta: "Read", clase: "leer", objeto: "a.md" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 2, turno: "t1", paso: "p1", ok: true },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 3, turno: "t1", paso: "p2", herramienta: "Read", clase: "leer", objeto: "b.md" },
+    { tipo: "texto", sesion: "s1", ts: T0 + 4, turno: "t1", bloque: "b", delta: "Hola", fin: true },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "p3", herramienta: "Bash", clase: "ejecutar", objeto: "npm test" },
+  ]);
+  const rastros = v.elementos.filter((e) => e.tipo === "pasos");
+  assert.deepEqual(rastros.map((r) => r.pasos), [["p1", "p2"], ["p3"]]);
+  assert.equal(v.estado, "ejecutando");
+  assert.equal(v.actividad.verbo, "Ejecutando");
+  assert.equal(v.actividad.objeto, "npm test");
+  assert.equal(v.actividad.desde, T0 + 5);
+  assert.deepEqual(v.actividad.destino, { tipo: "paso", id: "p3" });
+  assert.equal(F.textoActividad(v.actividad), "Ejecutando npm test");
+});
+
+test("un permiso resuelto vuelve la línea a lo que estaba y deja la compuerta respondida", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "t1", paso: "p1", herramienta: "Bash", clase: "ejecutar", objeto: "git commit" },
+    { tipo: "permiso_pedido", sesion: "s1", ts: T0 + 2, turno: "t1", permiso: "k1", paso: "p1", pedido: { herramienta: "Bash", clase: "ejecutar", resumen: "git commit" } },
+  ]);
+  assert.equal(v.estado, "esperando_permiso");
+  assert.equal(v.actividad.tono, "aviso");
+  v = R.reducir(v, { tipo: "permiso_resuelto", sesion: "s1", ts: T0 + 3, permiso: "k1", decision: "permitir", por: "usuario" });
+  assert.deepEqual(v.permisosPendientes, []);
+  const c = v.elementos.find((e) => e.tipo === "permiso");
+  assert.equal(c.estado, "permitido");
+  assert.equal(c.por, "usuario");
+  assert.equal(v.estado, "ejecutando");
+  assert.equal(v.actividad.desde, T0 + 1);
+});
+
+test("un agente: sus eventos van a él; la línea espera a los agentes; al terminar, vuelve", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "t1", paso: "task", herramienta: "Task", clase: "agente" },
+    { tipo: "agente_inicio", sesion: "s1", ts: T0 + 2, agente: "a1", padre_paso: "task", tipo_agente: "Explore", tarea: "Buscar" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 3, turno: "t1", paso: "ap", herramienta: "Read", clase: "leer", objeto: "docs/X.md", agente: "a1" },
+    { tipo: "texto", sesion: "s1", ts: T0 + 4, turno: "t1", bloque: "b", delta: "del agente", fin: true, agente: "a1" },
+  ]);
+  assert.equal(v.elementos.filter((e) => e.tipo === "ia").length, 0, "el texto del agente no va a la sesión");
+  assert.equal(v.agentes.a1.elementos.filter((e) => e.tipo === "ia").length, 1);
+  assert.equal(v.agentes.a1.pasos, 1);
+  assert.equal(v.estado, "esperando_agentes");
+  assert.equal(v.actividad.verbo, "Esperando a 1 agente");
+  assert.equal(v.actividad.desde, T0 + 2);
+  v = R.reducir(v, { tipo: "paso_inicio", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "ap2", herramienta: "Read", clase: "leer", objeto: "docs/Y.md", agente: "a1" });
+  assert.equal(v.actividad.agente.tipo, "Explore");
+  assert.equal(F.textoActividad(v.actividad), "Esperando a 1 agente · Explore está leyendo Y");
+  v = R.reducir(v, { tipo: "agente_fin", sesion: "s1", ts: T0 + 9000, agente: "a1", ok: true, pasos: 4, duracion_ms: 9000 });
+  assert.equal(v.agentes.a1.estado, "terminado");
+  assert.equal(v.agentes.a1.actividad.verbo, "Terminó");
+  assert.equal(v.agentes.a1.elementos.at(-1).texto, "Devolvió el resultado a la sesión · 4 pasos · 9 s");
+  assert.equal(v.estado, "ejecutando", "vuelve al paso Task en curso");
+  const { trabajando, recientes } = R.agentesOrdenados(v);
+  assert.equal(trabajando.length, 0);
+  assert.equal(recientes[0].id, "a1");
+});
+
+test("un turno interrumpido deja la marca y corta lo que estaba en curso", () => {
+  const v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "t1", paso: "p1", herramienta: "Bash", clase: "ejecutar", objeto: "npm test" },
+    { tipo: "turno_fin", sesion: "s1", ts: T0 + 2000, turno: "t1", motivo: "interrumpido" },
+  ]);
+  const m = v.elementos.at(-1);
+  assert.equal(m.tipo, "marca");
+  assert.equal(m.clase, "interrumpido");
+  assert.equal(m.texto, "Interrumpido por ti");
+  assert.equal(v.pasos.p1.cortado, true);
+  assert.equal(v.estado, "quieta");
+  assert.equal(v.actividad.verbo, "Interrumpido por ti");
+});
+
+test("«Enviar ahora» hace que la marca diga para qué se interrumpió", () => {
+  const v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "t1", paso: "p1", herramienta: "Bash", clase: "ejecutar", objeto: "npm test" },
+    { tipo: "local_enviar_ahora", sesion: "s1", ts: T0 + 2 },
+    { tipo: "turno_fin", sesion: "s1", ts: T0 + 3, turno: "t1", motivo: "interrumpido" },
+  ]);
+  assert.equal(v.elementos.at(-1).clase, "interrumpido_enviar");
+  assert.equal(v.pasos.p1.paraEnviar, true);
+});
+
+test("un turno terminado deja «Turno terminado · 48 s» y la línea queda «Lista»", () => {
+  const v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "pensando", sesion: "s1", ts: T0 + 10, turno: "t1" },
+    { tipo: "turno_fin", sesion: "s1", ts: T0 + 48_000, turno: "t1", motivo: "terminado" },
+  ]);
+  assert.equal(v.elementos.at(-1).texto, "Turno terminado · 48 s");
+  const pensar = Object.values(v.pasos).find((p) => p.especial === "pensar");
+  assert.equal(pensar.estado, "ok");
+  assert.equal(v.actividad.verbo, "Lista");
+  assert.equal(v.actividad.detalle, "el último turno tardó 48 s");
+});
+
+test("consumo sin lectura: los límites vacíos no inventan nada", () => {
+  const v = aplicar([hola(), { tipo: "consumo", sesion: "s1", ts: T0 + 1, consumo: { limites: [] } }]);
+  assert.deepEqual(v.consumo, { limites: [] });
+  assert.equal(v.limite, undefined);
+  assert.equal(v.estado, "quieta");
+});
+
+test("un límite al 100 % deja el mensaje del sistema y el estado; al bajar, se levanta", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "consumo", sesion: "s1", ts: T0 + 1, consumo: { limites: [{ ventana: "cinco_horas", usado: 100, reinicia: "2026-11-28T20:00:00Z" }] } },
+  ]);
+  assert.equal(v.estado, "limite");
+  assert.equal(v.actividad.verbo, "Límite de 5 horas alcanzado");
+  assert.equal(v.actividad.hora, Date.parse("2026-11-28T20:00:00Z"));
+  assert.equal(v.elementos.at(-1).clase, "limite");
+  v = R.reducir(v, { tipo: "consumo", sesion: "s1", ts: T0 + 2, consumo: { limites: [{ ventana: "cinco_horas", usado: 3 }] } });
+  assert.equal(v.estado, "quieta");
+});
+
+test("reintento, error y espera en la terminal", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "reintento", sesion: "s1", ts: T0 + 1, intento: 2, maximo: 10, a_las: T0 + 10_000, motivo: "la API está sobrecargada" },
+  ]);
+  assert.equal(v.estado, "reintentando");
+  assert.equal(v.actividad.verbo, "Reintento 2 de 10");
+  assert.equal(v.actividad.hora, T0 + 10_000);
+  v = R.reducir(v, { tipo: "error", sesion: "s1", ts: T0 + 2, mensaje: "overloaded_error", codigo: "529" });
+  v = R.reducir(v, { tipo: "turno_fin", sesion: "s1", ts: T0 + 3, turno: "t1", motivo: "error" });
+  assert.equal(v.estado, "error");
+  assert.equal(v.actividad.verbo, "El turno falló");
+  assert.equal(v.elementos.filter((e) => e.tipo === "sistema" && e.clase === "error").length, 1);
+  v = R.reducir(v, { tipo: "mensaje_usuario", sesion: "s1", ts: T0 + 4, turno: "t2", texto: "otra vez" });
+  assert.equal(v.estado, "quieta");
+  v = R.reducir(v, { tipo: "turno_inicio", sesion: "s1", ts: T0 + 5, turno: "t2" });
+  v = R.reducir(v, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 6 });
+  assert.equal(v.estado, "esperando_terminal");
+  v = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 7, turno: "t2", bloque: "b", delta: "sigo" });
+  assert.equal(v.estado, "escribiendo");
+  assert.equal(v.elementos.find((e) => e.clase === "terminal").resuelto, true);
+});
+
+test("un aviso sin interrumpir: visto, o «no lo vio» si el turno terminó antes", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "local_aviso", sesion: "s1", ts: T0 + 1, aviso: "av1", texto: "el archivo está en X" },
+  ]);
+  assert.equal(v.pasos["aviso:av1"].aviso.estado, "pendiente");
+  const visto = R.reducir(v, { tipo: "aviso_visto", sesion: "s1", ts: T0 + 2, aviso: "av1" });
+  assert.equal(visto.pasos["aviso:av1"].aviso.estado, "visto");
+  v = R.reducir(v, { tipo: "turno_fin", sesion: "s1", ts: T0 + 3, turno: "t1", motivo: "terminado" });
+  assert.equal(v.pasos["aviso:av1"].aviso.estado, "no_visto");
+});
+
+test("cambiar el modelo deja la marca; la sesión que termina queda «Terminada»", () => {
+  let v = aplicar([hola(), { tipo: "modelo", sesion: "s1", ts: T0 + 1, modelo: "Sonnet 4.5" }]);
+  assert.equal(v.elementos.at(-1).texto, "Modelo cambiado a Sonnet 4.5 · /model");
+  v = R.reducir(v, { tipo: "chau", sesion: "s1", ts: T0 + 2 });
+  assert.equal(v.estado, "terminada");
+  assert.equal(v.elementos.at(-1).clase, "terminada");
+});
+
+test("un evento desconocido (de un adaptador más nuevo) se ignora", () => {
+  const v = aplicar([hola()]);
+  const w = R.reducir(v, { tipo: "algo_nuevo", sesion: "s1", ts: T0 + 9 });
+  assert.equal(w.elementos, v.elementos);
+  assert.equal(w.estado, "quieta");
+});
+
+test("la vista de un subagente reduce su transcripción como una sesión", () => {
+  const sesion = aplicar(sesionDemo("s1", T0));
+  const trans = [
+    { tipo: "mensaje_usuario", sesion: "s1", ts: T0, turno: "x", texto: "Busca DEF-189" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "x", paso: "q1", herramienta: "Grep", clase: "buscar", objeto: "DEF-189", agente: "a1" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 2, turno: "x", paso: "q1", ok: true, agente: "a1" },
+  ];
+  const va = R.vistaDeAgente(sesion, "a1", trans);
+  assert.deepEqual(va.elementos.map((e) => e.tipo), ["marca", "usuario", "pasos"]);
+  // Sin transcripción, la conversación en vivo.
+  const vivo = R.vistaDeAgente(sesion, "a1", []);
+  assert.ok(vivo.elementos.length > 0);
+});
+
+test("formatos: duraciones y frases", () => {
+  assert.equal(F.duracion(400), "0,4 s");
+  assert.equal(F.duracion(14_000), "14 s");
+  assert.equal(F.duracion(72_000), "1 min 12 s");
+  assert.equal(F.esNotaDelVault("docs/Bandeja de entrada.md"), true);
+  assert.equal(F.esNotaDelVault("C:/x/y.md"), false);
+  assert.equal(F.esNotaDelVault("npm test"), false);
+  assert.equal(F.tituloDeRuta("docs/Bandeja de entrada.md"), "Bandeja de entrada");
+});
