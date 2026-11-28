@@ -35,6 +35,7 @@
 //! a Claude: la sesión termina solo con `claude_sesion_terminar`. Al morir el
 //! proceso, la consola recibe `terminal-salida` como cualquier otra.
 
+mod arbol;
 pub mod canal;
 mod lanzar;
 pub mod proyectos;
@@ -85,6 +86,8 @@ struct Viva {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Todo lo que Claude Code lanzó: muere con la sesión (ver `arbol.rs`).
+    arbol: Option<arbol::Arbol>,
     compartido: Arc<Mutex<Compartido>>,
 }
 
@@ -363,6 +366,7 @@ pub async fn claude_sesion_crear(
         }
     };
     let killer = child.clone_killer();
+    let arbol = child.process_id().and_then(arbol::Arbol::de);
     let etiqueta = ventana.label().to_string();
     let compartido = Arc::new(Mutex::new(Compartido { receptor: etiqueta.clone(), cruda: None, historial: String::new() }));
 
@@ -381,7 +385,7 @@ pub async fn claude_sesion_crear(
 
     bloquear(&estado.0.vivas).insert(
         id.clone(),
-        Viva { ventana: etiqueta, master, writer, killer, compartido: compartido.clone() },
+        Viva { ventana: etiqueta, master, writer, killer, arbol, compartido: compartido.clone() },
     );
 
     // Hilo lector: guarda la salida y, con la terminal cruda adjunta, la emite.
@@ -521,6 +525,9 @@ pub fn claude_ordenar(ventana: tauri::Window, state: tauri::State<'_, PanelState
 #[tauri::command]
 pub fn claude_sesion_terminar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<(), String> {
     let r = con_permiso(&state, ventana.label(), &sesion, |v| {
+        if let Some(a) = &v.arbol {
+            a.matar();
+        }
         v.killer.kill().map_err(|e| format!("No se pudo terminar la sesión: {e}"))
     });
     if r.is_ok() {
@@ -761,6 +768,9 @@ pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
         if v.ventana == etiqueta {
             if let Some(canal) = &canal {
                 canal.quitar(id);
+            }
+            if let Some(a) = &v.arbol {
+                a.matar();
             }
             let _ = v.killer.kill();
         } else if c.receptor == etiqueta {

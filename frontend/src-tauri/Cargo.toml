@@ -134,6 +134,8 @@ windows = { version = "0.61", features = [
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_System_Threading",
+  # El árbol de procesos de una sesión del panel de Claude (src/panel_claude/arbol.rs).
+  "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
