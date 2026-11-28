@@ -20,6 +20,7 @@ import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { Hilo, type AccionesHilo } from "./Hilo";
 import { LineaActividad } from "./LineaActividad";
+import { FranjaMods } from "@/components/claude/mods/FranjaMods";
 import { Tareas } from "./Tareas";
 import { Cola } from "./Cola";
 import { Compositor } from "./Compositor";
@@ -198,6 +199,7 @@ export default function Conversacion({
           {terminada && vista.cola.length > 0 && (
             <Cola sesion={sesion} cola={vista.cola} puedeAvisar={false} conPermiso={false} />
           )}
+          {!terminada && <FranjaMods sesion={sesion} />}
           {!terminada && (
             <LineaActividad
               actividad={vista.actividad}

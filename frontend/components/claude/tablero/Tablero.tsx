@@ -11,7 +11,7 @@
  */
 import { FileOutput, Flag, Leaf, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { abrirNota } from "@/lib/comandos/navegar";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { Anotacion, Decision, Fijado, Propuesta } from "@/lib/ia/sesion/tablero";
@@ -35,12 +35,14 @@ export type PropsTablero = {
   /** Mostrado como cajón (< 900px): con su ×. */
   cajon?: boolean;
   onCerrar?: () => void;
+  /** En lugar del título «Tablero»: el selector Tablero · Mods (`components/claude/mods`). */
+  selector?: ReactNode;
 };
 
 const vivo = <T extends { descartado?: number }>(x: T) => x.descartado === undefined;
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
-export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar }: PropsTablero) {
+export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, selector }: PropsTablero) {
   const tablero = useTablero((s) => s.tableros[sesion]);
   const cargar = useTablero((s) => s.cargar);
   const vault = useTablero((s) => s.vault);
@@ -119,7 +121,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar }: 
   return (
     <aside className={cx(styles.tablero, cajon && styles.cajon)} aria-label="Tablero" data-sesion={sesion}>
       <div className={styles.cab}>
-        <h2>Tablero</h2>
+        {selector ?? <h2>Tablero</h2>}
         {nuevos > 0 && <span className={styles.nuevos}>{textoNuevos}</span>}
         <button
           type="button"
