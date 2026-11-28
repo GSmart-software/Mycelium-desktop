@@ -28,6 +28,11 @@ export type MenuItem = {
    * es un `menuitem` común.
    */
   marcado?: boolean;
+  /**
+   * Un título de grupo, sin acción ni foco («Claude · Procesar la bandeja»,
+   * `FUN-XL-06`): nombra las entradas que siguen.
+   */
+  encabezado?: boolean;
   onClick?: () => void;
 };
 
@@ -170,7 +175,16 @@ export function ContextMenu({
       onKeyDown={onKeyDown}
     >
       {items.map((item) =>
-        item.submenu ? (
+        item.encabezado ? (
+          <div
+            key={item.label}
+            role="presentation"
+            title={item.title}
+            className={`${styles.encabezado} ${item.separadorAntes ? styles.conSeparador : ""}`}
+          >
+            {item.label}
+          </div>
+        ) : item.submenu ? (
           <div
             key={item.label}
             className={styles.itemWrap}

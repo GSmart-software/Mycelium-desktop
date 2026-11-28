@@ -18,10 +18,24 @@ type Estado = {
   aplicar: (sesion: IdSesion, eventos: EventoSesion[]) => void;
   /** Quita la vista de memoria (no termina el proceso). */
   olvidar: (sesion: IdSesion) => void;
+  /**
+   * Notas adjuntas al compositor de cada sesión, todavía sin enviar (rutas del
+   * vault). Agregado por la rama del tablero para «Mencionar en el mensaje» del
+   * explorador; el compositor las muestra como chips y las vacía al enviar.
+   */
+  adjuntos: Record<IdSesion, string[]>;
+  /** Deja una nota adjunta en el compositor de la sesión (sin repetir). */
+  adjuntar: (sesion: IdSesion, ruta: string) => void;
 };
 
 export const usePanelClaude = create<Estado>()((set) => ({
   sesiones: {},
+  adjuntos: {},
+  adjuntar: (sesion, ruta) =>
+    set((s) => {
+      const previos = s.adjuntos[sesion] ?? [];
+      return previos.includes(ruta) ? s : { adjuntos: { ...s.adjuntos, [sesion]: [...previos, ruta] } };
+    }),
   aplicar: (sesion, eventos) =>
     set((s) => {
       let v = s.sesiones[sesion] ?? vistaVacia(sesion, Date.now());

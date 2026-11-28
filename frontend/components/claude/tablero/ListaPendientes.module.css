@@ -1,0 +1,211 @@
+/* Los pendientes del vault en Tareas (`FUN-XL-06`, spec § 4.10): casillas, en el
+   color de enlace («del vault»), distintas de la hifa del plan de Claude. */
+
+.pend {
+  --pd-tenue: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--mic-text-primary);
+}
+
+.pend h3 {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.pend h3 small {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--pd-tenue);
+}
+
+.tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--mic-enlace);
+  border: 1px solid color-mix(in srgb, var(--mic-enlace) 45%, transparent);
+}
+
+.exp {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--pd-tenue);
+  line-height: 1.4;
+}
+
+.angosto .exp {
+  display: none;
+}
+
+.lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.it {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  line-height: 1.4;
+  animation: entrar 180ms ease-out;
+}
+
+.it:hover {
+  background: var(--mic-bg-hover);
+}
+
+.nuevo {
+  background: color-mix(in srgb, var(--mic-glow) 7%, transparent);
+  box-shadow: inset 2px 0 0 var(--mic-glow);
+}
+
+.casilla {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 3px;
+  border: 1.5px solid color-mix(in srgb, var(--mic-text-muted) 80%, transparent);
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--mic-enlace);
+}
+
+.casilla svg {
+  width: 11px;
+  height: 11px;
+}
+
+.casilla:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
+}
+
+.tx {
+  min-width: 0;
+  flex: 1;
+  padding-right: 20px;
+  word-break: break-word;
+}
+
+.por {
+  display: block;
+  font-size: 11px;
+  color: var(--pd-tenue);
+}
+
+.porTu {
+  color: var(--mic-enlace);
+  font-weight: 600;
+}
+
+.porIa {
+  color: var(--mic-glow-texto);
+  font-weight: 600;
+}
+
+.nv {
+  color: var(--mic-glow-texto);
+  font-weight: 600;
+}
+
+.hecha {
+  color: var(--pd-tenue);
+}
+
+.hecha .t {
+  text-decoration: line-through;
+}
+
+.quitar {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: var(--pd-tenue);
+  opacity: 0;
+}
+
+.it:hover .quitar,
+.it:focus-within .quitar {
+  opacity: 1;
+}
+
+.quitar:hover {
+  background: var(--mic-bg-hover);
+  color: var(--mic-text-primary);
+}
+
+.fila {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.fila input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 12.5px;
+  background: var(--mic-bg-canvas);
+  color: var(--mic-text-primary);
+  border: 1px solid var(--mic-border);
+  border-radius: 8px;
+  padding: 3px 8px;
+}
+
+.fila input::placeholder {
+  color: var(--pd-tenue);
+}
+
+.agregar {
+  flex: none;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--mic-enlace);
+  border: 1px solid color-mix(in srgb, var(--mic-enlace) 40%, transparent);
+}
+
+.agregar:hover:not(:disabled) {
+  background: var(--mic-bg-hover);
+}
+
+.agregar:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@keyframes entrar {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .it {
+    animation: none;
+  }
+}
