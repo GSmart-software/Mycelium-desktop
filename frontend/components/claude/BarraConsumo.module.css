@@ -1,0 +1,119 @@
+/* La barra de consumo de la pestaña de Claude (`FUN-XL-06`, spec § 6). Va
+   dentro de `.cc`, que declara las `--mic-claude-*` y el contenedor `cc`. */
+
+.consumo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--mic-bg-surface);
+  border-top: 1px solid var(--mic-border);
+  font-size: 12px;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.grupo {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.med {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  min-width: 0;
+}
+.med:hover {
+  background: var(--mic-bg-hover);
+}
+.med b {
+  font-weight: 600;
+  color: var(--mic-text-primary);
+}
+.barra {
+  width: 38px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--mic-claude-tinta-suave);
+  overflow: hidden;
+  flex: none;
+}
+.barra i {
+  display: block;
+  height: 100%;
+  background: var(--mic-claude-hifa);
+  border-radius: 999px;
+}
+.med[data-nivel="alto"] b,
+.med[data-nivel="alto"] .rs {
+  color: var(--mic-claude-aviso-texto);
+}
+.med[data-nivel="alto"] .barra i {
+  background: var(--mic-callout-warning-border);
+}
+.med[data-nivel="tope"] b,
+.med[data-nivel="tope"] .rs {
+  color: var(--mic-claude-error-texto);
+}
+.med[data-nivel="tope"] .barra i {
+  background: var(--mic-callout-error-border);
+}
+.med[data-nivel="sin"] .barra {
+  background: repeating-linear-gradient(90deg, var(--mic-claude-tinta-suave) 0 3px, transparent 3px 6px);
+}
+.sepv {
+  width: 1px;
+  height: 14px;
+  background: var(--mic-border);
+  margin: 0 4px;
+  flex: none;
+}
+.der {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+.rs {
+  color: var(--mic-claude-tenue);
+}
+.rsC {
+  display: none;
+}
+
+/* < 900px: «se reinicia a las 17:00» pasa a «↻ 17:00» y los tokens se
+   esconden (siguen en el `title` del costo). */
+@container cc (max-width: 899px) {
+  .tok {
+    display: none;
+  }
+  .rsL {
+    display: none;
+  }
+  .rsC {
+    display: inline;
+  }
+  .barra {
+    width: 28px;
+  }
+}
+/* < 680px: los tres porcentajes (y la hora de vuelta si un límite se alcanzó). */
+@container cc (max-width: 679px) {
+  .der,
+  .barra,
+  .rsC {
+    display: none;
+  }
+  .rsC[data-tope] {
+    display: inline;
+  }
+  .med {
+    padding: 0 5px;
+  }
+}

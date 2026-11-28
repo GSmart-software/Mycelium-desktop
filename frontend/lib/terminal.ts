@@ -48,6 +48,8 @@ const instancias = new Map<string, Instancia>();
 const nuevasEstaCorrida = new Set<string>();
 /** Abiertas por el usuario en esta corrida (creadas o reabiertas desde el panel). */
 const tocadasEstaCorrida = new Set<string>();
+/** PTY ajenos abiertos como consola en esta corrida (`adjuntarConsolaExterna`). */
+const externasEstaCorrida = new Set<string>();
 let infraLista = false;
 
 /** ¿El PTY de esta consola está corriendo en esta corrida? */
@@ -305,6 +307,14 @@ export async function abrirPty(termId: string): Promise<void> {
   const { sesiones, prefs } = useTerminalStore.getState();
   const sesion = sesiones[termId];
 
+  // La terminal cruda de una sesión de Claude (`FUN-XL-06`): el PTY ya corre,
+  // lo lanzó Rust; la consola solo lo muestra. De otra corrida no queda nada.
+  if (externasEstaCorrida.has(termId)) return;
+  if (sesion?.externa) {
+    inst.term.write("\x1b[2mLa terminal cruda de una sesión de Claude no sobrevive al reinicio de Mycelium.\x1b[0m\r\n");
+    return;
+  }
+
   // Historial de la sesión anterior (restauración, CA6) antes de la shell nueva.
   if (!nuevasEstaCorrida.has(termId) && prefs.restaurarScrollback && sesion?.scrollback) {
     inst.term.write(sesion.scrollback);
@@ -396,7 +406,11 @@ export function abrirConsola(termId: string): string {
  */
 export function finalizarConsola(termId: string) {
   ocultarPestanas(termId);
-  void invoke("terminal_cerrar", { id: termId }).catch(() => {});
+  // La terminal cruda de Claude no es de la consola: finalizarla solo la quita
+  // de la lista; la sesión sigue (se termina desde su pestaña).
+  const externa = useTerminalStore.getState().sesiones[termId]?.externa === true;
+  if (!externa) void invoke("terminal_cerrar", { id: termId }).catch(() => {});
+  externasEstaCorrida.delete(termId);
   const inst = instancias.get(termId);
   if (inst) {
     inst.term.dispose();
@@ -447,6 +461,21 @@ export function soltarConsolasDeVault() {
   instancias.clear();
   nuevasEstaCorrida.clear();
   tocadasEstaCorrida.clear();
+}
+
+/**
+ * Abre como consola un PTY que ya corre y que no lanzó la consola: la terminal
+ * cruda de una sesión de Claude (`FUN-XL-06`, «Ver la terminal cruda»). Lo que
+ * se escriba ahí llega a la sesión. Devuelve el id de la pestaña.
+ */
+export function adjuntarConsolaExterna(termId: string, titulo: string): string {
+  externasEstaCorrida.add(termId);
+  const store = useTerminalStore.getState();
+  if (!store.sesiones[termId]) store.registrar(termId, { shellId: null, cwd: null });
+  useTerminalStore.setState((s) => ({
+    sesiones: { ...s.sesiones, [termId]: { ...s.sesiones[termId], titulo, externa: true } },
+  }));
+  return abrirConsola(termId);
 }
 
 /** Cierra las pestañas de una consola SIN finalizarla (ocultar). */

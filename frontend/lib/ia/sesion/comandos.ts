@@ -56,4 +56,12 @@ export const panelClaude = {
   /** Escribe texto crudo en el PTY (para responder lo que espera en la terminal). */
   escribirCrudo: (sesion: IdSesion, datos: string) => invoke<void>("claude_escribir_crudo", { sesion, datos }),
   renombrar: (sesion: IdSesion, titulo: string) => invoke<void>("claude_renombrar", { sesion, titulo }),
+  /**
+   * La ventana que llama pasa a ser la dueña de la sesión: desde ahora los
+   * eventos (`EVENTO_TAURI`, `EVENTO_TAURI_FIN`) le llegan a ella. Lo usa
+   * «Desprender» (spec § 3.1): la ventana propia la adopta al abrirse y la
+   * ventana de Mycelium la recupera con «Traerla aquí». (Agregado por el
+   * cascarón; lo implementa la rama de Rust.)
+   */
+  adoptar: (sesion: IdSesion) => invoke<void>("claude_sesion_adoptar", { sesion }),
 };
