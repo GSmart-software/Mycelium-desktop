@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { EventoSesion, IdSesion, OrdenSesion } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { reducir, reducirMods, type EventoReductor } from "@/lib/ia/sesion/reductor";
+import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/reductor";
 import { EVENTO_TAURI, EVENTO_TAURI_FIN } from "@/lib/ia/sesion/canal";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
@@ -299,13 +299,14 @@ export const usePanelClaude = create<Estado>()((set, get) => {
         });
       }
       const resto = deMods.length ? eventos.filter((e) => e.tipo !== "ui_mod") : eventos;
-      if (resto.length) cambiarVista(sesion, (v) => resto.reduce<VistaSesion>((x, e) => reducir(x, e), v));
+      // El lote entero en una pasada: una sola vista nueva, no una por evento.
+      if (resto.length) cambiarVista(sesion, (v) => reducirTodos(v, resto));
       // Un adaptador que vuelve a saludar (retomar) no sabe que alguien miraba.
       if (miranMods.get(sesion)?.size && resto.some((e) => e.tipo === "hola")) {
         void ordenar(sesion, { orden: "mods_suscribir", id: nuevoId(), activo: true });
       }
     },
-    aplicarLocal: (sesion, eventos) => cambiarVista(sesion, (v) => eventos.reduce<VistaSesion>((x, e) => reducir(x, e), v)),
+    aplicarLocal: (sesion, eventos) => cambiarVista(sesion, (v) => reducirTodos(v, eventos)),
     olvidar: (sesion) => {
       saliendo.delete(sesion);
       set((s) => {
@@ -320,8 +321,8 @@ export const usePanelClaude = create<Estado>()((set, get) => {
     redibujar: async (sesion) => {
       const eventos = await panelClaude.registro(sesion);
       set((s) => {
-        let v = vistaNueva(sesion);
-        for (const e of eventos) v = reducir(v, e);
+        // Redibujar es lineal: los eventos se aplican sobre un borrador y sale una sola vista.
+        const v = reducirTodos(vistaNueva(sesion), eventos);
         return { sesiones: { ...s.sesiones, [sesion]: v } };
       });
       despuesDeCambiar(sesion);
@@ -329,8 +330,7 @@ export const usePanelClaude = create<Estado>()((set, get) => {
 
     cargarDemo: (sesion) => {
       set((s) => {
-        let v = { ...vistaVacia(sesion, Date.now()), cola: [] as MensajeEnCola[] };
-        for (const e of sesionDemo(sesion)) v = reducir(v, e);
+        const v = reducirTodos({ ...vistaVacia(sesion, Date.now()), cola: [] as MensajeEnCola[] }, sesionDemo(sesion));
         return { sesiones: { ...s.sesiones, [sesion]: v }, demos: { ...s.demos, [sesion]: true } };
       });
     },
