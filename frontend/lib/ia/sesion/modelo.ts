@@ -58,16 +58,75 @@ export type Paso = {
   /** Subagentes lanzados por este paso. */
   agentes?: IdAgente[];
   agente?: IdAgente;
+  /**
+   * Un paso que no es una herramienta, sino algo que Mycelium arma con los
+   * eventos: el razonamiento («Pensó · 4 s»), un reintento, el plan
+   * («Armó el plan · 3 pasos») o un aviso de la cola («Le avisaste…»).
+   */
+  especial?: EspecialPaso;
+  /** El texto de un paso especial: el motivo de un reintento, lo que se avisó. */
+  texto?: string;
+  /** Para el paso del plan: su tamaño y en qué ítem va (el en curso, o los hechos). */
+  plan?: { total: number; posicion: number; primero: boolean };
+  /** Se cortó por una interrupción (el turno terminó con el paso en curso). */
+  cortado?: boolean;
+  /** Para «Enviar ahora»: se cortó para atender el mensaje del usuario (§ 4.9). */
+  paraEnviar?: boolean;
+  /** Un aviso sin interrumpir: si Claude ya lo vio, o si terminó antes de verlo. */
+  aviso?: { id: string; estado: "pendiente" | "visto" | "no_visto" };
 };
+
+/** Lo que no es una herramienta pero va en el rastro (ver `Paso.especial`). */
+export type EspecialPaso = "pensar" | "reintento" | "plan" | "aviso";
+
+/** De qué es una marca centrada: decide cómo la arma la interfaz (con la hora local). */
+export type ClaseMarca =
+  | "dia" // «Hoy · 14:20»: `texto` es la fecha local `AAAA-MM-DD`
+  | "fin" // «Turno terminado · 48 s»
+  | "interrumpido" // «Interrumpido por ti · 14:23»
+  | "interrumpido_enviar" // «Interrumpido para enviar tu mensaje · 14:22:40»
+  | "modelo" // «Modelo cambiado a Sonnet 4.5 · /model»
+  | "encargo" // «Subagente · encargado a las 14:22:14»
+  | "devolvio"; // «Devolvió el resultado a la sesión · 14:20:52 · 4 pasos · 9 s»
+
+/** De qué es un mensaje del sistema (§ 7). */
+export type ClaseSistema = "error" | "limite" | "terminal" | "terminada" | "info";
 
 /** Lo que aparece en la conversación, en orden. */
 export type Elemento =
-  | { tipo: "marca"; id: string; texto: string; ts: number } // «Hoy · 14:20», «Turno terminado · 48 s», «Interrumpido por ti»
+  | { tipo: "marca"; id: string; texto: string; ts: number; clase?: ClaseMarca } // «Hoy · 14:20», «Turno terminado · 48 s», «Interrumpido por ti»
   | { tipo: "usuario"; id: string; turno: IdTurno; texto: string; adjuntos: string[]; ts: number }
   | { tipo: "ia"; id: string; turno: IdTurno; texto: string; completo: boolean; ts: number; agente?: IdAgente }
   | { tipo: "pasos"; id: string; turno: IdTurno; pasos: IdPaso[] } // un rastro: pasos seguidos entre dos globos
-  | { tipo: "permiso"; id: IdPermiso; turno: IdTurno; pedido: PedidoPermiso; estado: "pendiente" | "permitido" | "negado"; ts: number }
-  | { tipo: "sistema"; id: string; nivel: "info" | "aviso" | "error"; texto: string; ts: number };
+  | {
+      tipo: "permiso";
+      id: IdPermiso;
+      turno: IdTurno;
+      pedido: PedidoPermiso;
+      estado: "pendiente" | "permitido" | "negado";
+      ts: number;
+      /** El paso que espera el permiso, si el adaptador lo dice. */
+      paso?: IdPaso;
+      /** El subagente que lo pidió (la compuerta va igual en la conversación de la sesión). */
+      agente?: IdAgente;
+      /** Quién lo resolvió y cuándo. */
+      por?: "usuario" | "regla" | "terminal";
+      resuelto?: number;
+    }
+  | {
+      tipo: "sistema";
+      id: string;
+      nivel: "info" | "aviso" | "error";
+      texto: string;
+      ts: number;
+      clase?: ClaseSistema;
+      /** El detalle técnico (plegado): el código de un error. */
+      detalle?: string;
+      /** Hora de vuelta de un límite (ISO 8601). */
+      vuelve?: string;
+      /** Ya no pide nada (la espera en la terminal se resolvió). */
+      resuelto?: boolean;
+    };
 
 /** La línea de actividad (spec § 4.3): el presente, armado con eventos. */
 export type Actividad = {
@@ -80,7 +139,33 @@ export type Actividad = {
   tono: "normal" | "aviso" | "error" | "quieta";
   /** A qué lleva un clic: un paso, la compuerta o la mitad de subagentes. */
   destino?: { tipo: "paso"; id: IdPaso } | { tipo: "permiso"; id: IdPermiso } | { tipo: "agentes" };
+  /** Qué situación es (decide cómo se dibuja el objeto y la hora). */
+  clase?: ClaseActividad;
+  /** La clase del paso en curso: el objeto es un `[[enlace]]`, un comando… */
+  clasePaso?: ClasePaso;
+  /** Una hora que no es «desde»: la del próximo reintento, la de vuelta de un límite. */
+  hora?: number;
+  /** Con subagentes: el que se movió último y qué hace («Explore está leyendo …»). */
+  agente?: { tipo: string; verbo: string; objeto?: string; clasePaso?: ClasePaso };
+  /** En la vista de un subagente: cuántos pasos lleva. */
+  pasos?: number;
 };
+
+export type ClaseActividad =
+  | "conectando"
+  | "quieta"
+  | "interrumpido"
+  | "pensando"
+  | "escribiendo"
+  | "paso"
+  | "agentes"
+  | "permiso"
+  | "terminal"
+  | "reintento"
+  | "error"
+  | "limite"
+  | "terminada"
+  | "terminado"; // un subagente que ya devolvió su resultado
 
 export type VistaAgente = {
   id: IdAgente;
@@ -94,9 +179,21 @@ export type VistaAgente = {
   actividad?: Actividad;
   padrePaso?: IdPaso;
   transcripcion?: string;
+  /** Su conversación en vivo (los eventos con `agente`), para verlo sin transcripción. */
+  elementos?: Elemento[];
+  duracionMs?: number;
+  /** El turno en que lo lanzaron (para «recientes son los de los dos últimos turnos»). */
+  turno?: IdTurno;
 };
 
-export type MensajeEnCola = { id: string; texto: string; adjuntos: string[]; creado: number };
+export type MensajeEnCola = {
+  id: string;
+  texto: string;
+  adjuntos: string[];
+  creado: number;
+  /** La sesión terminó o falló con el mensaje todavía en cola (§ 4.9). */
+  noEnviado?: boolean;
+};
 
 export type VistaSesion = {
   id: IdSesion;
@@ -122,6 +219,27 @@ export type VistaSesion = {
   ultimoTurnoMs?: number;
   creada: number;
   actualizada: number;
+
+  // ── Agregados por la conversación (opcionales; los escribe el reductor) ──
+  /** Llegó `hola`: hay adaptador. */
+  conectada?: boolean;
+  turnoInicio?: number;
+  ultimoTurnoFin?: number;
+  /** Última vez que algo avanzó dentro del turno: el «desde» de «Pensando». */
+  ultimoAvance?: number;
+  /** La fecha local (`AAAA-MM-DD`) de la última marca de día. */
+  ultimoDia?: string;
+  /** El turno terminó interrumpido (hasta el próximo mensaje). */
+  interrumpido?: number;
+  esperaTerminal?: { desde: number; detalle?: string };
+  reintento?: { intento: number; maximo?: number; aLas?: number; motivo?: string; desde: number; paso: IdPaso };
+  error?: { mensaje: string; codigo?: string; ts: number };
+  limite?: { ventana: string; vuelve?: string; ts: number };
+  terminada?: number;
+  /** «Enviar ahora» pidió cortar el turno: la marca dice por qué (§ 4.9). */
+  paraEnviar?: boolean;
+  /** Turnos en orden de llegada (para los subagentes recientes). */
+  turnos?: IdTurno[];
 };
 
 /** Una `VistaSesion` nueva, antes de cualquier evento. */

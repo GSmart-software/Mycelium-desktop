@@ -1,50 +1,449 @@
 import { create } from "zustand";
-import type { EventoSesion, IdSesion } from "@/lib/ia/sesion/protocolo";
-import { vistaVacia, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { reducir } from "@/lib/ia/sesion/reductor";
+import type { EventoSesion, IdSesion, OrdenSesion } from "@/lib/ia/sesion/protocolo";
+import { vistaVacia, type MensajeEnCola, type VistaSesion } from "@/lib/ia/sesion/modelo";
+import { reducir, type EventoReductor } from "@/lib/ia/sesion/reductor";
+import { EVENTO_TAURI, EVENTO_TAURI_FIN } from "@/lib/ia/sesion/canal";
+import { panelClaude } from "@/lib/ia/sesion/comandos";
+import { sesionDemo } from "@/lib/ia/sesion/demo";
+import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
 
 /**
  * Las sesiones de IA del panel de Claude (`FUN-XL-06`): una `VistaSesion` por
  * sesión, alimentada por los eventos del protocolo.
  *
- * ESQUELETO del contrato. Lo completa la rama de la conversación: escucha del
- * evento Tauri (`canal.ts`), redibujado desde el registro, cola, órdenes. Las
- * firmas de abajo son el contrato con el cascarón de la pestaña y el tablero:
- * se pueden AGREGAR cosas, no cambiar las que están.
+ * Además de las vistas, guarda lo que es **de Mycelium** y no del adaptador:
+ *
+ * - **El borrador** del compositor de cada sesión (texto y notas adjuntas), así
+ *   «Mencionar en el mensaje» del explorador puede sumarle una nota aunque la
+ *   pestaña no esté a la vista, y el texto sobrevive a cambiar de sesión.
+ * - **La cola** (spec § 4.9). Claude Code solo acepta un pedido con la sesión
+ *   quieta; la cola es de Mycelium y decide qué sale y cuándo: el primero sale
+ *   **solo** cuando la sesión queda quieta. Se guarda por sesión en
+ *   `localStorage` (sobrevive a cerrar la pestaña y a reiniciar la app; las
+ *   sesiones son uuid, así que no chocan entre vaults).
+ * - **Tareas abierto o cerrado** (§ 4.10), que Mycelium recuerda.
+ *
+ * Las órdenes al adaptador van por `panelClaude.ordenar`. Las sesiones de
+ * **demostración** (`cargarDemo`) no tienen proceso: sus órdenes se simulan con
+ * eventos, para desarrollar la pestaña sin Claude Code y para la ayuda.
+ *
+ * Las firmas `sesiones`, `aplicar` y `olvidar` son el contrato con el cascarón
+ * y el tablero: se pueden AGREGAR cosas, no cambiar las que están.
  */
+
+export type BorradorClaude = { texto: string; adjuntos: string[] };
+
+export type ResultadoEnvio = "enviado" | "en_cola" | "no";
+
 type Estado = {
   sesiones: Record<IdSesion, VistaSesion>;
   /** Aplica eventos (en orden) a su sesión, creándola si hace falta. */
   aplicar: (sesion: IdSesion, eventos: EventoSesion[]) => void;
   /** Quita la vista de memoria (no termina el proceso). */
   olvidar: (sesion: IdSesion) => void;
-  /**
-   * Notas adjuntas al compositor de cada sesión, todavía sin enviar (rutas del
-   * vault). Agregado por la rama del tablero para «Mencionar en el mensaje» del
-   * explorador; el compositor las muestra como chips y las vacía al enviar.
-   */
-  adjuntos: Record<IdSesion, string[]>;
-  /** Deja una nota adjunta en el compositor de la sesión (sin repetir). */
+
+  // ── Agregado por la conversación ──
+  borradores: Record<IdSesion, BorradorClaude>;
+  /** Sesiones de demostración: sus órdenes se simulan. */
+  demos: Record<IdSesion, true>;
+  /** El último error al mandar una orden, por sesión (se muestra al pie del compositor). */
+  errores: Record<IdSesion, string | undefined>;
+  /** Tareas (plan + pendientes) desplegado sobre la línea de actividad. */
+  tareasAbiertas: boolean;
+
+  /** Aplica también eventos locales de la pestaña (avisos, «Enviar ahora»). */
+  aplicarLocal: (sesion: IdSesion, eventos: EventoReductor[]) => void;
+  /** Vuelve a dibujar una sesión desde su registro de eventos (al reabrir la pestaña). */
+  redibujar: (sesion: IdSesion) => Promise<void>;
+  /** Carga la sesión de demostración (`demo.ts`) con este id. */
+  cargarDemo: (sesion: IdSesion) => void;
+
+  fijarBorrador: (sesion: IdSesion, parcial: Partial<BorradorClaude>) => void;
+  /** Suma una nota (ruta relativa al vault) como chip del borrador: arrastrar, `@`, «Mencionar en el mensaje». */
   adjuntar: (sesion: IdSesion, ruta: string) => void;
+  quitarAdjunto: (sesion: IdSesion, ruta: string) => void;
+
+  /** Envía el borrador: con la sesión quieta, `enviar`; si trabaja, a la cola. */
+  enviar: (sesion: IdSesion) => Promise<ResultadoEnvio>;
+  encolar: (sesion: IdSesion, texto: string, adjuntos: string[]) => void;
+  quitarDeCola: (sesion: IdSesion, id: string) => void;
+  moverEnCola: (sesion: IdSesion, id: string, delta: -1 | 1) => void;
+  editarEnCola: (sesion: IdSesion, id: string, texto: string) => void;
+  /** Lleva un mensaje de la cola (o el borrador, con `id` nulo) de vuelta al compositor. */
+  copiarAlCompositor: (sesion: IdSesion, id: string) => void;
+  /** «Enviar ahora · interrumpe»: corta el turno y lo envía (§ 4.9). `id` nulo: el borrador. */
+  enviarAhora: (sesion: IdSesion, id: string | null) => Promise<void>;
+  /** «Avisar sin interrumpir» (solo con la capacidad `avisar`). `id` nulo: el borrador. */
+  avisar: (sesion: IdSesion, id: string | null) => Promise<void>;
+  /** Manda un texto directo (sin pasar por el borrador): «Enviarlo como mensaje», sugerencias. */
+  enviarTexto: (sesion: IdSesion, texto: string, adjuntos?: string[]) => Promise<ResultadoEnvio>;
+
+  interrumpir: (sesion: IdSesion) => Promise<void>;
+  responderPermiso: (
+    sesion: IdSesion,
+    permiso: string,
+    decision: "permitir" | "negar",
+    opciones?: { siempre?: boolean; motivo?: string },
+  ) => Promise<void>;
+  /** Corre `/model <id>` (solo con la sesión quieta, § 4.6). */
+  cambiarModelo: (sesion: IdSesion, modelo: string) => Promise<void>;
+  /** Pide la lista de comandos `/` (al abrir el autocompletado si está vacía). */
+  pedirComandos: (sesion: IdSesion) => Promise<void>;
+  alternarTareas: (abiertas?: boolean) => void;
 };
 
-export const usePanelClaude = create<Estado>()((set) => ({
-  sesiones: {},
-  adjuntos: {},
-  adjuntar: (sesion, ruta) =>
+// ── Persistencia (localStorage: comodidad de esta máquina) ──────────────────
+
+const CLAVE_COLA = (s: IdSesion) => `mycelium.panelClaude.cola.${s}`;
+const CLAVE_TAREAS = "mycelium.panelClaude.tareas";
+
+function leerCola(sesion: IdSesion): MensajeEnCola[] {
+  try {
+    const t = localStorage.getItem(CLAVE_COLA(sesion));
+    const v = t ? (JSON.parse(t) as unknown) : null;
+    return Array.isArray(v) ? (v as MensajeEnCola[]).filter((m) => m && typeof m.texto === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarCola(sesion: IdSesion, cola: MensajeEnCola[]) {
+  try {
+    if (cola.length) localStorage.setItem(CLAVE_COLA(sesion), JSON.stringify(cola));
+    else localStorage.removeItem(CLAVE_COLA(sesion));
+  } catch {
+    // sin almacenamiento la cola vive en memoria
+  }
+}
+
+function leerTareas(): boolean {
+  try {
+    return localStorage.getItem(CLAVE_TAREAS) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const nuevoId = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+/** Una vista nueva, con su cola guardada. */
+function vistaNueva(sesion: IdSesion): VistaSesion {
+  return { ...vistaVacia(sesion, Date.now()), cola: leerCola(sesion) };
+}
+
+/** Sesiones a las que ya se les mandó el primero de la cola y todavía no arrancaron. */
+const saliendo = new Map<IdSesion, number>();
+const ESPERA_SALIDA_MS = 15_000;
+
+export const usePanelClaude = create<Estado>()((set, get) => {
+  /** Cambia la vista de una sesión (creándola si hace falta) y guarda la cola si cambió. */
+  const cambiarVista = (sesion: IdSesion, fn: (v: VistaSesion) => VistaSesion) => {
+    let colaCambio = false;
+    let nueva: VistaSesion | undefined;
     set((s) => {
-      const previos = s.adjuntos[sesion] ?? [];
-      return previos.includes(ruta) ? s : { adjuntos: { ...s.adjuntos, [sesion]: [...previos, ruta] } };
-    }),
-  aplicar: (sesion, eventos) =>
-    set((s) => {
-      let v = s.sesiones[sesion] ?? vistaVacia(sesion, Date.now());
-      for (const e of eventos) v = reducir(v, e);
-      return { sesiones: { ...s.sesiones, [sesion]: v } };
-    }),
-  olvidar: (sesion) =>
-    set((s) => {
-      const { [sesion]: _, ...resto } = s.sesiones;
-      return { sesiones: resto };
-    }),
-}));
+      const previa = s.sesiones[sesion] ?? vistaNueva(sesion);
+      nueva = fn(previa);
+      colaCambio = nueva.cola !== previa.cola;
+      return { sesiones: { ...s.sesiones, [sesion]: nueva } };
+    });
+    if (colaCambio && nueva) guardarCola(sesion, nueva.cola);
+    despuesDeCambiar(sesion);
+  };
+
+  const fijarCola = (sesion: IdSesion, fn: (c: MensajeEnCola[]) => MensajeEnCola[]) =>
+    cambiarVista(sesion, (v) => ({ ...v, cola: fn(v.cola) }));
+
+  /** Tras cada cambio: la cola sale sola con la sesión quieta; si la sesión terminó, queda «No se envió». */
+  const despuesDeCambiar = (sesion: IdSesion) => {
+    const v = get().sesiones[sesion];
+    if (!v) return;
+    if (v.estado !== "quieta") {
+      if (v.turnoActual) saliendo.delete(sesion);
+      if (v.estado === "terminada" && v.cola.some((m) => !m.noEnviado)) {
+        fijarCola(sesion, (c) => c.map((m) => ({ ...m, noEnviado: true })));
+      }
+      return;
+    }
+    const primero = v.cola.find((m) => !m.noEnviado);
+    if (!primero || !v.capacidades.includes("escribir")) return;
+    const enviadoEn = saliendo.get(sesion);
+    if (enviadoEn !== undefined && Date.now() - enviadoEn < ESPERA_SALIDA_MS) return;
+    saliendo.set(sesion, Date.now());
+    fijarCola(sesion, (c) => c.filter((m) => m.id !== primero.id));
+    void ordenar(sesion, { orden: "enviar", id: nuevoId(), texto: primero.texto, adjuntos: primero.adjuntos });
+  };
+
+  /** Manda una orden (o la simula, en una demostración). Un error queda al pie del compositor. */
+  const ordenar = async (sesion: IdSesion, orden: OrdenSesion): Promise<boolean> => {
+    if (get().demos[sesion]) {
+      simularOrden(sesion, orden);
+      return true;
+    }
+    try {
+      await panelClaude.ordenar(sesion, orden);
+      if (get().errores[sesion]) set((s) => ({ errores: { ...s.errores, [sesion]: undefined } }));
+      return true;
+    } catch (e) {
+      set((s) => ({ errores: { ...s.errores, [sesion]: `No se pudo enviar la orden: ${String(e)}` } }));
+      return false;
+    }
+  };
+
+  /** Lo mínimo para que una sesión de demostración responda a lo que se hace en la pestaña. */
+  const simularOrden = (sesion: IdSesion, orden: OrdenSesion) => {
+    const v = get().sesiones[sesion];
+    if (!v) return;
+    const ts = Date.now();
+    const turno = `demo-${ts}`;
+    const ev: EventoSesion[] = [];
+    switch (orden.orden) {
+      case "enviar":
+      case "enviar_ahora":
+        if (v.turnoActual) ev.push({ tipo: "turno_fin", sesion, ts, turno: v.turnoActual, motivo: "interrumpido" });
+        for (const p of v.permisosPendientes) ev.push({ tipo: "permiso_resuelto", sesion, ts, permiso: p, decision: "negar", por: "usuario" });
+        ev.push(
+          { tipo: "mensaje_usuario", sesion, ts: ts + 1, turno, texto: orden.texto, adjuntos: orden.adjuntos },
+          { tipo: "turno_inicio", sesion, ts: ts + 2, turno },
+          { tipo: "texto", sesion, ts: ts + 3, turno, bloque: "b", delta: "Esta es una sesión de demostración: no hay Claude Code detrás.", fin: true },
+          { tipo: "turno_fin", sesion, ts: ts + 4, turno, motivo: "terminado", duracion_ms: 4 },
+        );
+        break;
+      case "interrumpir":
+        if (v.turnoActual) ev.push({ tipo: "turno_fin", sesion, ts, turno: v.turnoActual, motivo: "interrumpido" });
+        break;
+      case "responder_permiso": {
+        ev.push({ tipo: "permiso_resuelto", sesion, ts, permiso: orden.permiso, decision: orden.decision, por: "usuario" });
+        const el = v.elementos.find((e) => e.tipo === "permiso" && e.id === orden.permiso);
+        const paso = el && el.tipo === "permiso" ? el.paso : undefined;
+        if (paso) ev.push({ tipo: "paso_fin", sesion, ts: ts + 1, turno: v.turnoActual ?? "", paso, ok: orden.decision === "permitir", negado: orden.decision === "negar", resumen: orden.decision === "permitir" ? "salió con 0" : undefined });
+        if (v.turnoActual && v.permisosPendientes.length <= 1) ev.push({ tipo: "turno_fin", sesion, ts: ts + 2, turno: v.turnoActual, motivo: "terminado" });
+        break;
+      }
+      case "comando":
+        if (orden.nombre === "model" && orden.argumentos) ev.push({ tipo: "modelo", sesion, ts, modelo: orden.argumentos });
+        break;
+      case "avisar":
+        ev.push({ tipo: "aviso_visto", sesion, ts: ts + 1, aviso: orden.aviso });
+        break;
+      default:
+        break;
+    }
+    if (ev.length) setTimeout(() => get().aplicar(sesion, ev), 0);
+  };
+
+  const quitarDelBorrador = (sesion: IdSesion) =>
+    set((s) => ({ borradores: { ...s.borradores, [sesion]: { texto: "", adjuntos: [] } } }));
+
+  /** El texto y los adjuntos de un mensaje de la cola, o del borrador si `id` es nulo (y los saca de ahí). */
+  const tomar = (sesion: IdSesion, id: string | null): BorradorClaude | null => {
+    if (id === null) {
+      const b = get().borradores[sesion];
+      if (!b || (!b.texto.trim() && b.adjuntos.length === 0)) return null;
+      quitarDelBorrador(sesion);
+      return { texto: b.texto.trim(), adjuntos: b.adjuntos };
+    }
+    const m = get().sesiones[sesion]?.cola.find((x) => x.id === id);
+    if (!m) return null;
+    fijarCola(sesion, (c) => c.filter((x) => x.id !== id));
+    return { texto: m.texto, adjuntos: m.adjuntos };
+  };
+
+  const enviarTexto = async (sesion: IdSesion, texto: string, adjuntos: string[] = []): Promise<ResultadoEnvio> => {
+    const v = get().sesiones[sesion];
+    if (!v || !v.capacidades.includes("escribir") || v.estado === "terminada" || v.estado === "limite") return "no";
+    if (!texto.trim() && adjuntos.length === 0) return "no";
+    if (v.estado === "quieta" && !v.cola.some((m) => !m.noEnviado)) {
+      const ok = await ordenar(sesion, { orden: "enviar", id: nuevoId(), texto, adjuntos });
+      return ok ? "enviado" : "no";
+    }
+    get().encolar(sesion, texto, adjuntos);
+    return "en_cola";
+  };
+
+  const estado: Estado = {
+    sesiones: {},
+    borradores: {},
+    demos: {},
+    errores: {},
+    tareasAbiertas: typeof window === "undefined" ? false : leerTareas(),
+
+    aplicar: (sesion, eventos) => cambiarVista(sesion, (v) => eventos.reduce<VistaSesion>((x, e) => reducir(x, e), v)),
+    aplicarLocal: (sesion, eventos) => cambiarVista(sesion, (v) => eventos.reduce<VistaSesion>((x, e) => reducir(x, e), v)),
+    olvidar: (sesion) => {
+      saliendo.delete(sesion);
+      set((s) => {
+        const resto = { ...s.sesiones };
+        delete resto[sesion];
+        return { sesiones: resto };
+      });
+    },
+
+    redibujar: async (sesion) => {
+      const eventos = await panelClaude.registro(sesion);
+      set((s) => {
+        let v = vistaNueva(sesion);
+        for (const e of eventos) v = reducir(v, e);
+        return { sesiones: { ...s.sesiones, [sesion]: v } };
+      });
+      despuesDeCambiar(sesion);
+    },
+
+    cargarDemo: (sesion) => {
+      set((s) => {
+        let v = { ...vistaVacia(sesion, Date.now()), cola: [] as MensajeEnCola[] };
+        for (const e of sesionDemo(sesion)) v = reducir(v, e);
+        return { sesiones: { ...s.sesiones, [sesion]: v }, demos: { ...s.demos, [sesion]: true } };
+      });
+    },
+
+    fijarBorrador: (sesion, parcial) =>
+      set((s) => {
+        const previo = s.borradores[sesion] ?? { texto: "", adjuntos: [] };
+        return { borradores: { ...s.borradores, [sesion]: { ...previo, ...parcial } } };
+      }),
+    adjuntar: (sesion, ruta) =>
+      set((s) => {
+        const previo = s.borradores[sesion] ?? { texto: "", adjuntos: [] };
+        if (previo.adjuntos.includes(ruta)) return s;
+        return { borradores: { ...s.borradores, [sesion]: { ...previo, adjuntos: [...previo.adjuntos, ruta] } } };
+      }),
+    quitarAdjunto: (sesion, ruta) =>
+      set((s) => {
+        const previo = s.borradores[sesion];
+        if (!previo) return s;
+        return { borradores: { ...s.borradores, [sesion]: { ...previo, adjuntos: previo.adjuntos.filter((r) => r !== ruta) } } };
+      }),
+
+    enviar: async (sesion) => {
+      const b = get().borradores[sesion];
+      if (!b) return "no";
+      const r = await enviarTexto(sesion, b.texto.trim(), b.adjuntos);
+      if (r !== "no") quitarDelBorrador(sesion);
+      return r;
+    },
+    enviarTexto,
+
+    encolar: (sesion, texto, adjuntos) =>
+      fijarCola(sesion, (c) => [...c, { id: nuevoId(), texto, adjuntos, creado: Date.now() }]),
+    quitarDeCola: (sesion, id) => fijarCola(sesion, (c) => c.filter((m) => m.id !== id)),
+    moverEnCola: (sesion, id, delta) =>
+      fijarCola(sesion, (c) => {
+        const i = c.findIndex((m) => m.id === id);
+        const j = i + delta;
+        if (i < 0 || j < 0 || j >= c.length) return c;
+        const copia = c.slice();
+        [copia[i], copia[j]] = [copia[j], copia[i]];
+        return copia;
+      }),
+    editarEnCola: (sesion, id, texto) =>
+      fijarCola(sesion, (c) => c.map((m) => (m.id === id ? { ...m, texto } : m))),
+    copiarAlCompositor: (sesion, id) => {
+      const m = get().sesiones[sesion]?.cola.find((x) => x.id === id);
+      if (!m) return;
+      const previo = get().borradores[sesion] ?? { texto: "", adjuntos: [] };
+      get().fijarBorrador(sesion, {
+        texto: previo.texto ? `${previo.texto}\n${m.texto}` : m.texto,
+        adjuntos: [...new Set([...previo.adjuntos, ...m.adjuntos])],
+      });
+      get().quitarDeCola(sesion, id);
+    },
+
+    enviarAhora: async (sesion, id) => {
+      const v = get().sesiones[sesion];
+      if (!v) return;
+      const m = tomar(sesion, id);
+      if (!m) return;
+      if (v.estado === "quieta") {
+        await ordenar(sesion, { orden: "enviar", id: nuevoId(), texto: m.texto, adjuntos: m.adjuntos });
+        return;
+      }
+      get().aplicarLocal(sesion, [{ tipo: "local_enviar_ahora", sesion, ts: Date.now() }]);
+      // Lo que salga con la sesión quieta tras el corte es este mensaje, no el primero de la cola.
+      saliendo.set(sesion, Date.now());
+      await ordenar(sesion, { orden: "enviar_ahora", id: nuevoId(), texto: m.texto, adjuntos: m.adjuntos });
+    },
+
+    avisar: async (sesion, id) => {
+      const v = get().sesiones[sesion];
+      if (!v || !v.capacidades.includes("avisar")) return;
+      const m = tomar(sesion, id);
+      if (!m) return;
+      const aviso = nuevoId();
+      get().aplicarLocal(sesion, [{ tipo: "local_aviso", sesion, ts: Date.now(), aviso, texto: m.texto }]);
+      await ordenar(sesion, { orden: "avisar", id: nuevoId(), aviso, texto: m.texto });
+    },
+
+    interrumpir: async (sesion) => {
+      await ordenar(sesion, { orden: "interrumpir", id: nuevoId() });
+    },
+
+    responderPermiso: async (sesion, permiso, decision, opciones = {}) => {
+      await ordenar(sesion, {
+        orden: "responder_permiso",
+        id: nuevoId(),
+        permiso,
+        decision,
+        ...(opciones.siempre ? { siempre: true } : {}),
+        ...(opciones.motivo ? { motivo: opciones.motivo } : {}),
+      });
+    },
+
+    cambiarModelo: async (sesion, modelo) => {
+      const v = get().sesiones[sesion];
+      if (!v || v.estado !== "quieta") return;
+      await ordenar(sesion, { orden: "comando", id: nuevoId(), nombre: "model", argumentos: modelo });
+    },
+
+    pedirComandos: async (sesion) => {
+      const v = get().sesiones[sesion];
+      if (!v || !v.capacidades.includes("comandos")) return;
+      await ordenar(sesion, { orden: "pedir_comandos", id: nuevoId() });
+    },
+
+    alternarTareas: (abiertas) => {
+      const valor = abiertas ?? !get().tareasAbiertas;
+      try {
+        localStorage.setItem(CLAVE_TAREAS, valor ? "1" : "0");
+      } catch {
+        // es solo una comodidad
+      }
+      set({ tareasAbiertas: valor });
+    },
+  };
+  return estado;
+});
+
+// «Mencionar» y soltar desde el explorador llegan por `lib/ia/sesion/soltar.ts`.
+registrarAdjuntarClaude((sesion, ruta) => usePanelClaude.getState().adjuntar(sesion, ruta));
+
+// ── La escucha de los eventos de Rust ───────────────────────────────────────
+
+let escuchando: Promise<void> | null = null;
+
+/**
+ * Instala, una vez por ventana, la escucha de los eventos del panel: Rust los
+ * reemite a la ventana dueña de la sesión (`canal.ts`). El cascarón la llama al
+ * montar la pestaña; llamarla otra vez no hace nada.
+ */
+export function iniciarEscuchaPanelClaude(): Promise<void> {
+  escuchando ??= (async () => {
+    const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+    const ventana = getCurrentWebviewWindow();
+    await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] }>(EVENTO_TAURI, ({ payload }) => {
+      if (!payload?.sesion || !Array.isArray(payload.eventos)) return;
+      usePanelClaude.getState().aplicar(payload.sesion, payload.eventos);
+    });
+    await ventana.listen<{ sesion: IdSesion; codigo?: number | null }>(EVENTO_TAURI_FIN, ({ payload }) => {
+      if (!payload?.sesion) return;
+      const v = usePanelClaude.getState().sesiones[payload.sesion];
+      if (v?.estado === "terminada") return;
+      const motivo = payload.codigo === undefined || payload.codigo === null ? undefined : `Claude Code se cerró (código ${payload.codigo}).`;
+      usePanelClaude.getState().aplicar(payload.sesion, [{ tipo: "chau", sesion: payload.sesion, ts: Date.now(), motivo }]);
+    });
+  })().catch((e) => {
+    escuchando = null;
+    throw e;
+  });
+  return escuchando;
+}
