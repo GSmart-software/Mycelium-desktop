@@ -80,7 +80,7 @@ struct Compartido {
     /// La ventana con la terminal cruda adjunta, si hay.
     cruda: Option<String>,
     /// Lo último que imprimió el PTY.
-    historial: String,
+    historial: Historial,
 }
 
 struct Viva {
@@ -99,8 +99,8 @@ struct Interior {
     vivas: Mutex<HashMap<String, Viva>>,
     /// El servidor (uno por app), creado con la primera sesión.
     servidor: Mutex<Option<(Arc<Canal>, u16)>>,
-    /// Un escritor del índice a la vez.
-    indice: Mutex<()>,
+    /// El índice (`indice.json`), en memoria: se escribe solo cuando cambia.
+    indice: Mutex<registro::IndiceVivo>,
 }
 
 /// Estado gestionado por Tauri.
@@ -209,15 +209,18 @@ impl Emisor for EmisorTauri {
         eventos.retain(Value::is_object);
         if let Ok(dir) = dir_datos(&self.app) {
             let _ = registro::agregar(&dir, sesion, &eventos);
+            // El índice está en memoria: un lote sin título nuevo no toca el disco.
             let estado = self.app.state::<PanelState>();
-            let _candado = bloquear(&estado.0.indice);
-            let mut indice = registro::leer_indice(&dir);
-            if let Some(entrada) = indice.sesiones.get_mut(sesion) {
-                if let Some(t) = registro::titulo_del_lote(&eventos, entrada.titulo_auto.as_deref()) {
-                    entrada.titulo_auto = Some(t);
-                    let _ = registro::guardar_indice(&dir, &indice);
+            let _ = bloquear(&estado.0.indice).cambiar(&dir, |indice| {
+                let Some(entrada) = indice.sesiones.get_mut(sesion) else { return false };
+                match registro::titulo_del_lote(&eventos, entrada.titulo_auto.as_deref()) {
+                    Some(t) => {
+                        entrada.titulo_auto = Some(t);
+                        true
+                    }
+                    None => false,
                 }
-            }
+            });
         }
         if let Some(r) = self.receptor(sesion) {
             let _ = self.app.emit_to(r.as_str(), EVENTO_EVENTOS, json!({ "sesion": sesion, "eventos": eventos }));
@@ -371,19 +374,20 @@ pub async fn claude_sesion_crear(
     let killer = child.clone_killer();
     let arbol = child.process_id().and_then(arbol::Arbol::de);
     let etiqueta = ventana.label().to_string();
-    let compartido = Arc::new(Mutex::new(Compartido { receptor: etiqueta.clone(), cruda: None, historial: String::new() }));
+    let compartido = Arc::new(Mutex::new(Compartido { receptor: etiqueta.clone(), cruda: None, historial: Historial::default() }));
 
     // En el índice: de qué vault es y cuándo se creó (al retomar, se conserva).
     if let Ok(dir) = dir_datos(&app) {
-        let _candado = bloquear(&estado.0.indice);
-        let mut indice = registro::leer_indice(&dir);
-        let e = indice.sesiones.entry(id.clone()).or_insert_with(|| registro::Entrada {
-            vault: vault.clone(),
-            creada: ahora_ms(),
-            ..Default::default()
+        let _ = bloquear(&estado.0.indice).cambiar(&dir, |indice| {
+            let e = indice.sesiones.entry(id.clone()).or_insert_with(|| registro::Entrada {
+                vault: vault.clone(),
+                creada: ahora_ms(),
+                ..Default::default()
+            });
+            let cambia = !e.panel;
+            e.panel = true;
+            cambia
         });
-        e.panel = true;
-        let _ = registro::guardar_indice(&dir, &indice);
     }
 
     bloquear(&estado.0.vivas).insert(
@@ -403,6 +407,8 @@ pub async fn claude_sesion_crear(
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             let mut pendiente = Vec::new();
+            // El final de la lectura anterior, si cortó una consulta a la mitad.
+            let mut cola_consulta = String::new();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -414,11 +420,13 @@ pub async fn claude_sesion_crear(
                         // Bajo el mismo candado que el adjuntar: lo que sale en
                         // vivo va siempre después del historial enviado.
                         let mut c = bloquear(&compartido);
-                        agregar_historial(&mut c.historial, &datos);
+                        c.historial.agregar(&datos);
                         if let Some(v) = c.cruda.clone() {
+                            // La consulta la contesta el xterm de la terminal cruda.
+                            cola_consulta.clear();
                             let _ = app.emit_to(v.as_str(), "terminal-datos", json!({ "id": id_terminal, "datos": datos }));
                         } else {
-                            let respuesta = respuestas_de_terminal(&datos);
+                            let respuesta = respuestas_de_terminal(&mut cola_consulta, &datos);
                             if !respuesta.is_empty() {
                                 drop(c);
                                 if let Some(v) = bloquear(&estado_lector.0.vivas).get_mut(&id_lector) {
@@ -446,6 +454,9 @@ pub async fn claude_sesion_crear(
     Ok(id)
 }
 
+/// Las consultas que se contestan (ver [`respuestas_de_terminal`]).
+const CONSULTAS: [&str; 3] = ["\x1b[6n", "\x1b[c", "\x1b[0c"];
+
 /// Lo que una terminal le contestaría a las consultas que aparecen en `datos`.
 ///
 /// El PTY de la sesión no tiene terminal mientras nadie mira la cruda, y en
@@ -455,14 +466,34 @@ pub async fn claude_sesion_crear(
 /// respondió» hasta que alguien abría la terminal cruda, cuyo xterm sí contesta.
 /// Se contesta lo mínimo que contesta xterm: la posición (`ESC[6n` → `ESC[1;1R`)
 /// y los atributos del dispositivo (`ESC[c` / `ESC[0c` → un VT100 con opciones).
-fn respuestas_de_terminal(datos: &str) -> String {
+///
+/// Una consulta puede llegar partida entre dos lecturas del PTY: `cola` guarda
+/// el final de la anterior cuando es el principio de una consulta (a lo sumo 3
+/// caracteres) y se antepone a la siguiente.
+fn respuestas_de_terminal(cola: &mut String, datos: &str) -> String {
+    let unido;
+    let texto = if cola.is_empty() {
+        datos
+    } else {
+        unido = format!("{cola}{datos}");
+        unido.as_str()
+    };
     let mut r = String::new();
-    for _ in 0..datos.matches("\x1b[6n").count() {
+    for _ in 0..texto.matches(CONSULTAS[0]).count() {
         r.push_str("\x1b[1;1R");
     }
-    for _ in 0..(datos.matches("\x1b[c").count() + datos.matches("\x1b[0c").count()) {
+    for _ in 0..(texto.matches(CONSULTAS[1]).count() + texto.matches(CONSULTAS[2]).count()) {
         r.push_str("\x1b[?1;2c");
     }
+    // El sufijo más largo que es el principio (incompleto) de una consulta.
+    let nueva = (1..=3)
+        .rev()
+        .filter(|&n| n <= texto.len() && texto.is_char_boundary(texto.len() - n))
+        .map(|n| &texto[texto.len() - n..])
+        .find(|fin| CONSULTAS.iter().any(|c| c.len() > fin.len() && c.starts_with(fin)))
+        .unwrap_or("")
+        .to_string();
+    *cola = nueva;
     r
 }
 
@@ -485,16 +516,38 @@ fn terminada(app: &AppHandle, estado: &PanelState, id: &str, codigo: i64, compar
     }
 }
 
-/// Suma al historial y lo recorta por delante, en un límite de carácter.
-fn agregar_historial(h: &mut String, datos: &str) {
-    h.push_str(datos);
-    if h.len() > TOPE_HISTORIAL {
-        let mut corte = h.len() - TOPE_HISTORIAL;
-        while !h.is_char_boundary(corte) {
-            corte += 1;
+/// Lo último que imprimió el PTY: los últimos [`TOPE_HISTORIAL`] bytes, en un
+/// límite de carácter. Guarda hasta el doble y recorta de a mucho: antes, una
+/// vez lleno, cada lectura del PTY movía los 256 KB enteros para quitar unos
+/// pocos bytes del principio.
+#[derive(Default)]
+struct Historial(String);
+
+impl Historial {
+    fn agregar(&mut self, datos: &str) {
+        self.0.push_str(datos);
+        if self.0.len() > 2 * TOPE_HISTORIAL {
+            let corte = inicio_de_cola(&self.0, TOPE_HISTORIAL);
+            self.0.drain(..corte);
         }
-        h.drain(..corte);
     }
+
+    /// Lo que se manda al adjuntar la terminal cruda.
+    fn ver(&self) -> &str {
+        &self.0[inicio_de_cola(&self.0, TOPE_HISTORIAL)..]
+    }
+}
+
+/// Dónde empiezan los últimos `tope` bytes de `h`, corrido al próximo límite de carácter.
+fn inicio_de_cola(h: &str, tope: usize) -> usize {
+    if h.len() <= tope {
+        return 0;
+    }
+    let mut corte = h.len() - tope;
+    while !h.is_char_boundary(corte) {
+        corte += 1;
+    }
+    corte
 }
 
 /// Si la ventana puede operar la sesión: la dueña o la que la adoptó.
@@ -576,10 +629,7 @@ pub async fn claude_sesiones(ventana: tauri::Window, state: tauri::State<'_, Pan
     let vault = crate::ventanas::base_de_ventana(&ventana, &vault)?;
     let dir = dir_datos(ventana.app_handle())?;
     let vivas: Vec<String> = bloquear(&state.0.vivas).keys().cloned().collect();
-    let indice = {
-        let _c = bloquear(&state.0.indice);
-        registro::leer_indice(&dir)
-    };
+    let indice = bloquear(&state.0.indice).leer(&dir).clone();
     tauri::async_runtime::spawn_blocking(move || listar(&dir, &vault, &indice, &vivas))
         .await
         .map_err(|e| e.to_string())
@@ -648,10 +698,7 @@ pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, Pan
     }
     let dir = dir_datos(ventana.app_handle())?;
     let propio = crate::ventanas::vault_de_ventana(&ventana).ok_or("Esta ventana no tiene ningún vault abierto.")?;
-    let de = {
-        let _c = bloquear(&state.0.indice);
-        registro::leer_indice(&dir).sesiones.get(&sesion).map(|e| e.vault.clone())
-    };
+    let de = bloquear(&state.0.indice).leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
     if de.is_some_and(|v| !mycelium_vault::rutas::misma_ruta(&v, &propio)) {
         return Err("Esa sesión es de otro vault.".into());
     }
@@ -701,14 +748,14 @@ pub fn claude_renombrar(ventana: tauri::Window, state: tauri::State<'_, PanelSta
     let dir = dir_datos(ventana.app_handle())?;
     let titulo = titulo.split_whitespace().collect::<Vec<_>>().join(" ");
     let titulo: Option<String> = (!titulo.is_empty()).then(|| titulo.chars().take(200).collect());
-    let _c = bloquear(&state.0.indice);
-    let mut indice = registro::leer_indice(&dir);
-    let e = indice
-        .sesiones
-        .entry(sesion)
-        .or_insert_with(|| registro::Entrada { vault, creada: ahora_ms(), ..Default::default() });
-    e.titulo = titulo;
-    registro::guardar_indice(&dir, &indice)
+    bloquear(&state.0.indice).cambiar(&dir, |indice| {
+        let e = indice
+            .sesiones
+            .entry(sesion)
+            .or_insert_with(|| registro::Entrada { vault, creada: ahora_ms(), ..Default::default() });
+        e.titulo = titulo;
+        true
+    })
 }
 
 // ── La terminal cruda, para `terminal.rs` ───────────────────────────────────
@@ -726,9 +773,10 @@ pub fn terminal_adjuntar(app: &AppHandle, etiqueta: &str, sesion: &str, cols: u1
         let _ = v.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
         let mut c = bloquear(&v.compartido);
         c.cruda = Some(etiqueta.to_string());
-        if !c.historial.is_empty() {
+        let historial = c.historial.ver();
+        if !historial.is_empty() {
             let id = format!("{PREFIJO_TERMINAL}{sesion}");
-            let _ = app.emit_to(etiqueta, "terminal-datos", json!({ "id": id, "datos": c.historial }));
+            let _ = app.emit_to(etiqueta, "terminal-datos", json!({ "id": id, "datos": historial }));
         }
         Ok(())
     })
@@ -792,13 +840,39 @@ pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
 mod tests_terminal {
     use super::respuestas_de_terminal;
 
+    fn una(datos: &str) -> String {
+        respuestas_de_terminal(&mut String::new(), datos)
+    }
+
     #[test]
     fn contesta_la_posicion_del_cursor_y_los_atributos() {
-        assert_eq!(respuestas_de_terminal("hola"), "");
-        assert_eq!(respuestas_de_terminal("\x1b[6n"), "\x1b[1;1R");
-        assert_eq!(respuestas_de_terminal("a\x1b[6nb\x1b[6n"), "\x1b[1;1R\x1b[1;1R");
-        assert_eq!(respuestas_de_terminal("\x1b[c"), "\x1b[?1;2c");
-        assert_eq!(respuestas_de_terminal("\x1b[0c\x1b[6n"), "\x1b[1;1R\x1b[?1;2c");
+        assert_eq!(una("hola"), "");
+        assert_eq!(una("\x1b[6n"), "\x1b[1;1R");
+        assert_eq!(una("a\x1b[6nb\x1b[6n"), "\x1b[1;1R\x1b[1;1R");
+        assert_eq!(una("\x1b[c"), "\x1b[?1;2c");
+        assert_eq!(una("\x1b[0c\x1b[6n"), "\x1b[1;1R\x1b[?1;2c");
+    }
+
+    #[test]
+    fn una_consulta_partida_entre_dos_lecturas_se_contesta_una_vez() {
+        let consulta = "\x1b[6n";
+        for corte in 1..4 {
+            let mut cola = String::new();
+            assert_eq!(respuestas_de_terminal(&mut cola, &format!("texto{}", &consulta[..corte])), "", "corte {corte}");
+            assert_eq!(cola, &consulta[..corte]);
+            assert_eq!(respuestas_de_terminal(&mut cola, &format!("{}más", &consulta[corte..])), "\x1b[1;1R", "corte {corte}");
+            assert_eq!(cola, "");
+        }
+        // `ESC[` al final puede ser el principio de cualquiera de las tres.
+        let mut cola = String::new();
+        respuestas_de_terminal(&mut cola, "a\x1b[");
+        assert_eq!(respuestas_de_terminal(&mut cola, "0c"), "\x1b[?1;2c");
+        // Lo que no es el principio de una consulta no se guarda.
+        respuestas_de_terminal(&mut cola, "ñ\x1b[5");
+        assert_eq!(cola, "");
+        // Una consulta completa al final no queda en la cola (no se contesta dos veces).
+        assert_eq!(respuestas_de_terminal(&mut cola, "\x1b[6n"), "\x1b[1;1R");
+        assert_eq!(respuestas_de_terminal(&mut cola, "n"), "");
     }
 }
 
@@ -820,12 +894,22 @@ mod tests {
 
     #[test]
     fn el_historial_se_recorta_en_un_caracter() {
-        let mut h = String::new();
-        agregar_historial(&mut h, &"ñ".repeat(TOPE_HISTORIAL));
-        assert!(h.len() <= TOPE_HISTORIAL);
-        assert!(h.chars().all(|c| c == 'ñ'));
-        agregar_historial(&mut h, "fin");
-        assert!(h.ends_with("fin"));
+        let mut h = Historial::default();
+        h.agregar(&"ñ".repeat(TOPE_HISTORIAL));
+        assert!(h.ver().len() <= TOPE_HISTORIAL);
+        assert!(h.ver().chars().all(|c| c == 'ñ'));
+        h.agregar("fin");
+        assert!(h.ver().ends_with("fin"));
+        assert!(h.ver().len() <= TOPE_HISTORIAL);
+        // Recorta de a mucho: nunca guarda más del doble.
+        for _ in 0..100 {
+            h.agregar(&"x".repeat(8192));
+            assert!(h.0.len() <= 2 * TOPE_HISTORIAL);
+            // Si el corte cae en una «ñ», la cola empieza en el carácter siguiente.
+            assert!((TOPE_HISTORIAL - 1..=TOPE_HISTORIAL).contains(&h.ver().len()));
+        }
+        assert_eq!(h.ver().len(), TOPE_HISTORIAL);
+        assert!(h.ver().chars().all(|c| c == 'x'));
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub struct Entrada {
     pub creada: i64,
 }
 
-#[derive(Serialize, Deserialize, Default, Debug)]
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
 pub struct Indice {
     #[serde(default)]
     pub sesiones: BTreeMap<String, Entrada>,
@@ -62,6 +62,40 @@ pub fn guardar_indice(dir: &Path, indice: &Indice) -> Result<(), String> {
     let texto = serde_json::to_string_pretty(indice).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, texto).map_err(|e| format!("No se pudo guardar el índice del panel: {e}"))?;
     std::fs::rename(&tmp, ruta_indice(dir)).map_err(|e| format!("No se pudo guardar el índice del panel: {e}"))
+}
+
+/// El índice en memoria: se lee del disco una vez y se escribe **solo cuando
+/// cambia** (antes se releía, y a veces se reescribía, con cada lote de eventos
+/// de cada sesión). La app es de instancia única, así que nadie más lo escribe.
+#[derive(Default)]
+pub struct IndiceVivo {
+    cargado: Option<(PathBuf, Indice)>,
+}
+
+impl IndiceVivo {
+    fn asegurar(&mut self, dir: &Path) -> &mut Indice {
+        if !matches!(&self.cargado, Some((d, _)) if d == dir) {
+            self.cargado = Some((dir.to_path_buf(), leer_indice(dir)));
+        }
+        &mut self.cargado.as_mut().expect("recién cargado").1
+    }
+
+    /// El índice, leyéndolo del disco solo la primera vez.
+    pub fn leer(&mut self, dir: &Path) -> &Indice {
+        self.asegurar(dir)
+    }
+
+    /// Aplica `f`; si devuelve `true` (cambió algo), lo guarda en el disco con
+    /// [`guardar_indice`]. Si guardar falla, el cambio queda en memoria y llega
+    /// al disco con la próxima escritura.
+    pub fn cambiar(&mut self, dir: &Path, f: impl FnOnce(&mut Indice) -> bool) -> Result<(), String> {
+        let indice = self.asegurar(dir);
+        if f(indice) {
+            guardar_indice(dir, indice)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Agrega los eventos al registro de la sesión, uno por línea.
@@ -151,6 +185,35 @@ mod tests {
         i.sesiones.insert("s".into(), Entrada { vault: "C:/V".into(), creada: 5, panel: true, ..Default::default() });
         guardar_indice(&d, &i).unwrap();
         assert_eq!(leer_indice(&d).sesiones["s"].creada, 5);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn el_indice_vivo_lee_una_vez_y_escribe_solo_si_cambia() {
+        let d = std::env::temp_dir().join(format!("mic-panel-indice-vivo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut i = Indice::default();
+        i.sesiones.insert("s".into(), Entrada { vault: "C:/V".into(), creada: 1, panel: true, ..Default::default() });
+        guardar_indice(&d, &i).unwrap();
+
+        let mut vivo = IndiceVivo::default();
+        assert_eq!(vivo.leer(&d).sesiones["s"].creada, 1);
+        // Ya está en memoria: no se vuelve a leer del disco.
+        std::fs::remove_file(ruta_indice(&d)).unwrap();
+        assert_eq!(vivo.leer(&d).sesiones["s"].creada, 1);
+        // Un lote que no cambia nada no escribe.
+        vivo.cambiar(&d, |_| false).unwrap();
+        assert!(!ruta_indice(&d).exists());
+        // Uno que cambia, sí (entero, con lo que había en memoria).
+        vivo.cambiar(&d, |i| {
+            i.sesiones.get_mut("s").unwrap().titulo_auto = Some("T".into());
+            true
+        })
+        .unwrap();
+        let en_disco = leer_indice(&d);
+        assert_eq!(en_disco.sesiones["s"].titulo_auto.as_deref(), Some("T"));
+        assert_eq!(en_disco.sesiones["s"].creada, 1);
+        assert!(!d.join("indice.json.tmp").exists(), "escritura atómica: no queda el temporal");
         let _ = std::fs::remove_dir_all(d);
     }
 
