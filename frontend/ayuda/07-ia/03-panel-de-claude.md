@@ -109,6 +109,19 @@ ven deshabilitados: ábrelo primero con **Abrir**. Mientras un botón se pulsa q
 menos de un segundo) y los demás esperan su turno. Lo que un mod dibuja y Mycelium todavía no
 sabe mostrar deja un aviso en su lugar.
 
+**Las teclas de un panel también funcionan.** Haz clic en el dibujo de un panel (o llega con
+**Tab** desde la vista Mods): se marca con un borde y debajo dice «Las teclas van a mods-config ·
+Esc para salir», con las teclas que entiende. Con el foco ahí, un número o una letra hace lo
+mismo que en la terminal: por ejemplo, en `/mods-config`, **1–9** y **0** eligen un elemento,
+**t** lo lleva al tablero y **x** cierra el panel. **Tab** recorre sus botones, **Enter** pulsa
+el que tiene el foco y **Esc** te devuelve al compositor. Mientras tanto, ningún atajo de
+Mycelium se queda con esas teclas (los de Ctrl y Alt siguen funcionando).
+
+Mycelium no manda la tecla a la terminal: busca el botón del mod que lleva esa tecla y lo pulsa,
+como con un clic. Por eso funcionan las teclas que el mod muestra junto a un botón; las flechas
+desplazan el dibujo en lugar de llegar al mod, y en un panel que no está a la vista las teclas
+no hacen nada hasta que lo abres.
+
 > [!tip] Si un botón no responde
 > Mycelium lo intenta dos veces y, si no puede, te dice por qué en un aviso discreto:
 > - **«Claude Code tiene un diálogo abierto»**: la terminal está esperando una respuesta

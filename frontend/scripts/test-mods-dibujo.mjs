@@ -28,6 +28,7 @@ const C = await import(coloresUrl);
 const T = await import(await fuente("../components/claude/mods/traducir.ts", { "./colores": coloresUrl }));
 const A = await import(await fuente("../components/claude/mods/abrir.ts"));
 const P = await import(await fuente("../components/claude/mods/pulsar.ts"));
+const K = await import(await fuente("../components/claude/mods/teclas.ts"));
 const fixture = async (n) => JSON.parse(await leer(`./fixtures/mods/${n}.json`));
 
 /** Recorre los nodos traducidos. */
@@ -296,6 +297,40 @@ test("pulsar: qué se reintenta y qué se le dice a la persona", () => {
   // Español neutro, sin voseo.
   for (const e of ["sin_acuse", "no_esta", "no_a_la_vista", "sin_atajo", "ocupado", "fallo", "sin_respuesta", "envio", ""])
     assert.doesNotMatch(P.mensajePulsar(e), /(respondelo|abrilo|esperá|pulsá|devolvelo)/i);
+});
+
+test("teclas: cada hotkey del panel real de mods-config lleva a su botón (sin teclas crudas)", async () => {
+  const ev = await fixture("panel-mods-config");
+  const teclas = K.teclasDelDibujo(T.traducir(ev.arbol, ev.mod, { rigido: true }));
+  // Las del mod: m cambia lo que se edita, 1–9 (y 0) eligen un elemento, x cierra, p el tablero.
+  for (const t of ["m", "1", "2", "9", "x", "p"]) assert.ok(teclas.has(t), `falta la tecla ${t}`);
+  assert.equal(teclas.get("m").clave, "editando");
+  assert.equal(teclas.get("x").clave, "cerrar");
+  assert.match(teclas.get("1").clave, /^elegir-/);
+  for (const t of teclas.values()) {
+    assert.equal(t.mod, "mods-config");
+    assert.match(t.tecla, /^[0-9a-z]$/);
+  }
+  assert.match(K.resumenTeclas(teclas.keys()), /^1–9, (0, )?m/);
+});
+
+test("teclas: empates como en la terminal, y qué evento es una hotkey", () => {
+  const boton = (mod, key, hotkey) => ({ type: "Button", props: { key, hotkey }, press: { mod } });
+  const mismo = K.teclasDelDibujo(T.traducir([boton("a", "uno", "q"), boton("a", "dos", "q")], "a"));
+  assert.equal(mismo.get("q").clave, "dos", "del mismo mod gana el último");
+  const otros = K.teclasDelDibujo(T.traducir([boton("a", "uno", "q"), boton("b", "dos", "q"), boton("a", "tres", "q")], "a"));
+  assert.equal(otros.has("q"), false, "de dos mods, ninguno");
+  const mal = K.teclasDelDibujo(T.traducir([boton("a", "uno", "Enter"), boton("a", "dos", "ab")], "a"));
+  assert.equal(mal.size, 0);
+  const ev = (key, m = {}) => ({ key, ctrlKey: false, altKey: false, metaKey: false, ...m });
+  assert.equal(K.teclaDeEvento(ev("t")), "t");
+  assert.equal(K.teclaDeEvento(ev("T")), "t", "Shift+T es t, como en el motor");
+  assert.equal(K.teclaDeEvento(ev("7")), "7");
+  for (const e of [ev("t", { ctrlKey: true }), ev("t", { altKey: true }), ev("Enter"), ev("ArrowUp"), ev(" "), ev("ñ"), ev("!")])
+    assert.equal(K.teclaDeEvento(e), null, e.key);
+  assert.equal(K.resumenTeclas(["3", "1", "2", "0", "x", "t"]), "1–3, 0, x, t");
+  assert.equal(K.resumenTeclas(["1", "5"]), "1, 5");
+  assert.equal(K.resumenTeclas([]), "");
 });
 
 /** Las declaraciones de una regla de `Mods.module.css` (la primera con ese selector exacto). */

@@ -377,6 +377,31 @@
   overscroll-behavior-x: contain;
 }
 
+/* Con el foco en el dibujo (o en uno de sus botones), las teclas van al mod:
+   el anillo lo dice, con o sin teclado. */
+.lienzo:focus {
+  outline: none;
+}
+
+.lienzo[data-teclas] {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: -2px;
+  border-radius: 0 0 var(--mic-radius-md) var(--mic-radius-md);
+}
+
+.pistaTeclas {
+  margin: 0;
+  padding: 4px 10px 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  border-top: 1px solid var(--mic-border);
+}
+
+.pistaTeclas[hidden] {
+  display: none;
+}
+
 .explica {
   margin: 0;
   padding: 0 10px 8px;

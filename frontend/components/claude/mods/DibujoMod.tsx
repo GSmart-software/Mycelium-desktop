@@ -30,6 +30,9 @@ export const TITULO_BOTON = "Se pulsa en la terminal cruda";
 type Contexto = { sitio: "banda" | "panel"; panel?: string; onPulsar?: PulsarMod; pulsando?: string; motivo?: string };
 
 function dibujar(nodos: NodoDibujo[], ctx: Contexto): ReactNode[] {
+  // Un botón se identifica por su clave, no por su lugar: si el mod cambia el
+  // dibujo al pulsarlo, el mismo botón sigue montado y no pierde el foco.
+  const claves = new Set<string>();
   return nodos.map((n, i) => {
     switch (n.k) {
       case "texto":
@@ -51,9 +54,11 @@ function dibujar(nodos: NodoDibujo[], ctx: Contexto): ReactNode[] {
         const atajo = n.atajo ? ` (en la terminal, tecla ${n.atajo})` : "";
         const esEste = ctx.pulsando !== undefined && ctx.pulsando === n.clave;
         const espera = ctx.pulsando !== undefined;
+        const id = n.clave && !claves.has(n.clave) ? `b:${n.clave}` : i;
+        if (n.clave) claves.add(n.clave);
         return (
           <button
-            key={i}
+            key={id}
             type="button"
             className={n.plano ? `${s.boton} ${s.plano}` : s.boton}
             style={n.estilo as CSSProperties}
@@ -61,7 +66,7 @@ function dibujar(nodos: NodoDibujo[], ctx: Contexto): ReactNode[] {
             aria-disabled={pulsar && espera ? true : undefined}
             aria-busy={esEste || undefined}
             data-pulsando={esEste ? "" : undefined}
-            title={pulsar ? (esEste ? "Pulsando…" : n.etiqueta || undefined) : (ctx.motivo ?? `${TITULO_BOTON}${atajo}`)}
+            title={pulsar ? (esEste ? "Pulsando…" : [n.etiqueta, n.atajo && ctx.sitio === "panel" ? `tecla ${n.atajo}` : ""].filter(Boolean).join(" · ") || undefined) : (ctx.motivo ?? `${TITULO_BOTON}${atajo}`)}
             aria-label={n.etiqueta || undefined}
             onClick={pulsar && !espera ? () => pulsar(n.mod, ctx.sitio, n.clave, ctx.panel) : undefined}
           >

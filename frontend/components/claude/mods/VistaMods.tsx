@@ -12,9 +12,15 @@
  * - Los botones del panel **a la vista** se pulsan desde aquí si la sesión sabe
  *   hacerlo (`mods_pulsar`); los de los demás, no (la terminal no los dibuja):
  *   primero hay que abrirlo. Sin región viva: se redibuja cada pocos segundos.
+ * - **Las teclas del panel** (`teclas.ts`): el dibujo de cada panel se enfoca
+ *   con un clic o con Tab desde la vista. Con el foco ahí, un dígito o una
+ *   letra que sea la `hotkey` de un botón del mod pulsa ese botón (con
+ *   `mods_pulsar`, nunca una tecla cruda a la terminal); Tab recorre sus
+ *   botones y Esc devuelve el foco al compositor. Ningún atajo de Mycelium se
+ *   queda con esas teclas mientras tanto (los de Ctrl o Alt sí siguen).
  */
 import { PanelRightClose, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { PanelMod } from "@/lib/ia/sesion/modelo";
 import { horaCorta } from "@/lib/ia/sesion/formato";
@@ -23,6 +29,8 @@ import { usePulsarMods } from "@/stores/pulsarModsStore";
 import { comoAbrir, textoComando } from "./abrir";
 import { AvisoPulsar, usePulsarEnSesion } from "./AvisoPulsar";
 import { DibujoMod, type PulsarMod } from "./DibujoMod";
+import { resumenTeclas, teclaDeEvento, teclasDelDibujo } from "./teclas";
+import { traducir } from "./traducir";
 import s from "./Mods.module.css";
 
 export type PropsVistaMods = {
@@ -42,8 +50,27 @@ export default function VistaMods({ sesion, selector, onPlegar, cajon, onCerrar 
   const onPulsar = usePulsarEnSesion(sesion);
 
   const paneles = mods?.paneles ?? [];
+
+  /**
+   * Tab dentro de la vista recorre sus controles y los dibujos de los paneles
+   * (el workspace no recorre con Tab: sin esto, el dibujo de un panel solo se
+   * enfocaría con un clic). Dentro de un dibujo, Tab es del dibujo.
+   */
+  const alTecla = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    const raiz = e.currentTarget;
+    const lugares = [...raiz.querySelectorAll<HTMLElement>("button:not(:disabled), [tabindex='0']")].filter(
+      (el) => el.getClientRects().length > 0 && !el.closest("[tabindex='0'] button"),
+    );
+    if (lugares.length === 0) return;
+    const i = lugares.indexOf(document.activeElement as HTMLElement);
+    const j = i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + lugares.length) % lugares.length;
+    e.preventDefault();
+    lugares[j].focus();
+  };
+
   return (
-    <aside className={cajon ? `${s.vista} ${s.cajon}` : s.vista} aria-label="Mods" data-sesion={sesion}>
+    <aside className={cajon ? `${s.vista} ${s.cajon}` : s.vista} aria-label="Mods" data-sesion={sesion} onKeyDown={alTecla}>
       <div className={s.cab}>
         {selector}
         {cajon ? (
@@ -105,6 +132,100 @@ function PanelDeMod({ sesion, panel, viva, onPulsar }: { sesion: IdSesion; panel
       });
   };
 
+  // ── Las teclas del panel ──
+  const lienzo = useRef<HTMLDivElement>(null);
+  const [enfocado, setEnfocado] = useState(false);
+  const sePulsa = !!(panel.aLaVista && viva && onPulsar);
+  const teclas = useMemo(
+    () => (panel.arbol === undefined ? new Map() : teclasDelDibujo(traducir(panel.arbol, panel.mod, { rigido: true }))),
+    [panel.arbol, panel.mod],
+  );
+  const idPista = `${idTitulo}-teclas`;
+  /** Las teclas que llegan mientras otra se pulsa esperan su turno (pocas: no se acumulan). */
+  const cola = useRef<{ fin: Promise<unknown>; esperando: number }>({ fin: Promise.resolve(), esperando: 0 });
+
+  const pulsarTecla = (tecla: string) => {
+    const t = teclas.get(tecla);
+    if (!t || !sePulsa) return;
+    const c = cola.current;
+    if (c.esperando >= 3) return;
+    c.esperando++;
+    c.fin = c.fin
+      .then(() => usePulsarMods.getState().pulsar(sesion, { mod: t.mod, sitio: "panel", panel: panel.id, boton: t.clave }))
+      .catch(() => undefined)
+      .finally(() => {
+        c.esperando--;
+      });
+  };
+
+  /** Esc: el foco vuelve a Mycelium, al compositor de la pestaña (o a la pestaña). */
+  const salir = () => {
+    const pestana = lienzo.current?.closest<HTMLElement>("[data-pestana-claude]");
+    const campo = pestana?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
+    (campo ?? pestana)?.focus();
+  };
+
+  const alTecla = (e: KeyboardEvent<HTMLDivElement>) => {
+    const tomar = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      tomar();
+      salir();
+      return;
+    }
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      // Tab recorre los botones del dibujo (y el dibujo mismo), en rueda: el
+      // workspace no recorre con Tab, y en la terminal Tab hace esto dentro del panel.
+      const raiz = lienzo.current;
+      if (!raiz) return;
+      const lugares = [raiz, ...raiz.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+      const i = lugares.indexOf(document.activeElement as HTMLElement);
+      const j = (i + (e.shiftKey ? -1 : 1) + lugares.length) % lugares.length;
+      tomar();
+      lugares[j]?.focus();
+      return;
+    }
+    const tecla = teclaDeEvento(e);
+    if (tecla === null) return;
+    // Un dígito o una letra con el foco en el panel es del mod: no se la queda
+    // ningún atajo de Mycelium (ni el salto por tecleo de las listas).
+    tomar();
+    if (!e.repeat) pulsarTecla(tecla);
+  };
+
+  const alEnfocar = () => setEnfocado(true);
+  const alDesenfocar = (e: FocusEvent<HTMLDivElement>) => {
+    const raiz = lienzo.current;
+    const hacia = e.relatedTarget as Node | null;
+    if (raiz && hacia && raiz.contains(hacia)) return;
+    if (!hacia) {
+      // El foco no fue a ningún lado: si es porque el botón enfocado se
+      // redibujó (el mod cambió su dibujo al pulsarlo), se queda en el panel
+      // en vez de caer en `body` (y de ahí, fuera de la pestaña).
+      const se = e.target as HTMLElement;
+      requestAnimationFrame(() => {
+        if (raiz && raiz.isConnected && !se.isConnected && (document.activeElement === document.body || !document.activeElement)) {
+          raiz.focus();
+          return;
+        }
+        if (!raiz?.contains(document.activeElement)) setEnfocado(false);
+      });
+      return;
+    }
+    setEnfocado(false);
+  };
+
+  const resumen = resumenTeclas(teclas.keys());
+  const pista = !sePulsa
+    ? panel.aLaVista
+      ? "Sus botones se pulsan en la terminal cruda · Esc para salir"
+      : "Ábrelo para usar sus teclas · Esc para salir"
+    : resumen
+      ? `Las teclas van a ${panel.mod} (${resumen}) · Esc para salir`
+      : `${panel.mod} no tiene teclas: Tab recorre sus botones · Esc para salir`;
+
   return (
     <section className={s.panel} aria-labelledby={idTitulo}>
       <div className={s.panelCab}>
@@ -126,19 +247,37 @@ function PanelDeMod({ sesion, panel, viva, onPulsar }: { sesion: IdSesion; panel
         )}
       </div>
       {panel.arbol !== undefined && (
-        <div className={s.lienzo}>
-          <DibujoMod
-            arbol={panel.arbol}
-            mod={panel.mod}
-            sitio="panel"
-            panel={panel.id}
-            columnas={panel.columnas}
-            // Solo el panel a la vista se dibuja en la terminal: el resto no se puede pulsar.
-            onPulsar={panel.aLaVista && viva ? onPulsar : undefined}
-            motivo={onPulsar && !panel.aLaVista ? "Ábrelo para pulsar sus botones" : undefined}
-            pulsando={pulsando ? (pulsando.sitio === "panel" && pulsando.panel === panel.id ? pulsando.boton : "") : undefined}
-          />
-        </div>
+        <>
+          <div
+            ref={lienzo}
+            className={s.lienzo}
+            tabIndex={0}
+            role="group"
+            aria-label={`Panel de ${panel.mod}`}
+            aria-describedby={idPista}
+            aria-keyshortcuts={sePulsa && teclas.size ? [...teclas.keys()].join(" ") : undefined}
+            data-esc-propio=""
+            data-teclas={enfocado ? "" : undefined}
+            onKeyDown={alTecla}
+            onFocus={alEnfocar}
+            onBlur={alDesenfocar}
+          >
+            <DibujoMod
+              arbol={panel.arbol}
+              mod={panel.mod}
+              sitio="panel"
+              panel={panel.id}
+              columnas={panel.columnas}
+              // Solo el panel a la vista se dibuja en la terminal: el resto no se puede pulsar.
+              onPulsar={sePulsa ? onPulsar : undefined}
+              motivo={onPulsar && !panel.aLaVista ? "Ábrelo para pulsar sus botones" : undefined}
+              pulsando={pulsando ? (pulsando.sitio === "panel" && pulsando.panel === panel.id ? pulsando.boton : "") : undefined}
+            />
+          </div>
+          <p id={idPista} className={s.pistaTeclas} hidden={!enfocado}>
+            {pista}
+          </p>
+        </>
       )}
       {!panel.aLaVista && viva && como.tipo === "varios" && (
         <p className={s.explica}>
