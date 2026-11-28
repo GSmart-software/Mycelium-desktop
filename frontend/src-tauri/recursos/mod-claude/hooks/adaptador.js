@@ -19,6 +19,7 @@
  */
 import { crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import { crearMods, modsBanda, modsCerrado, modsComando, modsComandos, modsPanel, modsPropio, modsSuscribir } from "./mods.js";
 import {
   HERRAMIENTAS_AGENTE,
   HERRAMIENTAS_DE_LA_PERSONA,
@@ -123,16 +124,11 @@ const st = {
   modeloInformado: null,
   /** Los globos de texto abiertos, para cerrarlos si el turno termina de golpe. */
   cierresTexto: new Set(),
-  /** El nombre de este mod (para no capturar lo propio). */
-  propio: "mycelium-panel",
-  /** El último JSON enviado de cada sitio de `ui_mod`. */
-  modsClave: new Map(),
-  /** Diagnóstico de la prueba (`MYCELIUM_PANEL_MODS_DIAG=1`). */
-  diagMods: false,
-  diag: { llamadas: 0, envios: 0, bytes: 0, msSerializar: 0, filas: {} },
 };
 
 const emitir = (ev) => st.canal?.emitir(ev);
+/** La interfaz de los otros mods (`mods.js`, capacidad `mods`). */
+const mods = crearMods(emitir);
 const turnoActual = () => st.turno ?? st.ultimoTurno ?? "sin-turno";
 
 /** @type {import("claude-code").Register} */
@@ -532,7 +528,7 @@ export const register = (on) => {
     return next(e);
   });
 
-  // ── La interfaz de los otros mods (prueba de factibilidad, capacidad `mods`) ─
+  // ── La interfaz de los otros mods (capacidad `mods`, ver `mods.js`) ─────────
 
   // La franja sobre el prompt, ya armada: una fila por mod, en el orden de la
   // cadena. `AbovePromptList` recibe las filas asentadas de todos los mods, así
@@ -541,113 +537,44 @@ export const register = (on) => {
   on("ui.render", { component: "AbovePromptList" }, async ($, e, next) => {
     const r = await next(e);
     try {
-      if (st.activo) {
-        if (st.diagMods) st.diag.modsEnBanda = (e.props.rows ?? []).map((f) => f.plugin);
-        const filas = (e.props.rows ?? []).filter((f) => f.plugin !== st.propio);
-        capturarMods("banda", "banda", {
-          filas: filas.map((f) => ({ mod: f.plugin, arbol: f.tree })),
-          columnas: e.props.bodyColumns,
-          trabajando: e.props.isWorking,
-          plegada: e.props.isCollapsed,
-        }, e);
-      }
+      if (st.activo) modsBanda($, mods, e);
     } catch {
       // Observar.
     }
     return r;
-  });
-
-  // Diagnóstico de la prueba: el orden de la cadena de `AbovePrompt` entre un
-  // `--plugin-dir` y los instalados. Con `{ plugin: "*" }` el hook oye la fila
-  // de cada mod; lo que trae `next(e)` es lo que dibujó ese mod (y los de abajo).
-  on("ui.render", { component: "AbovePrompt", plugin: "*" }, async ($, e, next) => {
-    const r = await next(e);
-    try {
-      if (st.activo && st.diagMods) {
-        st.diag.filas[e.plugin ?? "?"] = { llamadas: (st.diag.filas[e.plugin ?? "?"]?.llamadas ?? 0) + 1, trae: resumenArbol(r) };
-      }
-    } catch {
-      // Observar.
-    }
-    return r;
-  });
-
-  // Diagnóstico: los clics que llegan a los botones de cualquier mod (`{ plugin: "*" }`).
-  on("ui.press", { plugin: "*" }, async ($, e, next) => {
-    try {
-      if (st.activo && st.diagMods) emitir({ tipo: "ui_mod_clic", mod: e.plugin, elemento: e.element, componente: e.component, instancia: e.requestId, superficie: e.surface });
-    } catch {
-      // Observar.
-    }
-    return next(e);
   });
 
   // Los paneles que abren los otros mods (`$.ui.open`): uno por `requestId`.
   on("ui.render", { component: "Pane", plugin: "*" }, async ($, e, next) => {
     const r = await next(e);
     try {
-      if (st.activo && e.plugin !== st.propio) {
-        capturarMods("panel", `panel:${e.plugin}:${e.requestId}`, {
-          panel: e.requestId,
-          mod: e.plugin,
-          arbol: r,
-          columnas: e.props.bodyColumns,
-          ubicacion: e.props.placement,
-        }, e);
-      }
+      if (st.activo) modsPanel($, mods, e, r);
     } catch {
       // Observar.
     }
     return r;
   });
-};
 
-/** Un resumen corto de un árbol para el diagnóstico: tipo raíz y cantidad de nodos. */
-function resumenArbol(arbol) {
-  if (!arbol) return null;
-  let nodos = 0;
-  const tipos = new Set();
-  const recorrer = (n) => {
-    if (!n || typeof n !== "object") return;
-    nodos++;
-    if (n.type) tipos.add(n.type);
-    const hijos = n.props?.children ?? n.children;
-    if (Array.isArray(hijos)) hijos.forEach(recorrer);
-    else if (hijos && typeof hijos === "object") recorrer(hijos);
-  };
-  recorrer(arbol);
-  return { raiz: arbol.type ?? typeof arbol, nodos, tipos: [...tipos] };
-}
-
-/**
- * Manda `ui_mod` si el dibujo de ese sitio cambió desde el último envío. La
- * comparación es por el JSON: sin cambios no sale nada, aunque el motor vuelva a
- * llamar el hook (un reloj de un mod invalida cada pocos segundos).
- */
-function capturarMods(sitio, clave, datos, e) {
-  st.diag.llamadas++;
-  const t0 = Date.now();
-  let json;
-  try {
-    // El `handle` de un botón cambia en cada dibujo (es el cierre del mod) y a
-    // Mycelium no le sirve: se quita, y queda de quién es el botón.
-    json = JSON.stringify(datos, (k, v) => (k === "press" && v && typeof v === "object" ? { mod: v.plugin } : v));
-  } catch {
-    return;
-  }
-  st.diag.msSerializar += Date.now() - t0;
-  st.diag.bytes += json.length;
-  if (st.modsClave.get(clave) === json) return;
-  st.modsClave.set(clave, json);
-  st.diag.envios++;
-  emitir({
-    tipo: "ui_mod",
-    sitio,
-    superficie: e.surface,
-    ...(e.viewport ? { vista: e.viewport } : {}),
-    ...JSON.parse(json),
+  // Un panel que se cierra deja de estar a la vista.
+  on("ui.close", async ($, e, next) => {
+    try {
+      if (st.activo) modsCerrado($, mods, e.id);
+    } catch {
+      // Observar.
+    }
+    return next(e);
   });
-}
+
+  // El comando de un mod que corre: si abre un panel, es el que lo vuelve a abrir.
+  on("command.run", async ($, e, next) => {
+    try {
+      if (st.activo) modsComando(mods, e);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+};
 
 async function arrancar($, e) {
   if (st.activo) return;
@@ -707,20 +634,9 @@ async function arrancar($, e) {
   });
   if (modelo) informarModelo(modelo, true);
   try {
-    st.propio = $.plugin.name ?? st.propio;
+    modsPropio(mods, $.plugin.name);
   } catch {
     // El de reserva.
-  }
-  try {
-    st.diagMods = (await $.env.get("MYCELIUM_PANEL_MODS_DIAG")) === "1";
-  } catch {
-    st.diagMods = false;
-  }
-  if (st.diagMods) {
-    // Cada 5 s, cuántas veces se llamó a los hooks de dibujo y cuánto pesó.
-    $.clock.every(5000, () => {
-      emitir({ tipo: "ui_mod_diag", ...st.diag, filas: { ...st.diag.filas } });
-    });
   }
   st.canal.arrancarOrdenes();
   void emitirComandos($, true);
@@ -996,6 +912,7 @@ async function emitirComandos($, forzar) {
   if (!st.activo) return;
   try {
     const lista = await $.command.list();
+    modsComandos(mods, lista);
     const comandos = lista.map((c) => ({
       nombre: c.name,
       ...(c.description ? { descripcion: c.description } : {}),
@@ -1003,6 +920,7 @@ async function emitirComandos($, forzar) {
       // Mycelium, sus skills. `plugin` y `mcp` (los prompts de un servidor MCP) van
       // como plugin. El motor no distingue skill de comando propio.
       origen: c.source === "builtin" ? "servicio" : c.source === "user" ? "skill" : "plugin",
+      ...(c.plugin ? { mod: c.plugin } : {}),
     }));
     const clave = JSON.stringify(comandos);
     if (!forzar && clave === st.comandosClave) return;
@@ -1106,6 +1024,9 @@ async function manejarOrden($, orden) {
       // sesiones y, a mitad de una conversación, abre un diálogo de confirmación
       // en la terminal oculta. El panel cambia el modelo con la orden `modelo`.
       if (nombre === "model") return { ok: false, error: "Para cambiar el modelo usa la orden «modelo»: /model cambia el predeterminado del usuario." };
+      // Si es el de un mod y abre un panel, es el que lo vuelve a abrir (el
+      // `command.run` de un comando que corre este mod no pasa por sus hooks).
+      modsComando(mods, { command: nombre, args: orden.argumentos });
       const r = await $.command.run({ command: nombre, ...(orden.argumentos ? { args: orden.argumentos } : {}) });
       return { ok: r?.exitCode === undefined || r.exitCode === 0, ...(r?.exitCode ? { error: r.text } : {}) };
     }
@@ -1115,6 +1036,12 @@ async function manejarOrden($, orden) {
     case "pedir_consumo":
       await emitirConsumo($, true);
       return { ok: true };
+    case "mods_suscribir":
+      modsSuscribir($, mods, orden.activo === true);
+      return { ok: true };
+    case "mods_pulsar":
+      // Contrato sin implementar: Claude Code no deja pulsar el botón de otro mod.
+      return { ok: false, error: "Todavía no se puede pulsar el botón de otro mod desde Mycelium: púlsalo en la terminal cruda." };
     default:
       return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
   }
