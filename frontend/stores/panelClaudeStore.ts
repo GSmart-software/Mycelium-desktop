@@ -220,8 +220,8 @@ export const usePanelClaude = create<Estado>()((set, get) => {
         if (v.turnoActual && v.permisosPendientes.length <= 1) ev.push({ tipo: "turno_fin", sesion, ts: ts + 2, turno: v.turnoActual, motivo: "terminado" });
         break;
       }
-      case "comando":
-        if (orden.nombre === "model" && orden.argumentos) ev.push({ tipo: "modelo", sesion, ts, modelo: orden.argumentos });
+      case "modelo":
+        ev.push({ tipo: "modelo", sesion, ts, modelo: orden.modelo });
         break;
       case "avisar":
         ev.push({ tipo: "aviso_visto", sesion, ts: ts + 1, aviso: orden.aviso });
@@ -391,8 +391,11 @@ export const usePanelClaude = create<Estado>()((set, get) => {
 
     cambiarModelo: async (sesion, modelo) => {
       const v = get().sesiones[sesion];
-      if (!v || v.estado !== "quieta") return;
-      await ordenar(sesion, { orden: "comando", id: nuevoId(), nombre: "model", argumentos: modelo });
+      // Solo para esta sesión: `/model` cambiaría el modelo predeterminado del
+      // usuario y abriría un diálogo en la terminal oculta (ver la orden en
+      // `protocolo.ts`). Sin la capacidad `modelo`, el adaptador no sabe hacerlo.
+      if (!v || v.estado !== "quieta" || !v.capacidades.includes("modelo")) return;
+      await ordenar(sesion, { orden: "modelo", id: nuevoId(), modelo });
     },
 
     pedirComandos: async (sesion) => {

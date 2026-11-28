@@ -42,7 +42,7 @@ mod registro;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -114,13 +114,57 @@ fn dir_datos<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .join("panel-claude"))
 }
 
-/// El mod de Claude Code: en la app instalada, en sus recursos; en
-/// desarrollo, en `src-tauri/recursos/mod-claude`.
+/// El mod de Claude Code, **copiado** a `<datos de la app>/panel-claude/mod-claude`.
+///
+/// El original está en los recursos de la app instalada o, en desarrollo, en
+/// `src-tauri/recursos/mod-claude`. No se usa en su lugar porque Claude Code,
+/// lanzado con `--plugin-dir`, **escribe dentro de la carpeta del plugin**
+/// (`.claude-plugin/types/`, un `tsconfig.json`): en Program Files no puede, y
+/// en desarrollo ensuciaría el repo. Se vuelve a copiar en cada lanzamiento
+/// (son unos pocos KB), así una actualización de Mycelium trae su mod.
 fn ruta_mod<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let instalado = app.path().resource_dir().ok().map(|r| r.join("recursos").join("mod-claude"));
     let desarrollo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("recursos").join("mod-claude");
-    instalado.into_iter().chain([desarrollo]).find(|p| p.is_dir())
+    let origen = instalado.into_iter().chain([desarrollo]).find(|p| p.join(".claude-plugin").is_dir())?;
+    let destino = dir_datos(app).ok()?.join("mod-claude");
+    for sub in [".claude-plugin", "hooks"] {
+        if copiar_carpeta(&origen.join(sub), &destino.join(sub)).is_err() {
+            return None;
+        }
+    }
+    Some(destino)
 }
+
+/// Copia los archivos de `origen` a `destino` (sin bajar a subcarpetas que el
+/// motor genera, como `types/`).
+fn copiar_carpeta(origen: &Path, destino: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destino)?;
+    for e in std::fs::read_dir(origen)? {
+        let e = e?;
+        if e.file_type()?.is_file() {
+            std::fs::copy(e.path(), destino.join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Variables que Claude Code le pone a sus procesos hijos. Si Mycelium corre
+/// desde una sesión de Claude (en desarrollo, o lanzado desde su terminal), las
+/// hereda; pasadas a la sesión del panel, la hacen pasar por subsesión y **no
+/// guarda su transcripción** (`CLAUDE_CODE_CHILD_SESSION`). Se quitan.
+const ENTORNO_HEREDADO_DE_CLAUDE: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_PID",
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_DATA",
+    "CLAUDE_CODE_SSE_PORT",
+    "TRACEPARENT",
+];
 
 fn uuid_v4() -> Result<String, String> {
     let mut b = [0u8; 16];
@@ -288,6 +332,9 @@ pub async fn claude_sesion_crear(
     let mut cmd = CommandBuilder::new(&programa);
     cmd.args(&args);
     cmd.cwd(&vault);
+    for v in ENTORNO_HEREDADO_DE_CLAUDE {
+        cmd.env_remove(v);
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("MYCELIUM_PANEL_URL", format!("http://127.0.0.1:{puerto}"));
     cmd.env("MYCELIUM_PANEL_TOKEN", &token);

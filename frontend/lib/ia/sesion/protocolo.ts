@@ -4,9 +4,9 @@
  * Es el idioma común entre la pestaña de conversación y **cualquier** servicio de
  * IA ([[La IA de Mycelium no depende de un solo servicio]]): la pestaña solo
  * entiende esto, y un **adaptador** por servicio traduce en los dos sentidos. Para
- * Claude Code el adaptador es el mod que Mycelium instala en el vault
- * (`.claude/skills/mycelium-panel/`): corre dentro de Claude Code y manda estos
- * eventos, no «lo que Claude le da».
+ * Claude Code el adaptador es el mod que va **dentro de la app**
+ * (`src-tauri/recursos/mod-claude/`, cargado con `--plugin-dir`; ver `canal.ts`):
+ * corre dentro de Claude Code y manda estos eventos, no «lo que Claude le da».
  *
  * Reglas del contrato:
  * - **Versionado**: `PROTOCOLO_VERSION`. Un campo nuevo opcional no sube la mayor;
@@ -206,6 +206,13 @@ export type OrdenSesion =
   | { orden: "avisar"; id: string; aviso: string; texto: string }
   | { orden: "responder_permiso"; id: string; permiso: IdPermiso; decision: "permitir" | "negar"; siempre?: boolean; motivo?: string }
   | { orden: "comando"; id: string; nombre: string; argumentos?: string }
+  /**
+   * Cambiar el modelo **solo para esta sesión** (spec § 4.6). No va por `/model`:
+   * ese comando guarda el modelo como el predeterminado del usuario y, a mitad de
+   * una conversación, abre un diálogo en la terminal oculta. El adaptador lo
+   * aplica a cada paso siguiente y responde con el evento `modelo`.
+   */
+  | { orden: "modelo"; id: string; modelo: string }
   | { orden: "pedir_comandos"; id: string }
   | { orden: "pedir_consumo"; id: string };
 
