@@ -42,6 +42,25 @@
   display: inline;
 }
 
+/* En un panel, la disposición de la terminal: el dibujo ocupa el panel y al
+   menos las columnas con las que dibujó el mod (`min-width` en línea, desde
+   `DibujoMod`); las cajas y los textos no se encogen por debajo de su palabra
+   más larga, así que nunca cortan una palabra por la mitad. Lo que no entra
+   desborda y el `.lienzo` lo desplaza a lo ancho. */
+.terminal .caja,
+.terminal .letra {
+  min-width: auto;
+}
+
+.terminal .letra {
+  overflow-wrap: normal;
+}
+
+.terminal .boton {
+  max-width: none;
+  flex-shrink: 0;
+}
+
 /* Un `Button`: se pulsa desde aquí si la sesión sabe hacerlo (`mods_pulsar`). */
 .boton {
   display: inline-flex;
@@ -349,10 +368,13 @@
   outline-offset: 1px;
 }
 
+/* La caja del dibujo de un panel: se desplaza a lo ancho (y a lo alto) si el
+   dibujo de terminal no entra. */
 .lienzo {
   padding: 6px 8px 8px;
   overflow: auto;
   max-height: 60vh;
+  overscroll-behavior-x: contain;
 }
 
 .explica {

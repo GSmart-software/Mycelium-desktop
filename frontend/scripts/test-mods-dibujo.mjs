@@ -297,3 +297,62 @@ test("pulsar: qué se reintenta y qué se le dice a la persona", () => {
   for (const e of ["sin_acuse", "no_esta", "no_a_la_vista", "sin_atajo", "ocupado", "fallo", "sin_respuesta", "envio", ""])
     assert.doesNotMatch(P.mensajePulsar(e), /(respondelo|abrilo|esperá|pulsá|devolvelo)/i);
 });
+
+/** Las declaraciones de una regla de `Mods.module.css` (la primera con ese selector exacto). */
+function regla(css, selector) {
+  css = css.replace(/\r\n/g, "\n");
+  // El selector empieza su línea y no sigue a otro de la misma regla (sin «,» antes).
+  const buscado = `\n${selector} {\n`;
+  let i = -1;
+  for (let j = css.indexOf(buscado); j >= 0; j = css.indexOf(buscado, j + 1)) {
+    if (css[j - 1] !== ",") {
+      i = j;
+      break;
+    }
+  }
+  assert.ok(i >= 0, `falta la regla ${selector}`);
+  return css.slice(css.indexOf("{", i) + 1, css.indexOf("}", i));
+}
+
+test("un panel conserva la disposición de la terminal: no encoge cajas ni corta palabras, se desplaza a lo ancho", async () => {
+  for (const n of ["panel-mods-config", "panel-progreso", "panel-mods-tablero"]) {
+    const ev = await fixture(n);
+    assert.ok(ev.columnas > 0, `${n} trae el ancho de su terminal`);
+    const rigido = T.traducir(ev.arbol, ev.mod, { rigido: true });
+    const suelto = T.traducir(ev.arbol, ev.mod);
+    assert.deepEqual(T.desconocidos(rigido), []);
+    // En el panel, las cajas con ancho conservan sus columnas y no se topan al 100 %.
+    recorrer(rigido, (x) => {
+      if (x.k === "caja" && x.estilo.width) {
+        assert.match(x.estilo.width, /^\d+ch$/);
+        assert.equal(x.estilo.maxWidth, undefined, `${n}: una caja de panel no se topa`);
+      }
+    });
+    // Lo demás es igual: mismo texto y mismos nodos que en la franja.
+    const textos = (ns) => {
+      const r = [];
+      recorrer(ns, (x) => x.k === "texto" && r.push(x.texto));
+      return r.join("");
+    };
+    assert.equal(textos(rigido), textos(suelto));
+  }
+  // El caso del defecto: «Elementos » es un texto que no corta (`wrap` normal), junto a uno largo.
+  const config = T.traducir((await fixture("panel-mods-config")).arbol, "mods-config", { rigido: true });
+  let elementos;
+  recorrer(config, (x) => {
+    if (x.k === "letra" && x.hijos.length === 1 && x.hijos[0].texto === "Elementos ") elementos = x;
+  });
+  assert.ok(elementos && !elementos.corta, "«Elementos » se traduce como texto que no trunca");
+
+  // El CSS: en un panel, ni cajas ni textos bajan de su palabra más larga, las
+  // palabras no se parten y el lienzo se desplaza; la franja sigue recortando.
+  const css = await leer("../components/claude/mods/Mods.module.css");
+  assert.match(regla(css, ".terminal .caja,\n.terminal .letra").replace(/\s+/g, " "), /min-width: auto/);
+  assert.match(regla(css, ".terminal .letra"), /overflow-wrap: normal/);
+  assert.match(regla(css, ".lienzo"), /overflow: auto/);
+  assert.match(regla(css, ".letra"), /overflow-wrap: anywhere/, "la franja sigue cortando donde haga falta");
+  const dibujo = await leer("../components/claude/mods/DibujoMod.tsx");
+  assert.match(dibujo, /const rigido = sitio === "panel"/);
+  assert.match(dibujo, /minWidth: `\$\{Math\.round\(columnas\)\}ch`/);
+  assert.match(await leer("../components/claude/mods/VistaMods.tsx"), /columnas=\{panel\.columnas\}/);
+});

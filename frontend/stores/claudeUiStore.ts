@@ -11,7 +11,8 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
  *
  * Lo de la sesión en sí (eventos, conversación, consumo) vive en
  * `panelClaudeStore`; esto es solo de la pestaña. Se persiste lo que es
- * preferencia de forma (proporción del divisor, paneles plegados); lo que es de
+ * preferencia de forma (proporción del divisor, ancho del panel derecho,
+ * paneles plegados); lo que es de
  * esta corrida —detección, lista, ventanas desprendidas— no, porque al
  * reiniciar no vale (las ventanas y los procesos no sobreviven).
  */
@@ -31,6 +32,12 @@ type Estado = {
   mitades: MitadesPlegadas;
   /** El tablero plegado a su tira de 44px. */
   tableroPlegado: boolean;
+  /**
+   * El ancho del panel derecho (Tablero · Mods), en px, como lo dejó el
+   * divisor. Al dibujar se acota a lo que entra (`ANCHO_TABLERO_MIN` y que el
+   * chat no baje de `ANCHO_CHAT_MIN`).
+   */
+  anchoTablero: number;
   /** Id de la última pestaña de Claude usada (para el rail y Ctrl+Alt+C). */
   ultimaPestana: string | null;
   /** La franja de los mods (sobre la línea de actividad) plegada a su cabecera. */
@@ -56,6 +63,7 @@ type Estado = {
   setIzqPlegado: (v: boolean) => void;
   setMitades: (m: MitadesPlegadas) => void;
   setTableroPlegado: (v: boolean) => void;
+  setAnchoTablero: (px: number) => void;
   setUltimaPestana: (tabId: string | null) => void;
   setFranjaModsPlegada: (v: boolean) => void;
   setVistaDerecha: (v: "tablero" | "mods") => void;
@@ -69,6 +77,13 @@ type Estado = {
 
 const acotar = (pct: number) => Math.min(80, Math.max(20, Math.round(pct)));
 
+/** El ancho mínimo (y por defecto) del panel derecho, en px. */
+export const ANCHO_TABLERO_MIN = 280;
+/** Lo mínimo que se le deja al chat al ensanchar el panel derecho, en px. */
+export const ANCHO_CHAT_MIN = 420;
+/** Un techo absoluto para lo guardado (el tope real depende del ancho de la pestaña). */
+const ANCHO_TABLERO_TECHO = 2000;
+
 export const useClaudeUi = create<Estado>()(
   persist(
     (set) => ({
@@ -76,6 +91,7 @@ export const useClaudeUi = create<Estado>()(
       izqPlegado: false,
       mitades: "",
       tableroPlegado: false,
+      anchoTablero: ANCHO_TABLERO_MIN,
       ultimaPestana: null,
       franjaModsPlegada: false,
       vistaDerecha: "tablero",
@@ -90,6 +106,8 @@ export const useClaudeUi = create<Estado>()(
       setIzqPlegado: (izqPlegado) => set({ izqPlegado }),
       setMitades: (mitades) => set({ mitades }),
       setTableroPlegado: (tableroPlegado) => set({ tableroPlegado }),
+      setAnchoTablero: (px) =>
+        set({ anchoTablero: Number.isFinite(px) ? Math.min(ANCHO_TABLERO_TECHO, Math.max(ANCHO_TABLERO_MIN, Math.round(px))) : ANCHO_TABLERO_MIN }),
       setUltimaPestana: (ultimaPestana) => set({ ultimaPestana }),
       setFranjaModsPlegada: (franjaModsPlegada) => set({ franjaModsPlegada }),
       setVistaDerecha: (vistaDerecha) => set({ vistaDerecha }),
@@ -116,6 +134,7 @@ export const useClaudeUi = create<Estado>()(
         izqPlegado: s.izqPlegado,
         mitades: s.mitades,
         tableroPlegado: s.tableroPlegado,
+        anchoTablero: s.anchoTablero,
         ultimaPestana: s.ultimaPestana,
         franjaModsPlegada: s.franjaModsPlegada,
         vistaDerecha: s.vistaDerecha,

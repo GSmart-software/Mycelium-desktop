@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods]
+sinonimos: [claude, claude code, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -82,6 +82,11 @@ A la derecha, el **tablero** es la memoria de trabajo de la sesión: decisiones,
 lo que se fijó. Lo que deba durar, llévalo al vault. Se pliega a una tira; en una pestaña
 angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl+Shift+B**).
 
+**El panel derecho se ensancha** (el tablero y la vista Mods): arrastra su borde izquierdo.
+Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho
+mínimo y **Fin** en el máximo; un **doble clic** lo devuelve al ancho de siempre. Nunca deja la
+conversación más angosta de lo que necesita, y Mycelium recuerda el ancho, también para el cajón.
+
 ## Tus mods
 
 Si usas **mods** de Claude Code (complementos que dibujan una franja sobre el prompt o un panel
@@ -95,6 +100,8 @@ oculta:
   oculta dibuja **uno a la vez**: el que está a la vista dice «A la vista»; los demás muestran
   su último dibujo con la hora y **Abrir**, que corre el comando del mod para volver a mostrarlo.
   Si el mod tiene varios comandos y no se sabe cuál lo abre, te los nombra para que lo abras tú.
+  Un panel conserva la forma que tiene en la terminal: si no entra a lo ancho, se desplaza
+  dentro de su caja en lugar de partir las palabras (o ensancha el panel derecho).
 
 **Los botones de tus mods se pulsan desde la pestaña**, con un clic, como en la terminal: el
 de la franja o el del panel que está **a la vista**. Los de un panel que no está a la vista se
@@ -121,11 +128,14 @@ Mycelium deja de pedírselos.
 ## La barra de consumo
 
 Al pie de la pestaña: el **contexto** usado por la sesión, el límite de **5 h** y el
-**semanal** de tu cuenta (con la hora local a la que se reinician), los **tokens** y el costo
-estimado.
+**semanal** de tu cuenta, los **tokens** y el costo estimado. Cada límite dice a qué hora local
+se reinicia y **cuánto falta**: «se reinicia a las 19:40 · en 49 min», «se reinicia el mar 22:00
+· en 3 d 4 h» (con menos de un día, en horas y minutos). Lo que falta se actualiza solo, una vez
+por minuto. En una pestaña angosta se abrevia («↻ 19:40 · 49 min»); el texto completo aparece al
+pasar el puntero.
 
 - Desde el **80 %**, la medida se pone ámbar y dice «queda poco» (el contexto, «se compactará
-  pronto»). Al **100 %**, roja: «alcanzado · vuelve a las 17:00».
+  pronto»). Al **100 %**, roja: «alcanzado · vuelve a las 17:00 · en 49 min».
 - Hasta la primera respuesta no hay datos: se ve «—», nunca un 0 % inventado.
 - Lo que Claude Code no informa (por ejemplo, el costo con una suscripción) no aparece.
 

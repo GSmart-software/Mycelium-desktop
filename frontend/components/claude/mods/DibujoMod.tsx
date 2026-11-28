@@ -4,6 +4,11 @@
  * árbol que llega del adaptador, traducido por `traducir.ts`, como React.
  *
  * - En fuente monoespaciada: las medidas de un mod son columnas de terminal.
+ * - **En un panel** (`sitio="panel"`) conserva la disposición de la terminal:
+ *   mide al menos las `columnas` con las que dibujó el mod, las palabras no se
+ *   cortan y lo que no entra se desplaza a lo ancho dentro de la caja del
+ *   panel (`.lienzo`). **En la franja** se acomoda al lugar y recorta, como
+ *   antes: es una línea de estado, no algo que se recorre.
  * - **Botones**: con `onPulsar` (la sesión sabe pulsarlos, capacidad
  *   `mods_pulsar`) se habilitan y un clic manda `mods_pulsar`. El que se está
  *   pulsando (`pulsando`, su clave) queda marcado, sin animación, y mientras
@@ -95,15 +100,20 @@ export type PropsDibujoMod = {
   pulsando?: string;
   /** Por qué los botones no se pueden pulsar desde aquí (sin `onPulsar`). */
   motivo?: string;
+  /** El ancho, en columnas de terminal, con el que dibujó el mod (en un panel, el mínimo). */
+  columnas?: number;
   className?: string;
 };
 
 /** Un árbol de un mod. Memorizado: solo se vuelve a dibujar si su árbol cambió. */
-export const DibujoMod = memo(function DibujoMod({ arbol, mod, sitio, panel, onPulsar, pulsando, motivo, className }: PropsDibujoMod) {
-  const nodos = useMemo(() => traducir(arbol, mod), [arbol, mod]);
+export const DibujoMod = memo(function DibujoMod({ arbol, mod, sitio, panel, onPulsar, pulsando, motivo, columnas, className }: PropsDibujoMod) {
+  const rigido = sitio === "panel";
+  const nodos = useMemo(() => traducir(arbol, mod, { rigido }), [arbol, mod, rigido]);
   const raros = useMemo(() => desconocidos(nodos), [nodos]);
+  const clases = [s.dibujo, rigido ? s.terminal : "", className ?? ""].filter(Boolean).join(" ");
+  const estilo = rigido && columnas && columnas > 0 ? ({ minWidth: `${Math.round(columnas)}ch` } as CSSProperties) : undefined;
   return (
-    <div className={className ? `${s.dibujo} ${className}` : s.dibujo}>
+    <div className={clases} style={estilo}>
       {dibujar(nodos, { sitio, panel, onPulsar, pulsando, motivo })}
       {raros.length > 0 && (
         <p className={s.raro} title={raros.join(", ")}>

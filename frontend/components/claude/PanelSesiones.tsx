@@ -45,6 +45,7 @@ import { useConfirmarStore } from "@/stores/confirmarStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTabsStore } from "@/stores/tabsStore";
 import styles from "./PanelSesiones.module.css";
+import { useMinuto } from "./useMinuto";
 
 type Props = {
   sesion: IdSesion;
@@ -81,27 +82,6 @@ const RECIENTES = 5;
 function filaDeVista(v: VistaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
   const e = estadoEnPalabras(v);
   return { id: v.id, titulo: v.titulo, linea: lineaDeEstado(v, ahora), tono: e.tono, permisos: v.permisosPendientes.length, relativa: lineaConHace(v) };
-}
-
-/**
- * La hora, renovada **una vez por minuto** y solo mientras `activo` (hay un
- * «hace X» a la vista). No es una animación: es un texto que cambia una vez
- * por minuto, y sin nada relativo a la vista no corre ningún reloj.
- */
-function useMinuto(activo: boolean): number {
-  const [ahora, setAhora] = useState(() => Date.now());
-  useEffect(() => {
-    if (!activo) return;
-    const tic = () => setAhora(Date.now());
-    // Al activarse, la hora guardada puede ser vieja: se renueva enseguida.
-    const primero = setTimeout(tic, 0);
-    const cada = setInterval(tic, 60_000);
-    return () => {
-      clearTimeout(primero);
-      clearInterval(cada);
-    };
-  }, [activo]);
-  return ahora;
 }
 
 /** El estado de un agente en palabras («Trabajando», «Terminó 14:20:52»). */
