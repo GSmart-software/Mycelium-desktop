@@ -335,6 +335,10 @@ pub async fn claude_sesion_crear(
     for v in ENTORNO_HEREDADO_DE_CLAUDE {
         cmd.env_remove(v);
     }
+    // Que los hooks del usuario escritos en Node encuentren `node` (ver `path_con_node`).
+    if let Some(path) = lanzar::path_con_node() {
+        cmd.env("PATH", path);
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("MYCELIUM_PANEL_URL", format!("http://127.0.0.1:{puerto}"));
     cmd.env("MYCELIUM_PANEL_TOKEN", &token);

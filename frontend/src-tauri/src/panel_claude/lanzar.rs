@@ -240,3 +240,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+/// El `PATH` para la sesión de Claude Code, con `node` alcanzable.
+///
+/// Los hooks del usuario (los de `~/.claude` y los del vault) suelen ser scripts
+/// de Node (`#!/usr/bin/env node`). Con un gestor de versiones como **fnm**,
+/// `node` solo está en el PATH de cada consola, porque lo agrega el perfil de la
+/// shell; Claude Code lanzado directo por Mycelium no pasa por ese perfil y cada
+/// hook fallaba con «/usr/bin/env: 'node': No such file or directory». Se parte
+/// del PATH de Mycelium y, si ahí no hay `node`, se le agrega la primera carpeta
+/// conocida que lo tenga: la versión por defecto de fnm, el enlace de
+/// nvm-windows, Volta o la instalación oficial.
+pub fn path_con_node() -> Option<std::ffi::OsString> {
+    let actual = std::env::var_os("PATH").unwrap_or_default();
+    let ext: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    let tiene_node = |dir: &Path| ext.iter().any(|e| dir.join(format!("node{e}")).is_file());
+    if std::env::split_paths(&actual).any(|d| tiene_node(&d)) {
+        return Some(actual);
+    }
+    let var = |n: &str| std::env::var_os(n).map(PathBuf::from);
+    let mut candidatos: Vec<PathBuf> = Vec::new();
+    if let Some(fnm) = var("FNM_DIR") {
+        candidatos.push(fnm.join("aliases").join("default"));
+        candidatos.push(fnm.join("aliases").join("default").join("bin"));
+    }
+    if cfg!(windows) {
+        if let Some(a) = var("APPDATA") {
+            candidatos.push(a.join("fnm").join("aliases").join("default"));
+        }
+        if let Some(n) = var("NVM_SYMLINK") {
+            candidatos.push(n);
+        }
+        if let Some(p) = var("ProgramFiles") {
+            candidatos.push(p.join("nodejs"));
+        }
+        if let Some(l) = var("LOCALAPPDATA") {
+            candidatos.push(l.join("Volta").join("bin"));
+        }
+    } else if let Some(h) = home() {
+        candidatos.push(h.join(".local/share/fnm/aliases/default/bin"));
+        candidatos.push(h.join(".volta/bin"));
+        candidatos.push(PathBuf::from("/opt/homebrew/bin"));
+        candidatos.push(PathBuf::from("/usr/local/bin"));
+    }
+    if let Some(h) = home() {
+        candidatos.push(h.join(".volta").join("bin"));
+    }
+    let Some(dir) = candidatos.into_iter().find(|d| tiene_node(d)) else {
+        return Some(actual);
+    };
+    let mut dirs = vec![dir];
+    dirs.extend(std::env::split_paths(&actual));
+    std::env::join_paths(dirs).ok().or(Some(actual))
+}
