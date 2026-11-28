@@ -22,6 +22,13 @@ type BaseItem = {
   visto: boolean;
   /** Si se llevó al vault: la ruta de la nota. */
   enVault?: string;
+  /**
+   * Lo escribió el usuario y la IA ya lo leyó con `leer` (lo no leído va marcado
+   * «nuevo del usuario» en lo que recibe la IA). Agregado por la rama del tablero.
+   */
+  leidoPorIa?: boolean;
+  /** Descartado (ms): no se muestra ni se le da a la IA, pero queda en el archivo. */
+  descartado?: number;
 };
 
 export type Decision = BaseItem & { tipo: "decision"; texto: string; porque?: string };
@@ -30,7 +37,14 @@ export type Anotacion = BaseItem & { tipo: "anotacion"; texto: string };
 export type Propuesta = BaseItem & { tipo: "propuesta"; sobre: string; destino: string; texto: string };
 
 export type Fijado =
-  | (BaseItem & { tipo: "fijado_nota"; ruta: string; motivo?: string; estado?: "ok" | "en_papelera" | "no_existe" })
+  | (BaseItem & {
+      tipo: "fijado_nota";
+      ruta: string;
+      motivo?: string;
+      estado?: "ok" | "en_papelera" | "no_existe";
+      /** La ruta anterior si la nota se renombró o movió y el usuario todavía no lo vio. */
+      renombradaDesde?: string;
+    })
   | (BaseItem & { tipo: "fijado_mensaje"; mensaje: string; extracto: string });
 
 export type TableroSesion = {
