@@ -18,7 +18,7 @@
  * sesión, y los que deciden (el permiso) llevan su `.catch`.
  */
 import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
-import { crearCanal, esperarOrdenes } from "./canal.js";
+import { canjearToken, crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
 import {
   crearMods,
@@ -665,10 +665,21 @@ export const register = (on) => {
 async function arrancar($, e) {
   if (st.activo) return;
   const url = await $.env.get("MYCELIUM_PANEL_URL");
-  const token = await $.env.get("MYCELIUM_PANEL_TOKEN");
+  const arranque = await $.env.get("MYCELIUM_PANEL_TOKEN");
   const sesion = await $.env.get("MYCELIUM_PANEL_SESION");
   const vault = await $.env.get("MYCELIUM_PANEL_VAULT");
-  if (!url || !token || !sesion) return;
+  if (!url || !arranque || !sesion) return;
+  // El token de arranque sale del entorno antes que nada: lo que Claude Code
+  // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
+  // se canjea por el de la sesión, que solo vive en este módulo; el de arranque
+  // deja de valer (ver `canal.js`). Sin canje, el mod no hace nada.
+  try {
+    await $.env.set("MYCELIUM_PANEL_TOKEN", undefined);
+  } catch {
+    // El canje lo invalida igual.
+  }
+  const token = await canjearToken($, url, arranque);
+  if (!token) return;
 
   st.sesion = sesion;
   st.relativa = crearRelativizador(vault || e.cwd);
@@ -1256,8 +1267,12 @@ function observarBash(mensaje) {
   emitir({ tipo: "comando_fin", comando: corriendo.id, ok: true, ...(salida ? { salida } : {}) });
 }
 
-/** Avisa a Rust qué teclear (`bash_teclas`) y espera a que la terminal lo procese. */
+/**
+ * Avisa a Rust qué teclear (`bash_teclas`) y espera a que la terminal lo procese.
+ * Con un permiso pendiente no se teclea (una tecla podría contestarlo): se corta.
+ */
 async function teclearBash($, b, paso) {
+  if (st.permisos.size > 0) throw new Error(PERMISO_EN_MEDIO);
   emitir({ tipo: "bash_teclas", bash: b.id, paso });
   await st.canal.vaciar(1500);
   await $.clock.sleep(ESPERA_TECLA_BASH_MS);
@@ -1273,20 +1288,34 @@ async function limpiarBash($, b) {
   }
 }
 
+const PERMISO_EN_MEDIO = "Llegó un pedido de permiso mientras se tecleaba el comando: no se corrió.";
+
+/** Por qué no se puede empezar un `!` ahora, o `null`. */
+function bashNoPuede(comando) {
+  const invalido = bashInvalido(comando);
+  if (invalido) return invalido;
+  if (st.turno !== null) return "Claude está trabajando: el modo ! se usa con la sesión quieta.";
+  if (st.comandoCorriendo) return `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.`;
+  if (st.permisos.size > 0) return "Hay un permiso pendiente: respóndelo antes de correr un comando con !.";
+  if (st.bash || st.bashCorriendo) return "Ya hay un comando con ! corriendo: espera a que termine.";
+  if (mods.pulsar) return "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento.";
+  const ajeno = modsFocoAjeno(mods);
+  if (ajeno) return `El panel de ${ajeno} tiene el teclado en la terminal: ciérralo o sal de él con Esc en la terminal cruda.`;
+  return null;
+}
+
 /** La orden `bash { id, comando }`: teclea `!comando` en el prompt oculto. */
 async function correrBash($, orden) {
   const comando = typeof orden?.comando === "string" ? orden.comando.trim() : "";
-  const invalido = bashInvalido(comando);
-  if (invalido) return { ok: false, error: invalido };
-  if (st.turno !== null) return { ok: false, error: "Claude está trabajando: el modo ! se usa con la sesión quieta." };
-  if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
-  if (st.permisos.size > 0) return { ok: false, error: "Hay un permiso pendiente: respóndelo antes de correr un comando con !." };
-  if (st.bash || st.bashCorriendo) return { ok: false, error: "Ya hay un comando con ! corriendo: espera a que termine." };
-  if (mods.pulsar) return { ok: false, error: "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento." };
-  const ajeno = modsFocoAjeno(mods);
-  if (ajeno) return { ok: false, error: `El panel de ${ajeno} tiene el teclado en la terminal: ciérralo o sal de él con Esc en la terminal cruda.` };
+  const id = String(orden?.id ?? Date.now());
+  const noPuede = bashNoPuede(comando);
+  if (noPuede) {
+    // Rust olvida la orden también cuando no llega a empezar.
+    emitir({ tipo: "bash_teclas", bash: id, paso: "fin" });
+    return { ok: false, error: noPuede };
+  }
 
-  const b = { id: String(orden.id ?? Date.now()), comando, fase: "preparando", acuse: null };
+  const b = { id, comando, fase: "preparando", acuse: null };
   st.bash = b;
   try {
     // 1. El prompt vacío: `fill` dice si hay un diálogo con el teclado.
@@ -1342,6 +1371,7 @@ async function correrBash($, orden) {
     };
   } catch (err) {
     await limpiarBash($, b);
+    if (err?.message === PERMISO_EN_MEDIO) return { ok: false, error: PERMISO_EN_MEDIO };
     return { ok: false, error: `No se pudo correr el comando: ${String(err?.message ?? err).slice(0, 200)}` };
   } finally {
     b.acuse = null;

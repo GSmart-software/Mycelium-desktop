@@ -43,10 +43,11 @@ pub mod proyectos;
 mod pulsar;
 mod registro;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -103,9 +104,135 @@ struct Interior {
     servidor: Mutex<Option<(Arc<Canal>, u16)>>,
     /// El índice (`indice.json`), en memoria: se escribe solo cuando cambia.
     indice: Mutex<registro::IndiceVivo>,
-    /// El `!` que se está tecleando en cada sesión (orden `bash`): sesión → (id
-    /// de la orden, comando). Lo único que Rust teclea como texto (ver `bash.rs`).
-    bash: Mutex<HashMap<String, (String, String)>>,
+    /// Lo que Rust puede teclear en el PTY de cada sesión por pedido del
+    /// adaptador (ver [`Teclado`]): sesión → su estado.
+    teclado: Mutex<HashMap<String, Teclado>>,
+    /// Las sesiones retomadas que se están lanzando (dos pedidos a la vez con
+    /// el mismo `retomar` lanzarían dos procesos).
+    creando: Mutex<HashSet<String>>,
+}
+
+// ── Lo que Rust teclea en la terminal oculta ────────────────────────────────
+
+/// Cuánto vale un `mods_pulsar` desde que la pestaña lo manda: el adaptador
+/// arma el botón en a lo sumo `PULSAR_PLAZO_MS` (3 s, `mods.js`).
+const VIGENCIA_PULSAR: Duration = Duration::from_secs(10);
+
+/// Por sesión, lo único que Rust acepta teclear en su PTY cuando el adaptador
+/// lo pide: los pasos de la orden `bash` en curso (una secuencia cerrada, ver
+/// [`bash::OrdenBash`]) y el acorde de un `mods_pulsar` en curso, una vez.
+/// Las dos órdenes las manda la pestaña (`claude_ordenar`), y las dos vencen.
+/// Mientras haya un permiso pendiente (visto pasar en los eventos) no se
+/// teclea nada: una tecla podría contestarlo.
+#[derive(Default)]
+struct Teclado {
+    bash: Option<bash::OrdenBash>,
+    /// El `mods_pulsar` en curso: su id y cuándo se mandó.
+    pulsar: Option<(String, Instant)>,
+    /// Los permisos pedidos y todavía sin resolver.
+    permisos: HashSet<String>,
+}
+
+/// Lo que hay que hacer con un evento del adaptador.
+#[derive(Debug, PartialEq)]
+enum Tecla {
+    Nada,
+    /// Escribir esto en el PTY (un paso del `!`).
+    Escribir(String),
+    /// Pulsar el botón armado (`mods_pulsar_listo`): el acorde de esta acción.
+    Pulsar { pulsar: String, accion: String },
+}
+
+impl Teclado {
+    /// La pestaña manda una orden `bash`: queda en curso. Una a la vez.
+    fn ordenar_bash(&mut self, id: String, comando: String, ahora: Instant) -> Result<(), String> {
+        if self.bash.as_ref().is_some_and(|o| !o.vencida(ahora)) {
+            return Err("Ya hay un comando con ! corriendo: espera a que termine.".into());
+        }
+        self.bash = Some(bash::OrdenBash::nueva(id, comando, ahora));
+        Ok(())
+    }
+
+    fn ordenar_pulsar(&mut self, id: String, ahora: Instant) {
+        self.pulsar = Some((id, ahora));
+    }
+
+    /// Un evento del adaptador, en el orden en que llegó.
+    fn evento(&mut self, e: &Value, ahora: Instant) -> Tecla {
+        let texto = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default();
+        match texto("tipo") {
+            "permiso_pedido" => {
+                self.permisos.insert(texto("permiso").to_string());
+                Tecla::Nada
+            }
+            "permiso_resuelto" => {
+                self.permisos.remove(texto("permiso"));
+                Tecla::Nada
+            }
+            "bash_teclas" => {
+                let Some(o) = self.bash.as_mut() else { return Tecla::Nada };
+                // Lo de otra orden no toca la que está en curso.
+                if o.id != texto("bash") {
+                    return Tecla::Nada;
+                }
+                if o.vencida(ahora) || !self.permisos.is_empty() {
+                    self.bash = None;
+                    return Tecla::Nada;
+                }
+                match o.paso(texto("paso")) {
+                    bash::Avance::Teclear(b) => Tecla::Escribir(b),
+                    bash::Avance::TeclearYCerrar(b) => {
+                        self.bash = None;
+                        Tecla::Escribir(b)
+                    }
+                    bash::Avance::Cerrar => {
+                        self.bash = None;
+                        Tecla::Nada
+                    }
+                }
+            }
+            "mods_pulsar_listo" => {
+                let id = texto("pulsar");
+                let Some((pedido, desde)) = &self.pulsar else { return Tecla::Nada };
+                if pedido != id {
+                    return Tecla::Nada;
+                }
+                // Una sola pulsación por orden, aunque el aviso se repita.
+                let vencida = ahora.saturating_duration_since(*desde) >= VIGENCIA_PULSAR;
+                self.pulsar = None;
+                if vencida || !self.permisos.is_empty() {
+                    return Tecla::Nada;
+                }
+                let accion = e.get("accion").and_then(Value::as_str).unwrap_or("app:diffFileListDown").to_string();
+                Tecla::Pulsar { pulsar: id.to_string(), accion }
+            }
+            "mods_pulsar_fin" => {
+                if self.pulsar.as_ref().is_some_and(|(p, _)| p == texto("pulsar")) {
+                    self.pulsar = None;
+                }
+                Tecla::Nada
+            }
+            _ => Tecla::Nada,
+        }
+    }
+
+    /// La respuesta del adaptador a una orden: la `bash` respondida terminó, y
+    /// un `mods_pulsar` rechazado ya no se va a armar.
+    fn respuesta(&mut self, r: &Value) {
+        let Some(id) = r.get("orden_id").and_then(Value::as_str) else { return };
+        if self.bash.as_ref().is_some_and(|o| o.id == id) {
+            self.bash = None;
+        }
+        let rechazada = r.get("ok").and_then(Value::as_bool) == Some(false);
+        if rechazada && self.pulsar.as_ref().is_some_and(|(p, _)| p == id) {
+            self.pulsar = None;
+        }
+    }
+
+    /// Si se puede teclear ahora (para la escritura diferida de una pulsación).
+    fn sin_permisos(&self) -> bool {
+        self.permisos.is_empty()
+    }
 }
 
 /// Estado gestionado por Tauri.
@@ -133,10 +260,14 @@ fn dir_datos<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 /// (`.claude-plugin/types/`, un `tsconfig.json`): en Program Files no puede, y
 /// en desarrollo ensuciaría el repo. Se vuelve a copiar en cada lanzamiento
 /// (son unos pocos KB), así una actualización de Mycelium trae su mod.
+///
+/// La carpeta del repo solo se mira en una compilación de desarrollo: en la
+/// app instalada, el mod sale únicamente de sus recursos.
 fn ruta_mod<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let instalado = app.path().resource_dir().ok().map(|r| r.join("recursos").join("mod-claude"));
-    let desarrollo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("recursos").join("mod-claude");
-    let origen = instalado.into_iter().chain([desarrollo]).find(|p| p.join(".claude-plugin").is_dir())?;
+    let desarrollo = cfg!(debug_assertions)
+        .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("recursos").join("mod-claude"));
+    let origen = instalado.into_iter().chain(desarrollo).find(|p| p.join(".claude-plugin").is_dir())?;
     let destino = dir_datos(app).ok()?.join("mod-claude");
     for sub in [".claude-plugin", "hooks"] {
         if copiar_carpeta(&origen.join(sub), &destino.join(sub)).is_err() {
@@ -212,15 +343,27 @@ impl Emisor for EmisorTauri {
             }
         }
         eventos.retain(Value::is_object);
-        for e in &eventos {
-            match e.get("tipo").and_then(Value::as_str) {
-                Some("mods_pulsar_listo") => pulsar_en_terminal(&self.app, sesion, e),
-                Some("bash_teclas") => bash_en_terminal(&self.app, sesion, e),
-                _ => {}
+        // Qué teclear, decidido en orden y bajo un solo candado; se escribe después.
+        let teclas: Vec<Tecla> = {
+            let estado = self.app.state::<PanelState>();
+            let mut teclado = bloquear(&estado.0.teclado);
+            let t = teclado.entry(sesion.to_string()).or_default();
+            let ahora = Instant::now();
+            eventos.iter().map(|e| t.evento(e, ahora)).collect()
+        };
+        for tecla in teclas {
+            match tecla {
+                Tecla::Nada => {}
+                Tecla::Escribir(bytes) => escribir_en_terminal(&self.app, sesion, bytes),
+                Tecla::Pulsar { pulsar, accion } => pulsar_en_terminal(&self.app, sesion, pulsar, accion),
             }
         }
         if let Ok(dir) = dir_datos(&self.app) {
-            let _ = registro::agregar(&dir, sesion, &eventos);
+            // `bash_teclas` es la conversación entre el adaptador y Rust, no
+            // algo que pasó en la sesión: no va al registro.
+            let registrables: Vec<Value> =
+                eventos.iter().filter(|e| e.get("tipo").and_then(Value::as_str) != Some("bash_teclas")).cloned().collect();
+            let _ = registro::agregar(&dir, sesion, &registrables);
             // El índice está en memoria: un lote sin título nuevo no toca el disco.
             let estado = self.app.state::<PanelState>();
             let _ = bloquear(&estado.0.indice).cambiar(&dir, |indice| {
@@ -240,6 +383,15 @@ impl Emisor for EmisorTauri {
     }
 
     fn respuestas(&self, sesion: &str, respuestas: Vec<Value>) {
+        {
+            let estado = self.app.state::<PanelState>();
+            let mut teclado = bloquear(&estado.0.teclado);
+            if let Some(t) = teclado.get_mut(sesion) {
+                for r in &respuestas {
+                    t.respuesta(r);
+                }
+            }
+        }
         if let Some(r) = self.receptor(sesion) {
             let _ = self.app.emit_to(r.as_str(), EVENTO_RESPUESTAS, json!({ "sesion": sesion, "respuestas": respuestas }));
         }
@@ -254,19 +406,17 @@ impl Emisor for EmisorTauri {
 const MARGEN_PULSAR: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// `mods_pulsar_listo { pulsar, accion }`: el adaptador armó el botón de otro
-/// mod con `accion`. Se escribe en el PTY el acorde que la persona tiene para
-/// esa acción (leído ahora de `keybindings.json`, por si lo cambió durante la
-/// sesión), si está en la lista cerrada. Si no hay forma, no se escribe nada y
-/// el adaptador recibe `mods_pulsar_cancelar` (que termina en `mods_pulsar_fin`
-/// con `sin_atajo`). El resultado de una pulsación llega como `mods_pulsar_fin`.
+/// mod con `accion` (y [`Teclado`] comprobó que es el `mods_pulsar` en curso,
+/// una sola vez y sin permisos pendientes). Se escribe en el PTY el acorde que
+/// la persona tiene para esa acción (leído ahora de `keybindings.json`, por si
+/// lo cambió durante la sesión), si está en la lista cerrada. Si no hay forma,
+/// no se escribe nada y el adaptador recibe `mods_pulsar_cancelar` (que termina
+/// en `mods_pulsar_fin` con `sin_atajo`). El resultado de una pulsación llega
+/// como `mods_pulsar_fin`.
 ///
 /// En otro hilo: aquí se está dentro del manejo de `/eventos`, y el canal y el
 /// PTY tienen sus candados.
-fn pulsar_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
-    let Some(id) = evento.get("pulsar").and_then(Value::as_str).map(str::to_string) else {
-        return;
-    };
-    let accion = evento.get("accion").and_then(Value::as_str).unwrap_or("app:diffFileListDown").to_string();
+fn pulsar_en_terminal(app: &AppHandle, sesion: &str, id: String, accion: String) {
     let app = app.clone();
     let sesion = sesion.to_string();
     std::thread::spawn(move || {
@@ -283,6 +433,11 @@ fn pulsar_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
             return;
         };
         std::thread::sleep(MARGEN_PULSAR);
+        // Un permiso que llegó durante el margen: no se escribe.
+        let libre = bloquear(&estado.0.teclado).get(&sesion).map_or(true, Teclado::sin_permisos);
+        if !libre {
+            return;
+        }
         if let Some(v) = bloquear(&estado.0.vivas).get_mut(&sesion) {
             let _ = v.writer.write_all(bytes.as_bytes()).and_then(|_| v.writer.flush());
         };
@@ -291,28 +446,9 @@ fn pulsar_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
 
 // ── El modo `!` (ver `bash.rs`) ─────────────────────────────────────────────
 
-/// `bash_teclas { bash, paso }`: el adaptador pide teclear un paso del `!` que
-/// está corriendo. Solo vale para la orden `bash` que la pestaña mandó a esta
-/// sesión (mismo id), y solo los pasos de la lista cerrada; `fin` la olvida.
-/// En otro hilo, como `pulsar_en_terminal`.
-fn bash_en_terminal(app: &AppHandle, sesion: &str, evento: &Value) {
-    let (Some(id), Some(paso)) = (evento.get("bash").and_then(Value::as_str), evento.get("paso").and_then(Value::as_str)) else {
-        return;
-    };
-    let estado = app.state::<PanelState>();
-    let bytes = {
-        let mut pendientes = bloquear(&estado.0.bash);
-        let Some((pedido, comando)) = pendientes.get(sesion) else { return };
-        if pedido != id {
-            return;
-        }
-        let bytes = bash::bytes_de(paso, comando);
-        if paso == "fin" {
-            pendientes.remove(sesion);
-        }
-        bytes
-    };
-    let Some(bytes) = bytes else { return };
+/// Escribe en el PTY un paso del `!` que [`Teclado`] aceptó. En otro hilo,
+/// como `pulsar_en_terminal`.
+fn escribir_en_terminal(app: &AppHandle, sesion: &str, bytes: String) {
     let app = app.clone();
     let sesion = sesion.to_string();
     std::thread::spawn(move || {
@@ -387,8 +523,21 @@ pub struct OpcionesSesion {
     modelo: Option<String>,
 }
 
+/// Una sesión retomada que se está lanzando: se suelta al soltar esto.
+struct Reserva {
+    estado: PanelState,
+    id: String,
+}
+
+impl Drop for Reserva {
+    fn drop(&mut self) {
+        bloquear(&self.estado.0.creando).remove(&self.id);
+    }
+}
+
 /// Lanza Claude Code en un PTY oculto y devuelve el id de la sesión. Retomar
-/// una sesión que ya está viva devuelve su id sin lanzar otra.
+/// una sesión que ya está viva devuelve su id sin lanzar otra, y una que se
+/// está lanzando (dos pedidos a la vez) da error.
 #[tauri::command]
 pub async fn claude_sesion_crear(
     ventana: tauri::Window,
@@ -398,6 +547,8 @@ pub async fn claude_sesion_crear(
     let vault = crate::ventanas::base_de_ventana(&ventana, &opciones.vault)?;
     let app = ventana.app_handle().clone();
     let estado = state.inner().clone();
+    // Mientras se lanza, la sesión retomada queda reservada (se suelta al salir).
+    let mut _reserva = None;
     if let Some(r) = &opciones.retomar {
         if !es_uuid(r) {
             return Err("El id de la sesión a retomar no es válido.".into());
@@ -409,6 +560,10 @@ pub async fn claude_sesion_crear(
             }
             return Err("Esa sesión ya está abierta en otra ventana.".into());
         }
+        if !bloquear(&estado.0.creando).insert(r.clone()) {
+            return Err("Esa sesión ya se está abriendo.".into());
+        }
+        _reserva = Some(Reserva { estado: estado.clone(), id: r.clone() });
     }
     let modelo = opciones.modelo.as_deref().map(str::trim).filter(|m| !m.is_empty());
     if modelo.is_some_and(|m| !lanzar::modelo_valido(m)) {
@@ -423,7 +578,10 @@ pub async fn claude_sesion_crear(
     };
 
     let (canal, puerto) = asegurar_servidor(&app, &estado).await?;
+    // El de arranque: el adaptador lo canjea por el de la sesión y lo quita
+    // del entorno de Claude Code (ver `canal.rs`, «Dos tokens»).
     let token = canal.registrar(&id)?;
+    bloquear(&estado.0.teclado).remove(&id);
 
     let (programa, mut args) = lanzar::programa(&claude);
     args.extend(lanzar::argumentos(&id, retomar, &mod_claude, modelo));
@@ -598,6 +756,7 @@ fn terminada(app: &AppHandle, estado: &PanelState, id: &str, codigo: i64, compar
     if let Some(c) = canal_de(estado) {
         c.quitar(id);
     }
+    bloquear(&estado.0.teclado).remove(id);
     let (receptor, cruda) = {
         let c = bloquear(compartido);
         (c.receptor.clone(), c.cruda.clone())
@@ -666,18 +825,38 @@ pub fn claude_ordenar(ventana: tauri::Window, state: tauri::State<'_, PanelState
     }
     con_permiso(&state, ventana.label(), &sesion, |_| Ok(()))?;
     let canal = canal_de(&state).ok_or("La sesión no está conectada a Mycelium.")?;
-    // El modo `!`: Rust guarda el comando, que es lo único que tecleará como
-    // texto cuando el adaptador lo pida (`bash_teclas`, ver `bash.rs`).
-    if orden.get("orden").and_then(Value::as_str) == Some("bash") {
-        let id = orden.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let comando = orden.get("comando").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-        bash::comando_valido(&comando)?;
-        if id.is_empty() {
-            return Err("La orden no es válida.".into());
+    let tipo = orden.get("orden").and_then(Value::as_str).unwrap_or_default();
+    let id = orden.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let ahora = Instant::now();
+    match tipo {
+        // El modo `!`: Rust guarda el comando, que es lo único que tecleará
+        // como texto cuando el adaptador lo pida (`bash_teclas`, ver `bash.rs`).
+        "bash" => {
+            let comando = orden.get("comando").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+            bash::comando_valido(&comando)?;
+            if id.is_empty() {
+                return Err("La orden no es válida.".into());
+            }
+            bloquear(&state.0.teclado).entry(sesion.clone()).or_default().ordenar_bash(id.clone(), comando, ahora)?;
         }
-        bloquear(&state.0.bash).insert(sesion.clone(), (id, comando));
+        // Pulsar el botón de otro mod: el acorde se escribe una vez, cuando el
+        // adaptador avise que lo armó (`mods_pulsar_listo`).
+        "mods_pulsar" => {
+            if id.is_empty() {
+                return Err("La orden no es válida.".into());
+            }
+            bloquear(&state.0.teclado).entry(sesion.clone()).or_default().ordenar_pulsar(id.clone(), ahora);
+        }
+        _ => {}
     }
-    canal.encolar(&sesion, orden)
+    let r = canal.encolar(&sesion, orden);
+    if r.is_err() {
+        // No llegó al adaptador: no queda nada en curso.
+        if let Some(t) = bloquear(&state.0.teclado).get_mut(&sesion) {
+            t.respuesta(&json!({ "orden_id": id, "ok": false }));
+        }
+    }
+    r
 }
 
 /// Termina la sesión: el token deja de valer y el proceso se mata. El aviso
@@ -694,25 +873,48 @@ pub fn claude_sesion_terminar(ventana: tauri::Window, state: tauri::State<'_, Pa
         if let Some(c) = canal_de(&state) {
             c.quitar(&sesion);
         }
+        bloquear(&state.0.teclado).remove(&sesion);
     }
     r
 }
 
+/// Si la ventana `etiqueta` puede recibir los eventos de `sesion`, cuya dueña
+/// es `duena`: la dueña misma (para traerla de vuelta), o la ventana
+/// desprendida **de esa sesión** que salió de la dueña (`satelite`: la
+/// sesión y la ventana de origen de la desprendida que llama, si lo es).
+pub fn puede_adoptar(etiqueta: &str, sesion: &str, duena: &str, satelite: Option<(&str, &str)>) -> bool {
+    etiqueta == duena || satelite.is_some_and(|(s, origen)| s == sesion && origen == duena)
+}
+
 /// Agregado al contrato, para «Desprender»: la ventana que llama pasa a
-/// recibir los eventos de la sesión. Puede hacerlo la dueña (para traerla de
-/// vuelta) o una ventana sin vault propio (la desprendida). Si la que la
-/// adoptó se cierra, los eventos vuelven a la dueña.
+/// recibir los eventos de la sesión. Puede hacerlo la dueña o la ventana
+/// desprendida de esa sesión (ver [`puede_adoptar`]). Si la que la adoptó se
+/// cierra, los eventos vuelven a la dueña.
 #[tauri::command]
 pub fn claude_sesion_adoptar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<(), String> {
     let etiqueta = ventana.label().to_string();
-    let sin_vault = crate::ventanas::vault_de_ventana(&ventana).is_none();
+    let satelite = crate::ventanas::satelite_de(&ventana);
     let mut vivas = bloquear(&state.0.vivas);
     let v = vivas.get_mut(&sesion).ok_or("Esa sesión ya no está abierta.")?;
-    if v.ventana != etiqueta && !sin_vault {
-        return Err("Solo la ventana del vault o una ventana desprendida pueden mostrar esta sesión.".into());
+    let de_satelite = satelite.as_ref().map(|s| (s.sesion.as_str(), s.origen.as_str()));
+    if !puede_adoptar(&etiqueta, &sesion, &v.ventana, de_satelite) {
+        return Err("Solo la ventana del vault o la ventana propia de esta sesión pueden mostrarla.".into());
     }
     bloquear(&v.compartido).receptor = etiqueta;
     Ok(())
+}
+
+/// Si `etiqueta` puede llevar `sesion` a una ventana propia: una sesión viva,
+/// solo su dueña. Una que ya terminó se puede desprender para leerla (su
+/// registro solo lo da `claude_registro`, que comprueba el vault).
+pub fn puede_desprender(state: &PanelState, etiqueta: &str, sesion: &str) -> Result<(), String> {
+    if !es_uuid(sesion) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    match bloquear(&state.0.vivas).get(sesion) {
+        Some(v) if v.ventana != etiqueta => Err("Esa sesión es de otra ventana.".into()),
+        _ => Ok(()),
+    }
 }
 
 /// `ResumenSesion` de `comandos.ts`.
@@ -834,15 +1036,8 @@ pub fn claude_terminal_cruda(ventana: tauri::Window, state: tauri::State<'_, Pan
     Ok(format!("{PREFIJO_TERMINAL}{sesion}"))
 }
 
-/// Escribe texto crudo en el PTY (responder lo que Claude espera en la terminal).
-#[tauri::command]
-pub fn claude_escribir_crudo(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String, datos: String) -> Result<(), String> {
-    con_permiso(&state, ventana.label(), &sesion, |v| {
-        v.writer.write_all(datos.as_bytes()).and_then(|_| v.writer.flush()).map_err(|e| format!("No se pudo escribir en la terminal: {e}"))
-    })
-}
-
-/// Renombra la sesión en el índice del panel (vacío: vuelve al título automático).
+/// Renombra la sesión en el índice del panel (vacío: vuelve al título
+/// automático). Solo una sesión del vault de esta ventana.
 #[tauri::command]
 pub fn claude_renombrar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String, titulo: String) -> Result<(), String> {
     if !es_uuid(&sesion) {
@@ -852,7 +1047,12 @@ pub fn claude_renombrar(ventana: tauri::Window, state: tauri::State<'_, PanelSta
     let dir = dir_datos(ventana.app_handle())?;
     let titulo = titulo.split_whitespace().collect::<Vec<_>>().join(" ");
     let titulo: Option<String> = (!titulo.is_empty()).then(|| titulo.chars().take(200).collect());
-    bloquear(&state.0.indice).cambiar(&dir, |indice| {
+    let mut indice = bloquear(&state.0.indice);
+    let de = indice.leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
+    if de.is_some_and(|v| !mycelium_vault::rutas::misma_ruta(&v, &vault)) {
+        return Err("Esa sesión es de otro vault.".into());
+    }
+    indice.cambiar(&dir, |indice| {
         let e = indice
             .sesiones
             .entry(sesion)
@@ -902,16 +1102,21 @@ pub fn terminal_redimensionar(app: &AppHandle, etiqueta: &str, sesion: &str, col
     })
 }
 
-/// `terminal_cerrar` sobre una terminal cruda: la suelta, **sin** matar a Claude.
-pub fn terminal_soltar(app: &AppHandle, sesion: &str) {
+/// `terminal_cerrar` sobre una terminal cruda: la suelta, **sin** matar a
+/// Claude. Solo la ventana que puede operar la sesión; una sesión que ya
+/// terminó no tiene nada que soltar.
+pub fn terminal_soltar(app: &AppHandle, etiqueta: &str, sesion: &str) -> Result<(), String> {
     let estado = app.state::<PanelState>();
-    let vivas = bloquear(&estado.0.vivas);
-    if let Some(v) = vivas.get(sesion) {
+    if !bloquear(&estado.0.vivas).contains_key(sesion) {
+        return Ok(());
+    }
+    con_permiso(&estado, etiqueta, sesion, |v| {
         bloquear(&v.compartido).cruda = None;
         // De vuelta al tamaño de la terminal oculta, para que los mods vuelvan a
         // dibujar con su ancho (la consola lo había cambiado al adjuntarse).
         let _ = v.master.resize(PtySize { rows: FILAS, cols: COLUMNAS, pixel_width: 0, pixel_height: 0 });
-    }
+        Ok(())
+    })
 }
 
 // ── Ciclo de vida ───────────────────────────────────────────────────────────
@@ -920,10 +1125,12 @@ pub fn terminal_soltar(app: &AppHandle, sesion: &str) {
 /// llega por el hilo de espera), y las que había adoptado vuelven a su dueña.
 pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
     let canal = canal_de(state);
+    let mut muertas = Vec::new();
     let mut vivas = bloquear(&state.0.vivas);
     for (id, v) in vivas.iter_mut() {
         let mut c = bloquear(&v.compartido);
         if v.ventana == etiqueta {
+            muertas.push(id.clone());
             if let Some(canal) = &canal {
                 canal.quitar(id);
             }
@@ -937,6 +1144,11 @@ pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
         if c.cruda.as_deref() == Some(etiqueta) {
             c.cruda = None;
         }
+    }
+    drop(vivas);
+    let mut teclado = bloquear(&state.0.teclado);
+    for id in muertas {
+        teclado.remove(&id);
     }
 }
 
@@ -1014,6 +1226,123 @@ mod tests {
         }
         assert_eq!(h.ver().len(), TOPE_HISTORIAL);
         assert!(h.ver().chars().all(|c| c == 'x'));
+    }
+
+    #[test]
+    fn solo_la_duena_o_su_ventana_propia_adoptan() {
+        let s = "11111111-1111-4111-8111-111111111111";
+        let otra = "22222222-2222-4222-8222-222222222222";
+        // La dueña, siempre.
+        assert!(puede_adoptar("vault-1", s, "vault-1", None));
+        // La ventana propia de esa sesión, salida de la dueña.
+        assert!(puede_adoptar("claude-ventana-1", s, "vault-1", Some((s, "vault-1"))));
+        // La ventana propia de otra sesión, o salida de otra ventana: no.
+        assert!(!puede_adoptar("claude-ventana-1", s, "vault-1", Some((otra, "vault-1"))));
+        assert!(!puede_adoptar("claude-ventana-1", s, "vault-1", Some((s, "vault-2"))));
+        // Cualquier otra ventana (con vault, el selector, la captura): no.
+        assert!(!puede_adoptar("vault-2", s, "vault-1", None));
+        assert!(!puede_adoptar("main", s, "vault-1", None));
+        assert!(!puede_adoptar("captura", s, "vault-1", None));
+    }
+
+    /// La orden `bash` en un `Teclado`, con la secuencia de una ronda hasta el comando.
+    fn teclado_con_bash(ahora: Instant) -> Teclado {
+        let mut t = Teclado::default();
+        t.ordenar_bash("b1".into(), "git status".into(), ahora).unwrap();
+        for paso in ["salir", "modo", "texto"] {
+            assert!(matches!(t.evento(&json!({"tipo":"bash_teclas","bash":"b1","paso":paso}), ahora), Tecla::Escribir(_)), "{paso}");
+        }
+        t
+    }
+
+    #[test]
+    fn el_teclado_acepta_un_enter_por_orden() {
+        let ahora = Instant::now();
+        let mut t = teclado_con_bash(ahora);
+        let enter = json!({"tipo":"bash_teclas","bash":"b1","paso":"enter"});
+        assert_eq!(t.evento(&enter, ahora), Tecla::Escribir("\r".into()));
+        // El segundo, en el mismo lote o en otro: nada, y la orden se descarta.
+        assert_eq!(t.evento(&enter, ahora), Tecla::Nada);
+        assert!(t.bash.is_none());
+        assert_eq!(t.evento(&enter, ahora), Tecla::Nada);
+        // Sin orden en curso, ningún paso teclea.
+        let mut t = Teclado::default();
+        for paso in ["salir", "modo", "texto", "enter"] {
+            assert_eq!(t.evento(&json!({"tipo":"bash_teclas","bash":"b1","paso":paso}), ahora), Tecla::Nada);
+        }
+        // Otro id no toca la orden en curso.
+        let mut t = teclado_con_bash(ahora);
+        assert_eq!(t.evento(&json!({"tipo":"bash_teclas","bash":"otra","paso":"fin"}), ahora), Tecla::Nada);
+        assert!(t.bash.is_some());
+        // `fin`, la respuesta a la orden o el vencimiento la cierran.
+        assert_eq!(t.evento(&json!({"tipo":"bash_teclas","bash":"b1","paso":"fin"}), ahora), Tecla::Nada);
+        assert!(t.bash.is_none());
+        let mut t = teclado_con_bash(ahora);
+        t.respuesta(&json!({"orden_id":"b1","ok":true}));
+        assert!(t.bash.is_none());
+        let mut t = teclado_con_bash(ahora);
+        assert_eq!(t.evento(&enter, ahora + bash::VIGENCIA), Tecla::Nada);
+        assert!(t.bash.is_none());
+    }
+
+    #[test]
+    fn una_orden_bash_a_la_vez_hasta_que_vence() {
+        let ahora = Instant::now();
+        let mut t = Teclado::default();
+        t.ordenar_bash("b1".into(), "ls".into(), ahora).unwrap();
+        assert!(t.ordenar_bash("b2".into(), "ls".into(), ahora).is_err());
+        assert!(t.ordenar_bash("b2".into(), "ls".into(), ahora + bash::VIGENCIA).is_ok());
+        // Una orden que no llegó al adaptador no queda en curso.
+        t.respuesta(&json!({"orden_id":"b2","ok":false}));
+        assert!(t.ordenar_bash("b3".into(), "ls".into(), ahora).is_ok());
+    }
+
+    #[test]
+    fn con_un_permiso_pendiente_no_se_teclea() {
+        let ahora = Instant::now();
+        let mut t = Teclado::default();
+        t.ordenar_bash("b1".into(), "ls".into(), ahora).unwrap();
+        t.evento(&json!({"tipo":"bash_teclas","bash":"b1","paso":"salir"}), ahora);
+        t.evento(&json!({"tipo":"permiso_pedido","permiso":"perm-1"}), ahora);
+        assert_eq!(t.evento(&json!({"tipo":"bash_teclas","bash":"b1","paso":"modo"}), ahora), Tecla::Nada);
+        assert!(t.bash.is_none(), "la orden se descarta");
+        // Tampoco la pulsación de un botón.
+        t.ordenar_pulsar("p1".into(), ahora);
+        assert_eq!(t.evento(&json!({"tipo":"mods_pulsar_listo","pulsar":"p1","accion":"a"}), ahora), Tecla::Nada);
+        // Resuelto el permiso, sí.
+        t.evento(&json!({"tipo":"permiso_resuelto","permiso":"perm-1"}), ahora);
+        assert!(t.sin_permisos());
+        t.ordenar_pulsar("p2".into(), ahora);
+        assert_eq!(
+            t.evento(&json!({"tipo":"mods_pulsar_listo","pulsar":"p2","accion":"a"}), ahora),
+            Tecla::Pulsar { pulsar: "p2".into(), accion: "a".into() }
+        );
+    }
+
+    #[test]
+    fn la_pulsacion_solo_con_su_orden_y_una_vez() {
+        let ahora = Instant::now();
+        let listo = |id: &str| json!({"tipo":"mods_pulsar_listo","pulsar":id,"accion":"app:diffFileListDown"});
+        let mut t = Teclado::default();
+        // Sin `mods_pulsar` mandado por la pestaña: nada.
+        assert_eq!(t.evento(&listo("p1"), ahora), Tecla::Nada);
+        t.ordenar_pulsar("p1".into(), ahora);
+        assert_eq!(t.evento(&listo("otra"), ahora), Tecla::Nada);
+        assert!(matches!(t.evento(&listo("p1"), ahora), Tecla::Pulsar { .. }));
+        assert_eq!(t.evento(&listo("p1"), ahora), Tecla::Nada, "una sola vez");
+        // Vencida.
+        t.ordenar_pulsar("p2".into(), ahora);
+        assert_eq!(t.evento(&listo("p2"), ahora + VIGENCIA_PULSAR), Tecla::Nada);
+        // Terminada o rechazada antes de armarse.
+        t.ordenar_pulsar("p3".into(), ahora);
+        t.evento(&json!({"tipo":"mods_pulsar_fin","pulsar":"p3","ok":false}), ahora);
+        assert_eq!(t.evento(&listo("p3"), ahora), Tecla::Nada);
+        t.ordenar_pulsar("p4".into(), ahora);
+        t.respuesta(&json!({"orden_id":"p4","ok":true}));
+        assert!(matches!(t.evento(&listo("p4"), ahora), Tecla::Pulsar { .. }), "el acuse de armado no la cierra");
+        t.ordenar_pulsar("p5".into(), ahora);
+        t.respuesta(&json!({"orden_id":"p5","ok":false,"error":"ocupado"}));
+        assert_eq!(t.evento(&listo("p5"), ahora), Tecla::Nada);
     }
 
     #[test]

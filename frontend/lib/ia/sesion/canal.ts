@@ -10,7 +10,7 @@
  *   claude --session-id <uuid> --plugin-dir <recursos>/mod-claude [--resume <uuid>]
  *
  * con estas variables de entorno (`ENTORNO`): la URL del servidor local, un token
- * por sesión y el id. El mod **solo se activa si están las tres**: en una consola
+ * de arranque y el id. El mod **solo se activa si están las tres**: en una consola
  * cualquiera no hace nada. El mod va dentro de la app, no en el vault: no hay que
  * instalar nada ni puede quedar viejo respecto de Mycelium.
  *
@@ -22,6 +22,7 @@
  *
  * | Ruta | Método | Cuerpo | Respuesta |
  * |---|---|---|---|
+ * | `/canje` | POST | — | `{ token }`: el token de la sesión (agregado; ver abajo) |
  * | `/eventos` | POST | `EventoSesion[]` (en lote, en orden) | 204 |
  * | `/ordenes?espera=<ms>` | GET | — | `OrdenSesion[]`: espera hasta `espera` (máx. `ESPERA_MAX_MS`) a que haya alguna; vacío si no hubo |
  * | `/respuestas` | POST | `RespuestaOrden[]` | 204 |
@@ -30,6 +31,15 @@
  * como el evento Tauri `EVENTO_TAURI` con `{ sesion, eventos }`, y además los
  * agrega al registro de la sesión (`<datos de la app>/panel-claude/<uuid>.jsonl`)
  * para poder redibujarla al reabrir la pestaña o reiniciar la app.
+ *
+ * ## El token de arranque se canjea una vez (agregado)
+ *
+ * Todo lo que Claude Code lanza (la herramienta Bash, los servidores MCP) hereda
+ * su entorno. Por eso el token de `ENTORNO.token` es **de arranque**: solo sirve
+ * para un `POST /canje`, una sola vez, que devuelve el **token de la sesión**.
+ * El adaptador lo canjea al arrancar, quita la variable del entorno de Claude
+ * Code y usa el de la sesión en todo lo demás; las demás rutas no aceptan el de
+ * arranque, y `/canje` no acepta el de la sesión.
  */
 
 export const ENTORNO = {
@@ -40,7 +50,7 @@ export const ENTORNO = {
   vault: "MYCELIUM_PANEL_VAULT",
 } as const;
 
-export const RUTAS = { eventos: "/eventos", ordenes: "/ordenes", respuestas: "/respuestas" } as const;
+export const RUTAS = { eventos: "/eventos", ordenes: "/ordenes", respuestas: "/respuestas", canje: "/canje" } as const;
 
 export const ESPERA_MAX_MS = 25_000;
 export const TOPE_CUERPO = 4 * 1024 * 1024;

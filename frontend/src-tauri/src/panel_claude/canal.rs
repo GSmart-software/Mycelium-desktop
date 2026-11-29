@@ -9,12 +9,26 @@
 //!
 //! | Ruta | Método | Cuerpo | Respuesta |
 //! |---|---|---|---|
+//! | `/canje` | POST | — | `{ "token": "<token de la sesión>" }` |
 //! | `/eventos` | POST | `EventoSesion[]` | 204 |
 //! | `/ordenes?espera=<ms>` | GET | — | `OrdenSesion[]` (long-poll, hasta [`ESPERA_MAX_MS`]) |
 //! | `/respuestas` | POST | `RespuestaOrden[]` | 204 |
 //!
 //! Cada pedido lleva `Authorization: Bearer <token>`; el token identifica la
 //! sesión. Sin token válido: 401 y se cierra la conexión, sin leer el cuerpo.
+//!
+//! ## Dos tokens: el de arranque y el de la sesión
+//!
+//! El proceso de Claude Code recibe en su entorno un **token de arranque**, y
+//! todo lo que ese proceso lanza después hereda su entorno. Por eso el de
+//! arranque sirve para una sola cosa, una sola vez: `POST /canje`, que lo
+//! invalida y devuelve el **token de la sesión**. Ese solo viaja en la
+//! respuesta y vive en la memoria del adaptador, que además quita la variable
+//! del entorno de Claude Code. Las demás rutas solo aceptan el de la sesión, y
+//! `/canje` solo el de arranque: un segundo canje es un 401.
+//!
+//! El servidor atiende a lo sumo [`TOPE_CONEXIONES`] conexiones a la vez, y una
+//! conexión nueva tiene [`ESPERA_PRIMER_PEDIDO`] para mandar su primer pedido.
 //!
 //! Este módulo **no sabe nada de Tauri**: lo que se hace con los eventos y las
 //! respuestas lo decide un [`Emisor`]. Así se prueba con un emisor de mentira y
@@ -27,7 +41,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 /// `ESPERA_MAX_MS` de `canal.ts`: el long-poll más largo que se concede.
 pub const ESPERA_MAX_MS: u64 = 25_000;
@@ -40,6 +54,11 @@ const TOPE_CABECERA: usize = 16 * 1024;
 const ESPERA_INACTIVA: Duration = Duration::from_secs(60);
 /// Cuánto puede tardar en llegar un cuerpo ya anunciado.
 const ESPERA_CUERPO: Duration = Duration::from_secs(30);
+/// Cuánto tiene una conexión nueva para mandar su primer pedido.
+const ESPERA_PRIMER_PEDIDO: Duration = Duration::from_secs(5);
+/// Conexiones atendidas a la vez. Una sesión usa dos o tres (los eventos, el
+/// long-poll de fondo y el de un permiso); las que pasan del tope se cierran.
+pub const TOPE_CONEXIONES: usize = 64;
 
 /// Lo que se hace con lo que llega del mod. La implementación de la app
 /// (`super::EmisorTauri`) lo reemite a la ventana y lo anota en el registro.
@@ -50,7 +69,10 @@ pub trait Emisor: Send + Sync + 'static {
 
 /// Una sesión conectable: su token y su cola de órdenes.
 struct Conexion {
+    /// El de arranque hasta el canje; desde ahí, el de la sesión.
     token: [u8; 32],
+    /// Si ya se canjeó el de arranque.
+    canjeado: bool,
     cola: VecDeque<Value>,
     aviso: Arc<Notify>,
 }
@@ -67,12 +89,12 @@ impl Canal {
         Canal { sesiones: Mutex::new(HashMap::new()), emisor }
     }
 
-    /// Da de alta la sesión y devuelve su token (64 caracteres hexadecimales).
-    /// Si ya estaba, le da un token nuevo y vacía su cola.
+    /// Da de alta la sesión y devuelve su **token de arranque** (64 caracteres
+    /// hexadecimales), que solo sirve para un `POST /canje`. Si ya estaba, le
+    /// da uno nuevo y vacía su cola.
     pub fn registrar(&self, sesion: &str) -> Result<String, String> {
-        let mut token = [0u8; 32];
-        getrandom::fill(&mut token).map_err(|e| format!("No se pudo generar el token de la sesión: {e}"))?;
-        let conexion = Conexion { token, cola: VecDeque::new(), aviso: Arc::new(Notify::new()) };
+        let token = token_nuevo()?;
+        let conexion = Conexion { token, canjeado: false, cola: VecDeque::new(), aviso: Arc::new(Notify::new()) };
         if let Some(vieja) = self.bloquear().insert(sesion.to_string(), conexion) {
             vieja.aviso.notify_waiters();
         }
@@ -98,19 +120,27 @@ impl Canal {
         Ok(())
     }
 
-    /// La sesión dueña de `token`, comparando **en tiempo constante** contra
-    /// todos los tokens (no se corta en la primera diferencia ni en la
-    /// primera coincidencia).
+    /// La sesión dueña de `token`, que tiene que ser el **de la sesión** (ya
+    /// canjeado). Compara en tiempo constante contra todos los tokens (no se
+    /// corta en la primera diferencia ni en la primera coincidencia).
     pub fn autorizar(&self, token: &str) -> Option<String> {
         let pedido = desde_hex(token)?;
         let sesiones = self.bloquear();
-        let mut hallada = None;
-        for (id, c) in sesiones.iter() {
-            if iguales(&c.token, &pedido) {
-                hallada = Some(id.clone());
-            }
-        }
-        hallada
+        buscar(&sesiones, &pedido, true)
+    }
+
+    /// Canjea un token de arranque: lo invalida y devuelve `(sesión, token de
+    /// la sesión)`. `None` si no es el de arranque de ninguna sesión (o si ya
+    /// se canjeó).
+    pub fn canjear(&self, token: &str) -> Option<(String, String)> {
+        let pedido = desde_hex(token)?;
+        let nuevo = token_nuevo().ok()?;
+        let mut sesiones = self.bloquear();
+        let id = buscar(&sesiones, &pedido, false)?;
+        let c = sesiones.get_mut(&id)?;
+        c.token = nuevo;
+        c.canjeado = true;
+        Some((id, hex(&nuevo)))
     }
 
     /// Saca las órdenes de la cola; si no hay, espera hasta `espera` a que
@@ -140,6 +170,23 @@ impl Canal {
         // operación es una sola inserción o quita): se sigue con lo que hay.
         self.sesiones.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// La sesión cuyo token es `pedido` y está (o no) canjeado, mirando todas.
+fn buscar(sesiones: &HashMap<String, Conexion>, pedido: &[u8; 32], canjeado: bool) -> Option<String> {
+    let mut hallada = None;
+    for (id, c) in sesiones.iter() {
+        if iguales(&c.token, pedido) && c.canjeado == canjeado {
+            hallada = Some(id.clone());
+        }
+    }
+    hallada
+}
+
+fn token_nuevo() -> Result<[u8; 32], String> {
+    let mut token = [0u8; 32];
+    getrandom::fill(&mut token).map_err(|e| format!("No se pudo generar el token de la sesión: {e}"))?;
+    Ok(token)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -172,8 +219,9 @@ fn iguales(a: &[u8; 32], b: &[u8; 32]) -> bool {
 // ── El servidor ─────────────────────────────────────────────────────────────
 
 /// Acepta conexiones para siempre (un servidor por app). Cada conexión se
-/// atiende en su tarea.
+/// atiende en su tarea, hasta [`TOPE_CONEXIONES`] a la vez.
 pub async fn servir(listener: TcpListener, canal: Arc<Canal>) {
+    let cupo = Arc::new(Semaphore::new(TOPE_CONEXIONES));
     loop {
         let Ok((socket, origen)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -184,11 +232,14 @@ pub async fn servir(listener: TcpListener, canal: Arc<Canal>) {
         if !origen.ip().is_loopback() {
             continue;
         }
+        // Sin cupo, la conexión se cierra enseguida (se suelta el socket).
+        let Ok(lugar) = cupo.clone().try_acquire_owned() else { continue };
         let _ = socket.set_nodelay(true);
         let canal = canal.clone();
         tokio::spawn(async move {
             let (lectura, escritura) = socket.into_split();
             atender(BufReader::new(lectura), escritura, &canal).await;
+            drop(lugar);
         });
     }
 }
@@ -398,8 +449,11 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    // El primer pedido tiene poco tiempo; los siguientes de una conexión
+    // persistente ya autorizada, el de siempre.
+    let mut espera = ESPERA_PRIMER_PEDIDO;
     loop {
-        let cab = match tokio::time::timeout(ESPERA_INACTIVA, leer_cabecera(&mut r)).await {
+        let cab = match tokio::time::timeout(espera, leer_cabecera(&mut r)).await {
             Err(_) | Ok(Err(Fallo::Cerrada)) => return,
             Ok(Err(Fallo::Codigo(c))) => {
                 let _ = responder(&mut w, c, None, true).await;
@@ -411,12 +465,28 @@ where
             .valor("authorization")
             .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
             .map(str::trim);
+        // El canje: solo POST, solo con el token de arranque, sin leer cuerpo, y
+        // la conexión se cierra.
+        if cab.ruta == "/canje" {
+            let canje = if cab.metodo == "POST" { token.and_then(|t| canal.canjear(t)) } else { None };
+            match canje {
+                Some((_, nuevo)) => {
+                    let cuerpo = serde_json::json!({ "token": nuevo }).to_string();
+                    let _ = responder(&mut w, 200, Some(cuerpo.as_bytes()), true).await;
+                }
+                None => {
+                    let _ = responder(&mut w, 401, None, true).await;
+                }
+            }
+            return;
+        }
         let Some(sesion) = token.and_then(|t| canal.autorizar(t)) else {
             // Sin leer el cuerpo: quien no tiene token no consigue que se
             // reserve memoria por él. Se cierra la conexión.
             let _ = responder(&mut w, 401, None, true).await;
             return;
         };
+        espera = ESPERA_INACTIVA;
         let persistente = cab.persistente();
         // `Expect: 100-continue` (curl lo manda con cuerpos de más de 1 KiB):
         // se contesta solo después de autorizar.
@@ -508,11 +578,43 @@ mod tests {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
     }
 
+    /// Registra la sesión y canjea su token de arranque: el de la sesión.
+    fn registrar_y_canjear(c: &Canal, sesion: &str) -> String {
+        let arranque = c.registrar(sesion).unwrap();
+        let (id, token) = c.canjear(&arranque).unwrap();
+        assert_eq!(id, sesion);
+        token
+    }
+
+    #[test]
+    fn el_token_de_arranque_se_canjea_una_sola_vez() {
+        let (c, _) = canal();
+        let arranque = c.registrar("s").unwrap();
+        // Antes del canje, el de arranque no abre las demás rutas.
+        assert_eq!(c.autorizar(&arranque), None);
+        let (id, token) = c.canjear(&arranque).unwrap();
+        assert_eq!(id, "s");
+        assert_ne!(token, arranque);
+        assert_eq!(token.len(), 64);
+        // Ya canjeado: ni otro canje ni las demás rutas.
+        assert_eq!(c.canjear(&arranque), None);
+        assert_eq!(c.autorizar(&arranque), None);
+        // El de la sesión no se canjea.
+        assert_eq!(c.canjear(&token), None);
+        assert_eq!(c.autorizar(&token).as_deref(), Some("s"));
+        // Registrar de nuevo (retomar) da otro de arranque y anula el de la sesión.
+        let arranque2 = c.registrar("s").unwrap();
+        assert_eq!(c.autorizar(&token), None);
+        assert!(c.canjear(&arranque2).is_some());
+        assert_eq!(c.canjear(&"0".repeat(64)), None);
+        assert_eq!(c.canjear("x"), None);
+    }
+
     #[test]
     fn el_token_autoriza_solo_a_su_sesion() {
         let (c, _) = canal();
-        let t1 = c.registrar("s1").unwrap();
-        let t2 = c.registrar("s2").unwrap();
+        let t1 = registrar_y_canjear(&c, "s1");
+        let t2 = registrar_y_canjear(&c, "s2");
         assert_eq!(t1.len(), 64);
         assert_ne!(t1, t2);
         assert_eq!(c.autorizar(&t1).as_deref(), Some("s1"));
@@ -524,7 +626,7 @@ mod tests {
         c.quitar("s1");
         assert_eq!(c.autorizar(&t1), None, "dada de baja, el token ya no vale");
         // Registrar de nuevo cambia el token.
-        let t2b = c.registrar("s2").unwrap();
+        let t2b = registrar_y_canjear(&c, "s2");
         assert_eq!(c.autorizar(&t2), None);
         assert_eq!(c.autorizar(&t2b).as_deref(), Some("s2"));
     }
@@ -648,10 +750,36 @@ mod tests {
     fn servidor_de_punta_a_punta() {
         rt().block_on(async {
             let (c, anotador) = canal();
-            let token = c.registrar("ses-1").unwrap();
+            let arranque = c.registrar("ses-1").unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let puerto = listener.local_addr().unwrap().port();
             tokio::spawn(servir(listener, c.clone()));
+
+            // Con el de arranque, las rutas de siempre no: 401.
+            let s = TcpStream::connect(("127.0.0.1", puerto)).await.unwrap();
+            let (lr, mut lw) = s.into_split();
+            let mut lr = BufReader::new(lr);
+            lw.write_all(format!("GET /ordenes HTTP/1.1\r\nAuthorization: Bearer {arranque}\r\n\r\n").as_bytes()).await.unwrap();
+            assert_eq!(leer_respuesta(&mut lr).await.0, 401);
+
+            // El canje: 200 con el token de la sesión, y la conexión se cierra.
+            let canje = format!("POST /canje HTTP/1.1\r\nAuthorization: Bearer {arranque}\r\nContent-Length: 0\r\n\r\n");
+            let s = TcpStream::connect(("127.0.0.1", puerto)).await.unwrap();
+            let (lr, mut lw) = s.into_split();
+            let mut lr = BufReader::new(lr);
+            lw.write_all(canje.as_bytes()).await.unwrap();
+            let (codigo, cab, cuerpo) = leer_respuesta(&mut lr).await;
+            assert_eq!(codigo, 200);
+            assert!(cab.contains("Connection: close"));
+            let token = serde_json::from_slice::<Value>(&cuerpo).unwrap()["token"].as_str().unwrap().to_string();
+            assert_eq!(c.autorizar(&token).as_deref(), Some("ses-1"));
+
+            // Un segundo canje con el mismo de arranque: 401.
+            let s = TcpStream::connect(("127.0.0.1", puerto)).await.unwrap();
+            let (lr, mut lw) = s.into_split();
+            let mut lr = BufReader::new(lr);
+            lw.write_all(canje.as_bytes()).await.unwrap();
+            assert_eq!(leer_respuesta(&mut lr).await.0, 401);
 
             // Sin token: 401 y se cierra.
             let s = TcpStream::connect(("127.0.0.1", puerto)).await.unwrap();
@@ -737,6 +865,37 @@ mod tests {
             let p = format!("POST /eventos HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n", TOPE_CUERPO + 1);
             lw.write_all(p.as_bytes()).await.unwrap();
             assert_eq!(leer_respuesta(&mut lr).await.0, 413);
+        });
+    }
+
+    /// Las conexiones que no mandan nada ocupan el cupo hasta su plazo; pasado
+    /// el tope, la nueva se cierra sin atenderla. Al soltarlas, se atiende.
+    #[test]
+    fn tope_de_conexiones() {
+        rt().block_on(async {
+            let (c, _) = canal();
+            let token = registrar_y_canjear(&c, "s");
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let puerto = listener.local_addr().unwrap().port();
+            tokio::spawn(servir(listener, c.clone()));
+            let mut ociosas = Vec::new();
+            for _ in 0..TOPE_CONEXIONES {
+                ociosas.push(TcpStream::connect(("127.0.0.1", puerto)).await.unwrap());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let pedido = format!("GET /ordenes?espera=0 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+            let mut s = TcpStream::connect(("127.0.0.1", puerto)).await.unwrap();
+            let _ = s.write_all(pedido.as_bytes()).await;
+            let mut buf = [0u8; 64];
+            let n = tokio::time::timeout(Duration::from_secs(2), s.read(&mut buf)).await.unwrap().unwrap_or(0);
+            assert_eq!(n, 0, "pasado el tope, se cierra sin responder");
+            drop(ociosas);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let s = TcpStream::connect(("127.0.0.1", puerto)).await.unwrap();
+            let (lr, mut lw) = s.into_split();
+            let mut lr = BufReader::new(lr);
+            lw.write_all(pedido.as_bytes()).await.unwrap();
+            assert_eq!(leer_respuesta(&mut lr).await.0, 200);
         });
     }
 }
