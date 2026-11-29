@@ -14,9 +14,17 @@
  * - Si la IA fijó algo y el usuario lo fija también, pasa a ser del usuario.
  * - `proponer` deja una propuesta que espera al usuario: la IA nunca escribe sola
  *   en el vault desde el tablero.
+ *
+ * Reglas de «Por decidir» (las decisiones que la IA deja al usuario):
+ * - `preguntar` no duplica: la misma pregunta abierta (mismo texto plegado)
+ *   devuelve la que ya estaba. Hay un tope de abiertas por sesión.
+ * - La IA no responde por el usuario: solo `resolver`, que la cierra como
+ *   `resuelta` por la IA. Responder (y descartar) es del usuario, desde el tablero.
+ * - Lo que el usuario respondió o descartó le llega a la IA como NUEVO en `leer`
+ *   hasta que lo lee.
  */
 import type { IdSesion } from "./protocolo";
-import type { AccionTablero, Anotacion, Autor, Decision, Fijado, Pendiente, Propuesta, TableroSesion } from "./tablero";
+import type { AccionTablero, Anotacion, Autor, Decision, Fijado, Pendiente, PorDecidir, Propuesta, TableroSesion } from "./tablero";
 
 /** Lo que se necesita del mundo: la hora y un generador de ids. */
 export type Contexto = { ahora: number; id: () => string };
@@ -42,8 +50,11 @@ export type FijadoMensaje = Extract<Fijado, { tipo: "fijado_mensaje" }>;
 export type EstadoRuta = "ok" | "en_papelera" | "no_existe";
 
 export function tableroVacio(sesion: IdSesion): TableroSesion {
-  return { sesion, decisiones: [], anotaciones: [], propuestas: [], fijados: [] };
+  return { sesion, decisiones: [], anotaciones: [], propuestas: [], fijados: [], porDecidir: [] };
 }
+
+/** Las decisiones pendientes de un tablero (los guardados antes de «Por decidir» no las tienen). */
+export const porDecidirDe = (t: TableroSesion): PorDecidir[] => t.porDecidir ?? [];
 
 /** Una ruta del vault con `/`, sin `./` delante ni `/` al final. */
 export function normalizarRuta(ruta: string): string {
@@ -85,20 +96,25 @@ export function agregarNota(
   return { tablero: { ...t, anotaciones: [...t.anotaciones, item] }, item };
 }
 
+type Item = Decision | Anotacion | Propuesta | Fijado | PorDecidir;
+
 /** Busca un elemento por id en cualquier sección. */
-export function buscarItem(t: TableroSesion, id: string): Decision | Anotacion | Propuesta | Fijado | undefined {
-  return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados].find((x) => x.id === id);
+export function buscarItem(t: TableroSesion, id: string): Item | undefined {
+  return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t)].find((x) => x.id === id);
 }
 
 /** Aplica `f` al elemento `id` en la sección que lo tenga. */
-export function cambiarItem(t: TableroSesion, id: string, f: <T extends Decision | Anotacion | Propuesta | Fijado>(x: T) => T): TableroSesion {
+export function cambiarItem(t: TableroSesion, id: string, f: <T extends Item>(x: T) => T): TableroSesion {
   const en = <T extends { id: string }>(lista: T[]) => (lista.some((x) => x.id === id) ? lista.map((x) => (x.id === id ? (f(x as never) as T) : x)) : lista);
+  const pd = porDecidirDe(t);
+  const porDecidir = en(pd);
   return {
     ...t,
     decisiones: en(t.decisiones),
     anotaciones: en(t.anotaciones),
     propuestas: en(t.propuestas),
     fijados: en(t.fijados),
+    ...(porDecidir !== pd ? { porDecidir } : {}),
   };
 }
 
@@ -217,6 +233,195 @@ export function seguirRuta(t: TableroSesion, tipo: "nota" | "carpeta", de: strin
   return cambio ? { ...t, fijados } : t;
 }
 
+// ── Por decidir ──────────────────────────────────────────────────────────────
+
+/** Cuántas decisiones abiertas puede dejar la IA en una sesión. */
+export const TOPE_POR_DECIDIR = 20;
+/** Tope de la pregunta: es una frase, el detalle va en `contexto`. */
+export const TOPE_PREGUNTA = 500;
+/** Cuántas opciones y de qué largo. */
+export const TOPE_OPCIONES = 8;
+export const TOPE_OPCION = 300;
+/** Cuántas cerradas (ya leídas por la IA) se le recuerdan en `leer`. */
+const CERRADAS_EN_LEER = 5;
+
+/** El texto «plegado» para comparar preguntas: sin mayúsculas, tildes, signos ni espacios de más. */
+export function plegar(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[¿?¡!.,;:«»"'()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Las abiertas, en orden de creación. */
+export function porDecidirAbiertas(t: TableroSesion | undefined): PorDecidir[] {
+  return t ? porDecidirDe(t).filter((p) => p.estado === "abierta") : [];
+}
+
+/** Valida las opciones y la recomendación de `preguntar`. */
+function opcionesDe(crudas: unknown, recomendacion: unknown): { opciones?: string[]; recomendacion?: number | string } {
+  let opciones: string[] | undefined;
+  if (crudas !== undefined && crudas !== null) {
+    if (!Array.isArray(crudas)) throw new ErrorTablero("INVALIDO", "`opciones` es una lista de textos.");
+    opciones = crudas.map((o) => (typeof o === "string" ? o.trim() : "")).filter((o) => o.length > 0);
+    if (opciones.length !== crudas.length) throw new ErrorTablero("INVALIDO", "Cada opción de `opciones` es un texto no vacío.");
+    if (opciones.length > TOPE_OPCIONES) throw new ErrorTablero("INVALIDO", `Demasiadas opciones (${opciones.length}; el tope es ${TOPE_OPCIONES}).`);
+    if (opciones.some((o) => o.length > TOPE_OPCION)) {
+      throw new ErrorTablero("INVALIDO", `Cada opción va en una línea (hasta ${TOPE_OPCION} caracteres); el detalle, en \`contexto\`.`);
+    }
+    if (opciones.length === 0) opciones = undefined;
+  }
+  if (recomendacion === undefined || recomendacion === null || recomendacion === "") return opciones ? { opciones } : {};
+  if (typeof recomendacion === "number") {
+    if (!opciones || !Number.isInteger(recomendacion) || recomendacion < 0 || recomendacion >= opciones.length) {
+      throw new ErrorTablero("INVALIDO", "`recomendacion` como número es el índice (desde 0) de una de las `opciones`.");
+    }
+    return { opciones, recomendacion };
+  }
+  if (typeof recomendacion !== "string") throw new ErrorTablero("INVALIDO", "`recomendacion` es el índice de una opción o un texto.");
+  const r = recomendacion.trim();
+  if (r.length > TOPE_OPCION) throw new ErrorTablero("INVALIDO", `\`recomendacion\` es demasiado larga (hasta ${TOPE_OPCION} caracteres).`);
+  // Si nombra una de las opciones, queda como su índice (así se marca su botón).
+  const i = opciones ? opciones.findIndex((o) => plegar(o) === plegar(r)) : -1;
+  return { ...(opciones ? { opciones } : {}), recomendacion: i >= 0 ? i : r };
+}
+
+/**
+ * La IA deja una decisión para el usuario. La misma pregunta abierta no se
+ * duplica (devuelve la que estaba); con `TOPE_POR_DECIDIR` abiertas, falla.
+ */
+export function preguntar(
+  t: TableroSesion,
+  accion: Extract<AccionTablero, { accion: "preguntar" }>,
+  ctx: Contexto,
+): { tablero: TableroSesion; item: PorDecidir; repetida: boolean } {
+  const pregunta = texto(accion.pregunta, "pregunta");
+  if (pregunta.length > TOPE_PREGUNTA) {
+    throw new ErrorTablero(
+      "INVALIDO",
+      `\`pregunta\` es demasiado larga (${pregunta.length} caracteres; el tope es ${TOPE_PREGUNTA}). Pon la pregunta corta y el detalle en \`contexto\`.`,
+    );
+  }
+  const contexto = typeof accion.contexto === "string" && accion.contexto.trim() ? texto(accion.contexto, "contexto") : undefined;
+  const { opciones, recomendacion } = opcionesDe(accion.opciones, accion.recomendacion);
+  const abiertas = porDecidirAbiertas(t);
+  const igual = abiertas.find((p) => plegar(p.pregunta) === plegar(pregunta));
+  if (igual) return { tablero: t, item: igual, repetida: true };
+  if (abiertas.length >= TOPE_POR_DECIDIR) {
+    throw new ErrorTablero(
+      "DEMASIADAS_ABIERTAS",
+      `Ya hay ${abiertas.length} decisiones esperando al usuario en esta sesión (el tope es ${TOPE_POR_DECIDIR}). Cierra con \`resolver\` las que ya no hagan falta, o pregúntale en la conversación.`,
+    );
+  }
+  const item: PorDecidir = {
+    id: ctx.id(),
+    tipo: "por_decidir",
+    autor: "ia",
+    creado: ctx.ahora,
+    sesion: t.sesion,
+    visto: false,
+    pregunta,
+    ...(contexto ? { contexto } : {}),
+    ...(opciones ? { opciones } : {}),
+    ...(recomendacion !== undefined ? { recomendacion } : {}),
+    estado: "abierta",
+    ...(typeof accion.mensaje === "string" && accion.mensaje ? { mensaje: accion.mensaje } : {}),
+  };
+  return { tablero: { ...t, porDecidir: [...porDecidirDe(t), item] }, item, repetida: false };
+}
+
+function porDecidirPorId(t: TableroSesion, id: string): PorDecidir {
+  const p = porDecidirDe(t).find((x) => x.id === id);
+  if (!p) throw new ErrorTablero("NO_ENCONTRADO", `No hay ninguna decisión pendiente con id «${id}» en este tablero. Léelo con \`leer\` para ver los ids.`);
+  return p;
+}
+
+/** El texto que se le manda a Claude cuando el usuario responde desde el tablero. */
+export function mensajeDeRespuesta(pregunta: string, respuesta: string): string {
+  return `Sobre «${pregunta}»: ${respuesta}`;
+}
+
+/**
+ * El usuario responde una abierta: pasa a `respondida` y queda también como
+ * Decisión suya, con la pregunta como contexto. Devuelve el mensaje para Claude.
+ */
+export function responderPorDecidir(
+  t: TableroSesion,
+  id: string,
+  respuestaCruda: string,
+  ctx: Contexto,
+): { tablero: TableroSesion; decision: Decision; mensaje: string } {
+  const p = porDecidirPorId(t, id);
+  if (p.estado !== "abierta") throw new ErrorTablero("INVALIDO", "Esa decisión ya está cerrada.");
+  const respuesta = texto(respuestaCruda, "respuesta");
+  const conRespuesta = cambiarItem(t, id, (x) => ({
+    ...x,
+    estado: "respondida",
+    respuesta,
+    respondidaEn: ctx.ahora,
+    resueltaPor: "usuario",
+    visto: true,
+    leidoPorIa: false,
+  }));
+  const decision: Decision = {
+    id: ctx.id(),
+    tipo: "decision",
+    autor: "usuario",
+    creado: ctx.ahora,
+    sesion: t.sesion,
+    visto: true,
+    texto: respuesta,
+    pregunta: p.pregunta,
+    // Se le manda a Claude como mensaje: no hace falta marcarla NUEVA también en `leer`.
+    leidoPorIa: true,
+  };
+  return {
+    tablero: { ...conRespuesta, decisiones: [...conRespuesta.decisiones, decision] },
+    decision,
+    mensaje: mensajeDeRespuesta(p.pregunta, respuesta),
+  };
+}
+
+/** El usuario la descarta: no hace falta decidirla. La IA se entera en su próximo `leer`. */
+export function descartarPorDecidir(t: TableroSesion, id: string, ahora: number): TableroSesion {
+  const p = porDecidirDe(t).find((x) => x.id === id);
+  if (!p || p.estado !== "abierta") return t;
+  return cambiarItem(t, id, (x) => ({ ...x, estado: "descartada", resueltaPor: "usuario", respondidaEn: ahora, visto: true, leidoPorIa: false }));
+}
+
+/**
+ * La IA cierra una decisión: la resolvió sola o el usuario contestó en el chat.
+ * No es «responder por el usuario»: queda `resuelta` por la IA, aparte.
+ */
+export function resolverPorDecidir(
+  t: TableroSesion,
+  id: string,
+  respuestaCruda: string | undefined,
+  ahora: number,
+): { tablero: TableroSesion; efecto: string } {
+  const p = porDecidirPorId(t, id);
+  if (p.estado === "respondida" || p.estado === "descartada") {
+    const leida = cambiarItem(t, id, (x) => ({ ...x, leidoPorIa: true }));
+    const que = p.estado === "respondida" ? `ya la respondió el usuario: «${p.respuesta ?? ""}»` : "el usuario la descartó";
+    return { tablero: leida, efecto: `No hacía falta: ${que}.` };
+  }
+  if (p.estado === "resuelta") return { tablero: t, efecto: "Ya estaba resuelta." };
+  const respuesta = typeof respuestaCruda === "string" && respuestaCruda.trim() ? texto(respuestaCruda, "respuesta") : undefined;
+  const tablero = cambiarItem(t, id, (x) => ({
+    ...x,
+    estado: "resuelta",
+    resueltaPor: "ia",
+    respondidaEn: ahora,
+    // Que el usuario vea que se cerró.
+    visto: false,
+    ...(respuesta ? { respuesta } : {}),
+  }));
+  return { tablero, efecto: "Resuelta: sale de «Por decidir» del usuario." };
+}
+
 // ── Pendientes ───────────────────────────────────────────────────────────────
 
 export function agregarPendiente(
@@ -316,6 +521,18 @@ export function aplicarIa(
       const id = typeof accion.id === "string" ? accion.id : "";
       return { tablero: t, pendientes: completarPendiente(pendientes, id, true, ctx.ahora), resultado: { efecto: "Pendiente completado." } };
     }
+    case "preguntar": {
+      const r = preguntar(t, accion, ctx);
+      const efecto = r.repetida
+        ? "Esa pregunta ya estaba esperando al usuario: no se duplicó."
+        : "Queda en «Por decidir» del tablero: el usuario la ve y responde ahí, y su respuesta te llega como mensaje. Sigue con lo que no dependa de esto.";
+      return { tablero: r.tablero, pendientes, resultado: { id: r.item.id, efecto } };
+    }
+    case "resolver": {
+      const id = typeof accion.id === "string" ? accion.id : "";
+      const r = resolverPorDecidir(t, id, accion.respuesta, ctx.ahora);
+      return { tablero: r.tablero, pendientes, resultado: { efecto: r.efecto } };
+    }
     case "proponer": {
       const sobre = typeof accion.sobre === "string" ? accion.sobre : "";
       const item = buscarItem(t, sobre);
@@ -335,7 +552,7 @@ export function aplicarIa(
       };
     }
     default:
-      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar y proponer.`);
+      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar y resolver.`);
   }
 }
 
@@ -360,16 +577,38 @@ export function accionDeArgs(args: Record<string, unknown>): AccionTablero {
       return { accion: "completar", id: s("id") };
     case "proponer":
       return { accion: "proponer", sobre: s("sobre"), destino: s("destino"), texto: s("texto") || s("motivo") };
+    case "preguntar": {
+      const rec = args.recomendacion;
+      return {
+        accion: "preguntar",
+        pregunta: s("pregunta"),
+        ...(s("contexto") ? { contexto: s("contexto") } : {}),
+        ...(Array.isArray(args.opciones) ? { opciones: args.opciones as string[] } : {}),
+        ...(typeof rec === "number" || (typeof rec === "string" && rec.trim()) ? { recomendacion: rec } : {}),
+        ...(s("mensaje") ? { mensaje: s("mensaje") } : {}),
+      };
+    }
+    case "resolver":
+      return { accion: "resolver", id: s("id"), ...(s("respuesta") ? { respuesta: s("respuesta") } : {}) };
     default:
-      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar y proponer.`);
+      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar y resolver.`);
   }
 }
 
 /** Lo del usuario queda leído por la IA (para no marcarlo «nuevo» otra vez). */
 function marcarLeidoPorIa(t: TableroSesion, pendientes: Pendiente[]): { tablero: TableroSesion; pendientes: Pendiente[] } {
   const leer = <T extends { autor: Autor; leidoPorIa?: boolean }>(x: T): T => (x.autor === "usuario" && !x.leidoPorIa ? { ...x, leidoPorIa: true } : x);
+  // Las de «Por decidir» son de la IA, pero lo que hizo el usuario con ellas es lo nuevo.
+  const pd = porDecidirDe(t);
+  const porDecidir = pd.map((p) => (p.resueltaPor === "usuario" && !p.leidoPorIa ? { ...p, leidoPorIa: true } : p));
   return {
-    tablero: { ...t, decisiones: t.decisiones.map(leer), anotaciones: t.anotaciones.map(leer), fijados: t.fijados.map(leer) },
+    tablero: {
+      ...t,
+      decisiones: t.decisiones.map(leer),
+      anotaciones: t.anotaciones.map(leer),
+      fijados: t.fijados.map(leer),
+      ...(pd.some((p, i) => p !== porDecidir[i]) ? { porDecidir } : {}),
+    },
     pendientes: pendientes.map(leer),
   };
 }
@@ -396,8 +635,35 @@ export function textoParaIa(t: TableroSesion, pendientes: readonly Pendiente[], 
   const fij = t.fijados.filter(vivo);
   const pro = t.propuestas.filter(vivo);
   const enVault = (x: { enVault?: string }) => (x.enVault ? ` · ya en el vault: ${x.enVault}` : "");
+  const pd = porDecidirDe(t);
+  const abiertas = pd.filter((p) => p.estado === "abierta");
+  if (abiertas.length > 0) {
+    l.push("", `## Por decidir: tus preguntas, esperando al usuario (${abiertas.length})`);
+    for (const p of abiertas) {
+      const ops = p.opciones?.length ? ` · opciones: ${p.opciones.map((o, i) => `${i === p.recomendacion ? "(recomendada) " : ""}${o}`).join(" | ")}` : "";
+      l.push(`- [${p.id}] (${hora(p.creado)}) ${p.pregunta}${ops}`);
+    }
+  }
+  const sinLeer = pd.filter((p) => p.resueltaPor === "usuario" && !p.leidoPorIa);
+  const leidas = pd.filter((p) => p.estado !== "abierta" && !sinLeer.includes(p)).slice(-CERRADAS_EN_LEER);
+  if (sinLeer.length + leidas.length > 0) {
+    l.push("", "## Por decidir: cerradas");
+    const linea = (p: PorDecidir, nuevo: boolean) => {
+      const que =
+        p.estado === "respondida"
+          ? `el usuario respondió: ${p.respuesta ?? ""}`
+          : p.estado === "descartada"
+            ? "el usuario la descartó: ya no hace falta decidirla"
+            : `la resolviste tú${p.respuesta ? `: ${p.respuesta}` : ""}`;
+      return `- [${p.id}] (${nuevo ? "usuario · NUEVO, " : ""}${hora(p.respondidaEn ?? p.creado)}) «${p.pregunta}» → ${que}`;
+    };
+    for (const p of sinLeer) l.push(linea(p, true));
+    for (const p of leidas) l.push(linea(p, false));
+  }
   l.push("", `## Decisiones (${dec.length})`);
-  for (const d of dec) l.push(`- [${d.id}] (${quien(d)}, ${hora(d.creado)}) ${d.texto}${d.porque ? ` — porque: ${d.porque}` : ""}${enVault(d)}`);
+  for (const d of dec) {
+    l.push(`- [${d.id}] (${quien(d)}, ${hora(d.creado)}) ${d.pregunta ? `sobre «${d.pregunta}»: ` : ""}${d.texto}${d.porque ? ` — porque: ${d.porque}` : ""}${enVault(d)}`);
+  }
   l.push("", `## Anotaciones (${ano.length})`);
   for (const a of ano) l.push(`- [${a.id}] (${quien(a)}, ${hora(a.creado)}) ${a.texto}${enVault(a)}`);
   l.push("", `## Fijados (${fij.length})`);

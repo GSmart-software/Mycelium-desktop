@@ -168,3 +168,105 @@ test("ids de sesión: solo los que pueden ser nombre de archivo", () => {
   assert.equal(L.idSesionValido("2f1c-ab_9"), true);
   for (const malo of ["", "../x", "a/b", "a.b", 3, null]) assert.equal(L.idSesionValido(malo), false);
 });
+
+// ── Por decidir ──────────────────────────────────────────────────────────────
+
+test("preguntar: la IA deja una decisión abierta con opciones y recomendación", () => {
+  const r = ia(vacio(), {
+    accion: "preguntar",
+    pregunta: "¿Uso X o Y?",
+    contexto: "De esto depende el formato",
+    opciones: ["Usar X", "Usar Y"],
+    recomendacion: "usar y",
+    mensaje: "g1",
+  });
+  const p = r.tablero.porDecidir[0];
+  assert.equal(p.tipo, "por_decidir");
+  assert.equal(p.estado, "abierta");
+  assert.equal(p.autor, "ia");
+  assert.equal(p.visto, false);
+  assert.equal(p.recomendacion, 1, "la recomendación que nombra una opción queda como su índice");
+  assert.equal(p.mensaje, "g1");
+  assert.equal(r.resultado.id, p.id);
+  // Un tablero guardado antes de «Por decidir» (sin la lista) también sirve.
+  const viejo = { sesion: "s1", decisiones: [], anotaciones: [], propuestas: [], fijados: [] };
+  assert.equal(ia(viejo, { accion: "preguntar", pregunta: "¿Ya?" }).tablero.porDecidir.length, 1);
+});
+
+test("preguntar no duplica la misma pregunta abierta (texto plegado)", () => {
+  const r = ia(vacio(), { accion: "preguntar", pregunta: "¿Lo publico ya?" });
+  const r2 = ia(r.tablero, { accion: "preguntar", pregunta: "  lo PUBLICO ya " });
+  assert.equal(r2.tablero, r.tablero);
+  assert.equal(r2.resultado.id, r.resultado.id);
+  assert.match(r2.resultado.efecto, /no se duplicó/);
+});
+
+test("preguntar: tope de abiertas por sesión y validación", () => {
+  let t = vacio();
+  for (let i = 0; i < L.TOPE_POR_DECIDIR; i++) t = ia(t, { accion: "preguntar", pregunta: `¿Pregunta ${i}?` }).tablero;
+  codigo(() => ia(t, { accion: "preguntar", pregunta: "¿Una más?" }), "DEMASIADAS_ABIERTAS");
+  codigo(() => ia(vacio(), { accion: "preguntar", pregunta: "" }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "preguntar", pregunta: "x".repeat(L.TOPE_PREGUNTA + 1) }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "preguntar", pregunta: "¿A?", opciones: ["a", ""] }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "preguntar", pregunta: "¿A?", opciones: ["a"], recomendacion: 3 }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "preguntar", pregunta: "¿A?", recomendacion: 0 }), "INVALIDO");
+});
+
+test("el usuario responde: respondida, una Decisión suya y el mensaje para Claude", () => {
+  const r = ia(vacio(), { accion: "preguntar", pregunta: "¿Uso X o Y?" });
+  const id = r.resultado.id;
+  const resp = L.responderPorDecidir(r.tablero, id, "Y", ctx());
+  const p = resp.tablero.porDecidir[0];
+  assert.equal(p.estado, "respondida");
+  assert.equal(p.resueltaPor, "usuario");
+  assert.equal(p.respuesta, "Y");
+  assert.equal(resp.mensaje, "Sobre «¿Uso X o Y?»: Y");
+  assert.equal(resp.tablero.decisiones[0].autor, "usuario");
+  assert.equal(resp.tablero.decisiones[0].pregunta, "¿Uso X o Y?");
+  codigo(() => L.responderPorDecidir(resp.tablero, id, "otra", ctx()), "INVALIDO");
+  // `leer`: la respuesta llega NUEVA una vez.
+  const l1 = ia(resp.tablero, { accion: "leer" });
+  assert.match(l1.resultado.texto, /usuario · NUEVO.*«¿Uso X o Y\?» → el usuario respondió: Y/);
+  const l2 = ia(l1.tablero, { accion: "leer" });
+  assert.doesNotMatch(l2.resultado.texto, /NUEVO/);
+  assert.match(l2.resultado.texto, /el usuario respondió: Y/);
+});
+
+test("la IA no responde por el usuario: resolver la deja resuelta por la IA", () => {
+  codigo(() => L.accionDeArgs({ accion: "responder", id: "x", respuesta: "y" }), "INVALIDO");
+  const r = ia(vacio(), { accion: "preguntar", pregunta: "¿A o B?" });
+  const res = ia(r.tablero, { accion: "resolver", id: r.resultado.id, respuesta: "A, lo dijo en el chat" });
+  const p = res.tablero.porDecidir[0];
+  assert.equal(p.estado, "resuelta");
+  assert.equal(p.resueltaPor, "ia");
+  assert.equal(p.visto, false, "el usuario ve que se cerró");
+  assert.equal(L.porDecidirAbiertas(res.tablero).length, 0);
+  assert.match(ia(res.tablero, { accion: "resolver", id: r.resultado.id }).resultado.efecto, /Ya estaba resuelta/);
+  codigo(() => ia(vacio(), { accion: "resolver", id: "nada" }), "NO_ENCONTRADO");
+  // Resolver una que el usuario ya respondió no la pisa.
+  const resp = L.responderPorDecidir(r.tablero, r.resultado.id, "B", ctx());
+  const tarde = ia(resp.tablero, { accion: "resolver", id: r.resultado.id, respuesta: "A" });
+  assert.equal(tarde.tablero.porDecidir[0].estado, "respondida");
+  assert.equal(tarde.tablero.porDecidir[0].respuesta, "B");
+  assert.match(tarde.resultado.efecto, /ya la respondió el usuario/);
+});
+
+test("descartar: cerrada por el usuario, y la IA se entera en leer", () => {
+  const r = ia(vacio(), { accion: "preguntar", pregunta: "¿Hace falta?" });
+  const t = L.descartarPorDecidir(r.tablero, r.resultado.id, 7);
+  assert.equal(t.porDecidir[0].estado, "descartada");
+  assert.match(ia(t, { accion: "leer" }).resultado.texto, /NUEVO.*la descartó/);
+  // leer muestra las abiertas con sus opciones y la recomendada.
+  const a = ia(vacio(), { accion: "preguntar", pregunta: "¿X?", opciones: ["uno", "dos"], recomendacion: 0 });
+  assert.match(ia(a.tablero, { accion: "leer" }).resultado.texto, /Por decidir: tus preguntas.*\n- \[.*\] .*¿X\? · opciones: \(recomendada\) uno \| dos/);
+});
+
+test("accionDeArgs arma preguntar y resolver", () => {
+  assert.deepEqual(L.accionDeArgs({ accion: "preguntar", pregunta: "¿A?", opciones: ["a", "b"], recomendacion: 1 }), {
+    accion: "preguntar",
+    pregunta: "¿A?",
+    opciones: ["a", "b"],
+    recomendacion: 1,
+  });
+  assert.deepEqual(L.accionDeArgs({ accion: "resolver", id: "p1" }), { accion: "resolver", id: "p1" });
+});

@@ -31,7 +31,13 @@ type BaseItem = {
   descartado?: number;
 };
 
-export type Decision = BaseItem & { tipo: "decision"; texto: string; porque?: string };
+export type Decision = BaseItem & {
+  tipo: "decision";
+  texto: string;
+  porque?: string;
+  /** Si nació de responder una de «Por decidir»: la pregunta (el contexto de la decisión). */
+  pregunta?: string;
+};
 export type Anotacion = BaseItem & { tipo: "anotacion"; texto: string };
 /** Una propuesta de la IA para llevar algo al vault, que el usuario acepta o descarta. */
 export type Propuesta = BaseItem & { tipo: "propuesta"; sobre: string; destino: string; texto: string };
@@ -47,12 +53,42 @@ export type Fijado =
     })
   | (BaseItem & { tipo: "fijado_mensaje"; mensaje: string; extracto: string });
 
+/**
+ * Una decisión que la IA deja **para el usuario** («Por decidir»):
+ * una pregunta de su respuesta que no pausa la sesión y que, si no, quedaría
+ * perdida en el historial. Agregado por la rama «por decidir».
+ */
+export type PorDecidir = BaseItem & {
+  tipo: "por_decidir";
+  /** La pregunta, corta. */
+  pregunta: string;
+  /** Por qué importa, qué depende de esto. */
+  contexto?: string;
+  /** Las opciones, si Claude las propuso. */
+  opciones?: string[];
+  /** La opción que recomienda Claude: su índice en `opciones` (desde 0) o un texto. */
+  recomendacion?: number | string;
+  /**
+   * `abierta`: espera al usuario. `respondida`: el usuario respondió desde el
+   * tablero (y se le mandó a Claude). `resuelta`: la cerró la IA con `resolver`.
+   * `descartada`: el usuario la descartó.
+   */
+  estado: "abierta" | "respondida" | "resuelta" | "descartada";
+  respuesta?: string;
+  respondidaEn?: number;
+  resueltaPor?: "usuario" | "ia";
+  /** El globo de la conversación donde la planteó (id del elemento `ia`), si se sabe. */
+  mensaje?: string;
+};
+
 export type TableroSesion = {
   sesion: IdSesion;
   decisiones: Decision[];
   anotaciones: Anotacion[];
   propuestas: Propuesta[];
   fijados: Fijado[];
+  /** Las decisiones pendientes del usuario. Opcional: los tableros guardados antes no la tienen. */
+  porDecidir?: PorDecidir[];
 };
 
 export type Pendiente = BaseItem & {
@@ -72,4 +108,8 @@ export type AccionTablero =
   | { accion: "desfijar"; ruta: string } // solo lo que fijó la IA; si no, FIJADO_POR_USUARIO
   | { accion: "pendiente"; texto: string }
   | { accion: "completar"; id: string }
-  | { accion: "proponer"; sobre: string; destino: string; texto: string };
+  | { accion: "proponer"; sobre: string; destino: string; texto: string }
+  /** Deja una decisión para el usuario («Por decidir»); `mensaje` lo agrega la app, no la IA. */
+  | { accion: "preguntar"; pregunta: string; contexto?: string; opciones?: string[]; recomendacion?: number | string; mensaje?: string }
+  /** Cierra una decisión pendiente (la resolvió sola, o el usuario respondió en el chat). */
+  | { accion: "resolver"; id: string; respuesta?: string };
