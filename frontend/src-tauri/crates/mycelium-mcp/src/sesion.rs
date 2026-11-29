@@ -83,11 +83,15 @@ pub fn fijar_cliente(params: &Value) {
     }
 }
 
-/// Lo que va en el campo `sesion` de cada pedido.
+/// Lo que va en el campo `sesion` de cada pedido (y del anuncio de presencia).
+/// `panel` es la sesión del panel de Claude de la que es este servidor
+/// (`MYCELIUM_PANEL_SESION`), o `null`: la app escribe en el tablero de esa
+/// sesión y de ninguna otra.
 pub fn datos() -> Value {
     let s = sesion();
     let cliente = cliente().lock().ok().and_then(|c| c.clone()).unwrap_or(Value::Null);
-    json!({ "id": s.id, "pid": s.pid, "inicio": s.inicio, "cliente": cliente })
+    let panel = crate::herramientas::sesion_de_panel().map(Value::String).unwrap_or(Value::Null);
+    json!({ "id": s.id, "pid": s.pid, "inicio": s.inicio, "cliente": cliente, "panel": panel })
 }
 
 /// Dónde anunciarse: el canal y la cadena registrada del vault. Lo fija

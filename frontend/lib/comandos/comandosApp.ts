@@ -58,6 +58,8 @@ import {
   Lock,
 } from "lucide-react";
 import { IconoGrafo } from "@/components/workspace/IconoGrafo";
+import { enfocarOAbrirClaude, nuevaSesion } from "@/lib/claude/acciones";
+import { IconoClaude } from "@/lib/claude/icono";
 import { ATMOSFERAS } from "@/lib/atmosferas";
 import { cerrarPestanaSinPerder, navegarHistorialSinPerder } from "@/lib/conflictosAbiertos";
 import { carpetaDestino, crearYAbrir, pedirYCrearCarpeta } from "@/lib/crear";
@@ -102,8 +104,8 @@ export async function alternarModoDev(activar?: boolean) {
   const store = useUpdaterStore.getState();
   const actual = (store.estado ?? (await store.cargarEstado()))?.dev ?? false;
   const destino = activar ?? !actual;
-  await store.setDev(destino);
-  avisar(avisoModoDev(destino));
+  // Encenderlo pide confirmación nativa: si se cancela, no hay nada que avisar.
+  if (await store.setDev(destino)) avisar(avisoModoDev(destino));
 }
 
 /** Pasa a la pestaña siguiente (o anterior) del pane activo, con vuelta. */
@@ -500,6 +502,27 @@ export const COMANDOS_APP: readonly Comando[] = [
     categoria: "paneles",
     disponible: () => useSidebarViewerStore.getState().tabs.length > 0,
     ejecutar: () => ciclarAnclada(-1),
+  },
+  // El panel de Claude (`FUN-XL-06`). Ctrl+Shift+A enfoca la última pestaña de
+  // Claude o abre una. No es Ctrl+Alt+C: en Windows Ctrl+Alt llega como AltGr, y
+  // AltGr+C escribe una letra en algunos teclados («ć» en polaco, «©» en inglés
+  // internacional); registrarlo le robaría esa letra a quien escribe.
+  {
+    id: "claude.abrir",
+    titulo: "Abrir Claude",
+    detalle: "La última pestaña de Claude, o una nueva",
+    icono: IconoClaude,
+    categoria: "app",
+    atajos: [{ ctrl: true, shift: true, code: "KeyA" }],
+    ejecutar: (ctx) => enfocarOAbrirClaude(ctx.navegar),
+  },
+  {
+    id: "claude.nueva",
+    titulo: "Nueva sesión de Claude",
+    detalle: "En una pestaña nueva",
+    icono: IconoClaude,
+    categoria: "app",
+    ejecutar: (ctx) => nuevaSesion("nueva", undefined, ctx.navegar),
   },
   {
     id: "consola.nueva",

@@ -49,6 +49,12 @@ export type DatosSesion = {
   /** Cuándo arrancó el proceso (ms). */
   inicio: number;
   cliente: ClienteIa | null;
+  /**
+   * La sesión del panel de Claude de la que es este servidor MCP
+   * (`MYCELIUM_PANEL_SESION`), o `null` si corre fuera del panel. Es la única
+   * cuyo tablero puede tocar (`lib/mcpTablero.ts`).
+   */
+  panel: string | null;
 };
 
 export type SesionIa = DatosSesion & {
@@ -109,6 +115,7 @@ export function leerDatosSesion(x: unknown): DatosSesion | null {
     pid: typeof o.pid === "number" && Number.isFinite(o.pid) ? o.pid : null,
     inicio: typeof o.inicio === "number" && Number.isFinite(o.inicio) ? o.inicio : 0,
     cliente,
+    panel: typeof o.panel === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(o.panel) ? o.panel : null,
   };
 }
 
@@ -143,7 +150,8 @@ export function conActividad(previas: Readonly<Record<string, SesionIa>>, d: Dat
   return {
     ...previas,
     [d.id]: p
-      ? { ...p, cliente: p.cliente ?? d.cliente, ultimaActividad: ahora }
+      ? // La sesión del panel no cambia a mitad de camino: vale la primera que se conoció.
+        { ...p, cliente: p.cliente ?? d.cliente, ultimaActividad: ahora }
       : { ...d, tarea: null, ultimaActividad: ahora, presente: false },
   };
 }

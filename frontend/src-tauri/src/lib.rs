@@ -18,11 +18,13 @@ mod indice;
 mod marco;
 mod mycignore;
 mod navegacion;
+mod panel_claude;
 mod pellizco;
 mod prefs_vault;
 mod recordatorios;
 mod recordatorios_personales;
 mod reposo;
+mod tablero_claude;
 mod rutas_soltadas;
 mod terminal;
 mod vault_config;
@@ -193,6 +195,8 @@ pub fn run() {
         // Descargas de diccionarios del corrector en curso (`FUN-L-12`).
         .manage(diccionarios::DescargasState::default())
         .manage(ventanas::VentanasState::default())
+        // Las pestañas de Claude desprendidas en su ventana (`FUN-XL-06`).
+        .manage(ventanas::SatelitesState::default())
         // Carpetas de fuera del vault elegidas en el selector nativo (`DEF-161`).
         .manage(dialogos::ElegidasState::default())
         // Archivos elegidos en «Guardar como» para exportar (`FUN-M-22`).
@@ -202,6 +206,8 @@ pub fn run() {
         // La captura global (`FUN-L-33`, Parte C): el historial de foco, el
         // aviso del registro y los pedidos a la ventana del vault.
         .manage(captura_global::CapturaState::default())
+        // El panel de Claude Code (`FUN-XL-06`): sus sesiones y el canal local.
+        .manage(panel_claude::PanelState::default())
         // Al cerrarse una ventana hay que soltar lo suyo (`FUN-L-16`): su
         // watcher, sus terminales y el vault que tenía abierto. Sin esto el vault
         // quedaría marcado como abierto para siempre —no se podría reabrir en
@@ -225,6 +231,19 @@ pub fn run() {
             terminal::terminal_escribir,
             terminal::terminal_redimensionar,
             terminal::terminal_cerrar,
+            // El panel de Claude Code (`FUN-XL-06`, `lib/ia/sesion/comandos.ts`).
+            panel_claude::claude_detectar,
+            panel_claude::claude_sesion_crear,
+            panel_claude::claude_ordenar,
+            panel_claude::claude_sesion_terminar,
+            panel_claude::claude_sesion_adoptar,
+            panel_claude::claude_sesiones,
+            panel_claude::claude_registro,
+            panel_claude::claude_agente,
+            panel_claude::claude_terminal_cruda,
+            panel_claude::claude_clave_eventos,
+            panel_claude::claude_renombrar,
+            panel_claude::registro::claude_borrar_sesion,
             archivos::exportar_a_carpeta,
             archivos::conflictos_de_copia,
             archivos::copiar_arbol,
@@ -244,6 +263,8 @@ pub fn run() {
             ventanas::registrar_vault,
             ventanas::soltar_vault,
             ventanas::abrir_vault_en_ventana,
+            ventanas::claude_desprender,
+            ventanas::claude_traer_desprendida,
             control::mcp_control_encender,
             control::mcp_control_apagar,
             control::mcp_responder,
@@ -254,6 +275,8 @@ pub fn run() {
             prefs_vault::escribir_estado_vault,
             prefs_vault::agregar_estado_vault,
             prefs_vault::borrar_estado_vault,
+            tablero_claude::tablero_claude_leer,
+            tablero_claude::tablero_claude_escribir,
             diccionarios::diccionarios_manifiesto,
             diccionarios::diccionarios_listar,
             diccionarios::diccionarios_descargar,
@@ -299,6 +322,7 @@ pub fn run() {
             vault_fs::mover_ruta,
             vault_fs::crear_directorio,
             vault_fs::copiar_archivo,
+            vault_fs::crear_nota,
             vault_fs::borrar_a_papelera,
             vault_fs::restaurar_de_papelera,
             vault_fs::borrar_definitivo,

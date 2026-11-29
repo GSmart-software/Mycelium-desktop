@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "claude-ventana",
+  "description": "Una pestaña de Claude desprendida en su propia ventana (FUN-XL-06): escuchar sus eventos (no emitirlos), su barra (título, minimizar, maximizar, cerrar, arrastrar y redimensionar) y abrir enlaces web. Sin SQL ni diálogos: no abre el índice del vault.",
+  "windows": [
+    "claude-ventana-*"
+  ],
+  "permissions": [
+    "core:app:default",
+    "core:path:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:default",
+    "core:webview:default",
+    "core:image:default",
+    "core:resources:default",
+    "core:menu:default",
+    "core:window:allow-set-title",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-is-maximized",
+    "opener:allow-open-url",
+    "opener:allow-default-urls"
+  ]
+}

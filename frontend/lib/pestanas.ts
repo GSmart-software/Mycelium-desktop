@@ -11,6 +11,8 @@ import {
 } from "@/lib/iconosDeTipo";
 import { esTabArchivo, nombreDeRuta, rutaDeTabArchivo } from "@/lib/otrosArchivos";
 import { esTabTerminal, termIdDe } from "@/lib/terminalBase";
+import { esTabClaude, sesionDeTab } from "@/lib/claude/pestana";
+import { IconoClaude } from "@/lib/claude/icono";
 import type { NotaTipo } from "@/stores/vaultStore";
 
 /**
@@ -75,6 +77,7 @@ export type TipoDePestana =
   | "salud"
   | "bandeja"
   | "terminal"
+  | "claude"
   | "archivo";
 
 /** Qué es la pestaña con ese `notaId`. Lo que no es sentinela es una nota del vault. */
@@ -85,6 +88,8 @@ export function tipoDePestana(notaId: string): TipoDePestana {
   if (notaId === SALUD_TAB_ID) return "salud";
   if (notaId === BANDEJA_PERSONAL_ID) return "bandeja";
   if (esTabTerminal(notaId)) return "terminal";
+  // Una sesión de Claude (`FUN-XL-06`): `claude:<id de sesión>`.
+  if (esTabClaude(notaId)) return "claude";
   if (esTabArchivo(notaId)) return "archivo";
   return "nota";
 }
@@ -111,6 +116,7 @@ export const PESTANA_SENTINELA: Record<
   salud: { titulo: "Salud del vault", icono: ICONO_SALUD },
   bandeja: { titulo: TITULO_BANDEJA_PERSONAL, icono: ICONO_BANDEJA },
   terminal: { titulo: "Terminal", icono: ICONO_CONSOLA },
+  claude: { titulo: "Claude · Nueva sesión", icono: IconoClaude },
   archivo: { titulo: "Archivo", icono: ICONO_OTRO_ARCHIVO },
 };
 
@@ -131,6 +137,8 @@ export const PESTANA_SENTINELA: Record<
  *   suyo siguiente lo pisaría.
  * - **El visor de archivos** (también edita código): el mismo motivo.
  * - **Consolas**: su sesión es única; dos pestañas no pueden mostrarla.
+ * - **Claude**: tampoco (`FUN-XL-06`): una sesión tiene un compositor, una cola
+ *   y un permiso pendiente.
  * - **Grafo, referencias, calendario y salud**: son una vista global por id y no ganan
  *   nada mostrándose dos veces.
  *
@@ -151,10 +159,13 @@ export function tituloDePestana(
   notaId: string,
   notas: readonly { id: string; titulo: string }[],
   sesiones: Readonly<Record<string, { titulo: string }>>,
+  /** El nombre de una pestaña de Claude por su id de sesión (`FUN-XL-06`). */
+  tituloClaude?: (sesion: string) => string,
 ): string {
   const tipo = tipoDePestana(notaId);
   if (tipo === "nota") return notas.find((n) => n.id === notaId)?.titulo ?? "…";
   if (tipo === "terminal") return sesiones[termIdDe(notaId)]?.titulo ?? PESTANA_SENTINELA.terminal.titulo;
+  if (tipo === "claude") return tituloClaude?.(sesionDeTab(notaId)) ?? PESTANA_SENTINELA.claude.titulo;
   if (tipo === "archivo") return nombreDeRuta(rutaDeTabArchivo(notaId));
   return PESTANA_SENTINELA[tipo].titulo;
 }

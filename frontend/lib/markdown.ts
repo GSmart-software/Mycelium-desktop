@@ -725,12 +725,88 @@ function rehypeSanearUrls() {
   return (tree: NodoHast) => sanearUrlsHast(tree);
 }
 
+/** Una dirección web (`http:` o `https:`), que se pide a la red al mostrarse. */
+const esDeLaWeb = (url: unknown): url is string => typeof url === "string" && /^https?:\/\//i.test(url.trim());
+
+/** El dominio de una dirección web, para el marcador («Imagen externa · ejemplo.com»). */
+function dominioDe(url: string): string {
+  try {
+    return new URL(url).hostname || url;
+  } catch {
+    return url;
+  }
+}
+
 /**
- * La cadena de plugins, en UNA sola definición. Se instancia dos veces porque
- * el marcado de líneas solo lo quiere la vista de lectura: en una exportación a
- * PDF o en una tarjeta de canvas esos atributos serían ruido.
+ * El marcador de una imagen o un vídeo con dirección web que no se carga solo:
+ * «Imagen externa · dominio · Cargar». Lo que hace falta para cargarlo va en
+ * sus `data-*`; el botón lo atiende quien muestra el HTML
+ * (`cargarExternaDesdeClic`, `components/claude/conversacion/util.tsx`).
  */
-function crearProcesador(conLineas: boolean) {
+function marcadorExterna(tipo: "imagen" | "video", src: string, extra: Record<string, unknown>): NodoHast {
+  const texto = `${tipo === "imagen" ? "Imagen externa" : "Vídeo externo"} · ${dominioDe(src)}`;
+  return {
+    type: "element",
+    tagName: "span",
+    properties: { className: ["mic-externa"], dataMicExterna: tipo, dataSrc: src, ...extra },
+    children: [
+      { type: "element", tagName: "span", properties: { className: ["mic-externa-texto"] }, children: [{ type: "text", value: texto } as NodoHast] },
+      {
+        type: "element",
+        tagName: "button",
+        properties: { type: "button", className: ["mic-externa-cargar"], title: `Cargar desde ${src}` },
+        children: [{ type: "text", value: "Cargar" } as NodoHast],
+      },
+    ],
+  };
+}
+
+/**
+ * Plugin rehype, solo con `imagenesRemotas: false` (el panel de Claude): las
+ * imágenes y los vídeos con dirección web no se piden a la red al mostrarse;
+ * quedan como un marcador que el usuario carga si quiere. Los enlaces a la web
+ * llevan su destino en el `title`, para verlo antes de hacer clic. Va después
+ * del saneo: solo ve direcciones ya permitidas.
+ */
+function rehypeExternasBajoPedido() {
+  const recorrer = (nodo: NodoHast) => {
+    const hijos = nodo.children;
+    if (!hijos) return;
+    for (let i = 0; i < hijos.length; i++) {
+      const h = hijos[i];
+      if (h.type !== "element") continue;
+      const p = h.properties ?? {};
+      if (h.tagName === "img" && esDeLaWeb(p.src)) {
+        const extra: Record<string, unknown> = {};
+        if (typeof p.alt === "string" && p.alt) extra.dataAlt = p.alt;
+        if (p.width !== undefined) extra.dataAncho = String(p.width);
+        if (p.height !== undefined) extra.dataAlto = String(p.height);
+        hijos[i] = marcadorExterna("imagen", p.src.trim(), extra);
+        continue;
+      }
+      const clases = Array.isArray(p.className) ? p.className : typeof p.className === "string" ? p.className.split(" ") : [];
+      const marco = clases.includes("mic-video") ? h.children?.find((c) => c.tagName === "iframe") : undefined;
+      if (marco && esDeLaWeb(marco.properties?.src)) {
+        const titulo = marco.properties?.title;
+        hijos[i] = marcadorExterna("video", String(marco.properties?.src).trim(), typeof titulo === "string" ? { dataTitulo: titulo } : {});
+        continue;
+      }
+      if (h.tagName === "a" && esDeLaWeb(p.href) && p.title === undefined) {
+        h.properties = { ...p, title: p.href };
+      }
+      recorrer(h);
+    }
+  };
+  return (tree: NodoHast) => recorrer(tree);
+}
+
+/**
+ * La cadena de plugins, en UNA sola definición. Se instancia una vez por
+ * combinación: el marcado de líneas solo lo quiere la vista de lectura (en una
+ * exportación a PDF o en una tarjeta de canvas esos atributos serían ruido), y
+ * las imágenes web bajo pedido, solo el panel de Claude.
+ */
+function crearProcesador(conLineas: boolean, remotas = true) {
   return unified()
     .use(remarkParse)
     .use(remarkGfm)
@@ -749,14 +825,29 @@ function crearProcesador(conLineas: boolean) {
     .use(rehypeHighlight, { plainText: ["mermaid", "excalidraw"] })
     .use(rehypeKatex)
     .use(rehypeSanearUrls)
+    .use(remotas ? [] : [rehypeExternasBajoPedido])
     .use(rehypeStringify);
 }
 
 const processor = crearProcesador(false);
 const processorConLineas = crearProcesador(true);
+let processorSinRemotas: ReturnType<typeof crearProcesador> | null = null;
+
+export type OpcionesRender = {
+  /**
+   * `false`: las imágenes y los vídeos con dirección web quedan como un
+   * marcador «Imagen externa · dominio · Cargar» y no se piden solos (el panel
+   * de Claude: el texto lo escribe un modelo, no el usuario). Por defecto, `true`.
+   */
+  imagenesRemotas?: boolean;
+};
 
 /** Markdown → HTML. 100% en cliente, sin llamadas al servidor (HU-01 CA10). */
-export function renderMarkdown(markdown: string): string {
+export function renderMarkdown(markdown: string, opciones: OpcionesRender = {}): string {
+  if (opciones.imagenesRemotas === false) {
+    processorSinRemotas ??= crearProcesador(false, false);
+    return String(processorSinRemotas.processSync(markdown));
+  }
   return String(processor.processSync(markdown));
 }
 

@@ -1189,3 +1189,46 @@
   font-weight: 600;
 }
 */
+
+/* ============================================================================
+   24) EL PANEL DE CLAUDE   (la pestaña de conversación con Claude Code)
+   ----------------------------------------------------------------------------
+   La pestaña entera es .mic-claude; adentro, el panel de sesiones y
+   subagentes es .mic-claude-sesiones y la barra de consumo del pie,
+   .mic-claude-consumo. Sus colores derivados se redefinen en .mic-claude:
+     --mic-claude-hifa         la línea del turno y la red de sesiones
+     --mic-claude-tenue        el texto secundario (siempre legible)
+     --mic-claude-paso         el texto de los pasos del proceso
+     --mic-claude-aviso-texto  el texto ámbar (espera tu permiso, queda poco)
+     --mic-claude-error-texto  el texto rojo (falló, límite alcanzado)
+     --mic-claude-luz          cuánta luz de la atmósfera lleva el fondo (un %)
+     --mic-claude-red          cuánto se ve la red de micelio del fondo (0 a 1)
+   Una imagen o un vídeo con dirección web en una respuesta no se carga solo:
+   es .mic-externa («Imagen externa · dominio»), con su texto en
+   .mic-externa-texto y el botón «Cargar» en .mic-externa-cargar.
+   ========================================================================== */
+
+/* Sin la red de micelio ni las luces del fondo:
+.mic-claude {
+  --mic-claude-luz: 0%;
+  --mic-claude-red: 0;
+}
+*/
+
+/* La hifa en el color de acento, sin mezclarla con el brillo:
+.mic-claude {
+  --mic-claude-hifa: var(--mic-accent);
+}
+*/
+
+/* El marcador de una imagen externa, sin el borde punteado:
+.mic-claude .mic-externa {
+  border-style: solid;
+}
+*/
+
+/* La barra de consumo con el texto un poco más grande:
+.mic-claude-consumo {
+  font-size: 13px;
+}
+*/

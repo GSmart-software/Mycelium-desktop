@@ -16,10 +16,12 @@ que lo resume, mirar una imagen, consultar un archivo de configuración o retoca
 
 ## Cómo se usa
 
-1. Haz clic en el archivo en el explorador. Se abre según su tipo:
+1. Haz clic en el archivo en el explorador, o búscalo por su nombre con **Ctrl+O** o con
+   la [búsqueda global](ayuda:enlazar-y-organizar/busqueda). Se abre según su tipo:
    - **Texto y código**: con números de línea, colores según el lenguaje y un buscador.
    - **PDF**: el documento, paginado. Mientras tiene el foco, sus teclas son del visor: **F6**, **Esc** y
-     **F10** no llegan a Mycelium; **Tab** recorre sus botones y, al terminar, vuelve.
+     **F10** no llegan a Mycelium; **Tab** recorre sus botones y, al terminar, vuelve. Si el
+     archivo se llama `.pdf` pero no es un PDF de verdad, el visor lo dice y no lo muestra.
    - **Imágenes**: con zoom desde los botones **−** y **+**, o con el **pellizco del touchpad**:
      separar dos dedos acerca y juntarlos aleja, hacia el punto que está bajo el puntero
      (**Ctrl+rueda** del mouse hace lo mismo). Con la imagen ampliada, arrástrala para moverte;
@@ -53,6 +55,7 @@ quieres hacerlo.
 
 > [!warning] Estos archivos no tienen la red de las notas
 > Eliminar uno lo manda a la papelera **del sistema**, no a la de Mycelium: se recupera
-> desde ahí. Tampoco entran en la búsqueda, ni en el grafo, ni en el autocompletado de `[[`.
+> desde ahí. La búsqueda los encuentra **por su nombre**, no por lo que tienen adentro, y
+> no entran en el grafo ni en el autocompletado de `[[`.
 > Y un archivo de más de 2 MB se muestra solo en parte y no se puede editar desde
 > Mycelium, para no perder el resto al guardar.

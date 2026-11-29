@@ -50,6 +50,7 @@ lateral (la posición de la `\` en un teclado de EE. UU.) se ve como **Ctrl+Ç**
 | {{atajo:crear.nuevo|Ctrl+Shift+N}} | El menú **Nuevo…**: nota, carpeta, canvas, base, dibujo, diagrama o una nota desde una Espora. |
 | {{atajo:busqueda.vault|Ctrl+Shift+F}} | La búsqueda global, con el cursor en su campo. |
 | **Ctrl+Shift+Espacio** | La [captura rápida](ayuda:herramientas/bandeja-y-captura-rapida): anota en la Bandeja del vault o en tu Bandeja personal sin cambiar de pestaña; en la cajita, **Tab** cambia el destino. Funciona también **desde cualquier programa**, con Mycelium minimizado. |
+| {{atajo:claude.abrir|Ctrl+Shift+A}} | El panel de Claude (solo en desktop): la última pestaña de Claude, o una nueva. |
 | {{atajo:configuracion.abrir|Ctrl+,}} | Configuración. |
 | {{atajo:atajos.hoja|Ctrl+Shift+/}} | La hoja de atajos. |
 | {{atajo:pistas.mostrar|F10}} | Las **pistas**: una letra sobre cada cosa que se puede pulsar; escribirla es el clic (más abajo). |
@@ -402,6 +403,21 @@ cierra), y otro **Esc**, a la sección.
   llegan **F6**, **Esc** ni **F10**. **Tab** y **Shift+Tab** recorren sus botones y, al
   terminar, vuelven a Mycelium.
 - **Excalidraw**: **Tab** recorre sus herramientas y **F6** sale del dibujo.
+
+## Pestaña de Claude
+
+Con el foco en una pestaña de Claude, estas teclas son suyas (las de la conversación, en la
+página del panel de Claude):
+
+| Atajo | Qué hace |
+|---|---|
+| **Ctrl+N** | Una sesión nueva en esta pestaña (no una nota). |
+| **Ctrl+1** … **Ctrl+9** | Ir a la sesión 1 a 9 de la lista. |
+| **Ctrl+L** | Al campo de escribir. |
+| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones y subagentes (no el explorador). |
+| **Ctrl+Shift+B** | El tablero de la sesión. |
+| **Ctrl+Shift+D** | Las notas que cambió la sesión. |
+| **Alt+↑** / **Alt+↓** | Recorre las secciones de la pestaña. |
 
 ## Consolas
 

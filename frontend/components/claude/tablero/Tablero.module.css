@@ -1,0 +1,845 @@
+/* El tablero de la sesión del panel de Claude (`FUN-XL-06`, spec § 5).
+   Solo tokens `--mic-*`; los colores de texto se mezclan con la tinta para
+   quedar en ≥ 4,5:1 en claro y oscuro (como los títulos de los callouts). Sin
+   animaciones en bucle: solo la entrada de un elemento nuevo, una vez. */
+
+.tablero {
+  --tb-tenue: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  --tb-tinta: var(--mic-callout-tinta);
+  --tb-ia: var(--mic-glow-texto);
+  --tb-tu: var(--mic-enlace);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--mic-bg-surface);
+  border-left: 1px solid var(--mic-border);
+  color: var(--mic-text-primary);
+  font-size: 12.5px;
+}
+
+.cajon {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--mic-raw-base-deep) 22%, transparent);
+}
+
+.cab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--mic-border);
+}
+
+.cab h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nuevos {
+  font-size: 11px;
+  color: var(--tb-ia);
+  background: color-mix(in srgb, var(--mic-glow) 12%, transparent);
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.icbtn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--mic-radius-sm);
+  color: var(--tb-tenue);
+}
+
+.icbtn:hover:not(:disabled) {
+  background: var(--mic-bg-hover);
+  color: var(--mic-text-primary);
+}
+
+.icbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.empuja {
+  margin-left: auto;
+}
+
+.memo {
+  flex: none;
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 7px 14px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--tb-tenue);
+  border-bottom: 1px solid var(--mic-border);
+}
+
+.memo b {
+  color: var(--tb-tu);
+  font-weight: 600;
+}
+
+.cuerpo {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Secciones: cada una en su caja, con su color, ícono y número ── */
+
+.sec {
+  --sec: var(--mic-accent);
+  --sec-tx: color-mix(in srgb, var(--sec) var(--tb-tinta), var(--mic-text-primary));
+  position: relative;
+  padding: 0 10px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--sec) 30%, var(--mic-border));
+  background: color-mix(in srgb, var(--sec) 4%, var(--mic-bg-surface));
+}
+
+.secDec {
+  --sec: var(--mic-callout-info-border);
+}
+
+.secAno {
+  --sec: var(--mic-callout-success-border);
+}
+
+.secFij {
+  --sec: var(--mic-accent);
+}
+
+/* «Por decidir»: el color de aviso (ámbar), mezclado con la tinta como los demás. */
+.secPd {
+  --sec: var(--mic-callout-warning-border);
+  --sec-tx: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--sec) var(--tb-tinta), var(--mic-text-primary)));
+}
+
+.pregunta {
+  display: block;
+  font-weight: 600;
+}
+
+.opciones {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.opcion {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--mic-text-primary);
+  border: 1px solid color-mix(in srgb, var(--sec) 35%, var(--mic-border));
+  background: var(--mic-bg-surface);
+}
+
+.opcion:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sec) 10%, var(--mic-bg-surface));
+}
+
+.opcion:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.opcion small {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--sec-tx);
+}
+
+.recomendada {
+  border-color: var(--sec-tx);
+  box-shadow: inset 2px 0 0 var(--sec-tx);
+}
+
+.responder {
+  margin-top: 6px;
+}
+
+.responder input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--mic-text-primary);
+  font-family: inherit;
+  background: var(--mic-bg-canvas);
+  border: 1px solid var(--mic-border);
+}
+
+.responder input:focus-visible {
+  outline: none;
+  border-color: var(--mic-focus);
+}
+
+.responder input::placeholder {
+  color: var(--tb-tenue);
+}
+
+.verCerradas {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--tb-tenue);
+}
+
+.verCerradas:hover {
+  color: var(--mic-text-primary);
+  text-decoration: underline;
+}
+
+/* Las cerradas, tenues: ya no esperan a nadie. */
+.cerradas {
+  opacity: 0.75;
+}
+
+.sec h3 {
+  margin: 0 -10px 6px;
+  padding: 0;
+  border-radius: 9px 9px 0 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sec-tx);
+  background: color-mix(in srgb, var(--sec) 13%, var(--mic-bg-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--sec) 28%, var(--mic-border));
+}
+
+/* La cabecera entera es el botón que pliega y despliega la sección. */
+.secBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.secBtn:hover {
+  background: color-mix(in srgb, var(--sec) 8%, transparent);
+}
+
+.secBtn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--mic-focus);
+}
+
+.chev {
+  flex: none;
+  margin-left: -2px;
+}
+
+.chevPlegado {
+  transform: rotate(-90deg);
+}
+
+.nvSec {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--tb-ia);
+}
+
+/* Plegada: solo la cabecera, redondeada y sin la raya de abajo. */
+.secPlegada {
+  padding-bottom: 0;
+}
+
+.secPlegada h3 {
+  margin-bottom: 0;
+  border-radius: 9px;
+  border-bottom-color: transparent;
+}
+
+/* Al desplegarse, el cuerpo entra una vez (180 ms). */
+.secCuerpo {
+  animation: entrar 180ms ease-out;
+}
+
+.sec h3 small {
+  margin-left: auto;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 11.5px;
+}
+
+.exp {
+  margin: 0 0 4px;
+  font-size: 11px;
+  color: var(--tb-tenue);
+  line-height: 1.4;
+}
+
+.vacio {
+  margin: 2px 0;
+  font-size: 11.5px;
+  color: var(--tb-tenue);
+}
+
+.sub {
+  margin: 6px 0 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tb-tenue);
+}
+
+.lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Un elemento ── */
+
+.it {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+  line-height: 1.45;
+  animation: entrar 180ms ease-out;
+}
+
+.it:hover {
+  background: var(--mic-bg-hover);
+}
+
+.it:focus-visible,
+.it:focus-within {
+  outline: none;
+}
+
+.it:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--mic-focus);
+}
+
+.it > svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+  color: var(--sec-tx);
+}
+
+.tx {
+  min-width: 0;
+  flex: 1;
+  padding-right: 18px;
+  word-break: break-word;
+}
+
+.por {
+  display: block;
+  font-size: 11px;
+  color: var(--tb-tenue);
+  margin-top: 1px;
+}
+
+.porTu {
+  color: var(--tb-tu);
+  font-weight: 600;
+}
+
+.porIa {
+  color: var(--tb-ia);
+  font-weight: 600;
+}
+
+.nv {
+  color: var(--tb-ia);
+  font-weight: 600;
+}
+
+.nuevo {
+  background: color-mix(in srgb, var(--sec) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--sec-tx);
+}
+
+.envault {
+  box-shadow: inset 2px 0 0 var(--tb-tu);
+}
+
+.porque {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--tb-tenue);
+}
+
+.quitar {
+  position: absolute;
+  right: 2px;
+  top: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--tb-tenue);
+  opacity: 0;
+}
+
+.it:hover .quitar,
+.it:focus-within .quitar {
+  opacity: 1;
+}
+
+.quitar:hover {
+  background: var(--mic-bg-hover);
+  color: var(--mic-text-primary);
+}
+
+.acc {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+
+.pildora {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--tb-tu);
+  border: 1px solid color-mix(in srgb, var(--mic-enlace) 40%, transparent);
+}
+
+.pildora:hover:not(:disabled) {
+  background: var(--mic-bg-hover);
+}
+
+.pildora:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pildoraTenue {
+  color: var(--tb-tenue);
+  border-color: var(--mic-border);
+}
+
+.enlace {
+  color: var(--tb-tu);
+  text-align: left;
+  word-break: break-word;
+}
+
+.enlace:hover {
+  text-decoration: underline;
+}
+
+/* Lo durable: un nodo lleno, el de la raíz. */
+.vchip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  background: var(--mic-bg-canvas);
+  border: 1px solid var(--mic-border);
+  min-width: 0;
+}
+
+.vnodo {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--mic-glow);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mic-glow) 25%, transparent);
+}
+
+.vchip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tb-tenue);
+}
+
+.propone {
+  margin-top: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--mic-glow) 55%, var(--mic-border));
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--mic-text-muted) 55%, var(--mic-text-primary));
+}
+
+/* ── Fijados ── */
+
+.pinTu {
+  color: var(--tb-tu) !important;
+  fill: currentColor;
+}
+
+.pinIa {
+  color: var(--tb-ia) !important;
+  stroke-dasharray: 3 2;
+}
+
+.ido .titulo {
+  text-decoration: line-through;
+  color: var(--tb-tenue);
+}
+
+.estadoN {
+  display: block;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--mic-callout-warning-border) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.estadoN button {
+  color: var(--tb-tu);
+  margin-left: 4px;
+}
+
+.extracto {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.soltar {
+  outline: 2px dashed var(--sec-tx);
+  outline-offset: -2px;
+}
+
+.soltarAviso {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sec-tx);
+  background: color-mix(in srgb, var(--sec) 10%, var(--mic-bg-surface));
+}
+
+/* ── Llevar al vault: el formulario dentro del elemento ── */
+
+.llevar {
+  margin: 6px 0 2px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--mic-bg-canvas);
+  border: 1px solid color-mix(in srgb, var(--mic-enlace) 35%, var(--mic-border));
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.llevar h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seg {
+  display: flex;
+  border: 1px solid var(--mic-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.seg button {
+  flex: 1;
+  height: 24px;
+  font-size: 11.5px;
+  color: var(--tb-tenue);
+}
+
+.seg button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--mic-enlace) 14%, transparent);
+  color: var(--mic-text-primary);
+  font-weight: 600;
+}
+
+.llevar label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--tb-tenue);
+  position: relative;
+}
+
+.llevar input {
+  font: inherit;
+  font-size: 12px;
+  background: var(--mic-bg-surface);
+  color: var(--mic-text-primary);
+  border: 1px solid var(--mic-border);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+
+.sugerencias {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin: 2px 0 0;
+  padding: 3px;
+  list-style: none;
+  background: var(--mic-bg-canvas);
+  border: 1px solid var(--mic-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--mic-raw-base-deep) 22%, transparent);
+  max-height: 180px;
+  overflow: auto;
+}
+
+.sugerencias li {
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--mic-text-primary);
+  cursor: pointer;
+}
+
+.sugerencias li[aria-selected="true"],
+.sugerencias li:hover {
+  background: var(--mic-bg-hover);
+}
+
+.sugerencias small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--tb-tenue);
+}
+
+.prev {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--mic-bg-code);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.prev b {
+  font-size: 12px;
+}
+
+.prev p {
+  margin: 3px 0 0;
+}
+
+.botones {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  border: 1px solid var(--mic-border);
+  color: var(--mic-text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--mic-bg-hover);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.primario {
+  background: var(--mic-accent);
+  border-color: var(--mic-accent);
+  /* Texto sobre el acento: el mismo que los demás primarios (`RelinkView`). */
+  color: var(--mic-raw-mist);
+  font-weight: 600;
+}
+
+.primario:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mic-accent) 88%, var(--mic-text-primary));
+}
+
+.llevar small,
+.error {
+  font-size: 11px;
+  color: var(--tb-tenue);
+  line-height: 1.4;
+}
+
+.error {
+  color: color-mix(in srgb, var(--mic-callout-error-border) var(--tb-tinta), var(--mic-text-primary));
+}
+
+/* ── El pie: escribir algo para Claude ── */
+
+.escribir {
+  flex: none;
+  border-top: 1px solid var(--mic-border);
+  padding: 8px 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.escribir select {
+  font: inherit;
+  font-size: 12px;
+  background: var(--mic-bg-canvas);
+  color: var(--mic-text-primary);
+  border: 1px solid var(--mic-border);
+  border-radius: 8px;
+  padding: 2px 4px;
+}
+
+.escribir input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 12.5px;
+  background: var(--mic-bg-canvas);
+  color: var(--mic-text-primary);
+  border: 1px solid var(--mic-border);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+.escribir input::placeholder,
+.llevar input::placeholder {
+  color: var(--tb-tenue);
+}
+
+/* ── Plegado: una tira de 44px con un ícono por sección y su número ── */
+
+.plegado {
+  width: 44px;
+}
+
+.plegado .cab {
+  padding: 0;
+  justify-content: center;
+  border-bottom: 0;
+}
+
+.tira {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.tiraBtn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+}
+
+.tiraBtn:hover {
+  background: var(--mic-bg-hover);
+}
+
+.tiraBtn b {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  color: var(--mic-text-primary);
+  background: color-mix(in srgb, var(--mic-glow) 22%, var(--mic-bg-surface));
+}
+
+.tiraDec {
+  color: color-mix(in srgb, var(--mic-callout-info-border) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraAno {
+  color: color-mix(in srgb, var(--mic-callout-success-border) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraFij {
+  color: color-mix(in srgb, var(--mic-accent) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraPd {
+  color: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--mic-callout-warning-border) var(--tb-tinta), var(--mic-text-primary)));
+}
+
+@keyframes entrar {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .it {
+    animation: none;
+  }
+}

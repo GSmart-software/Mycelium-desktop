@@ -13,7 +13,18 @@ import { DbError } from "./errors";
 import type { PapeleraResponse } from "./types";
 import { ahoraIso, buildRutaLookup, nuevoId, rutaDe } from "./util";
 import { getVaultActual } from "./vaultContext";
-import { basenameDe, borrarAPapelera, borrarDefinitivo, rekeyIndice, restaurarDePapelera, unir } from "./vaultFs";
+import { indexarNotaADemanda, tituloDeRuta } from "./indexer";
+import {
+  basenameDe,
+  borrarAPapelera,
+  borrarDefinitivo,
+  extDe,
+  nombreNotaLibre,
+  rekeyIndice,
+  restaurarDePapelera,
+  rutaOcupada,
+  unir,
+} from "./vaultFs";
 
 /** Días que una nota permanece en la papelera antes de purgarse (HU-23 CA7). */
 const RETENCION_DIAS = 30;
@@ -75,8 +86,17 @@ export async function listarPapelera(vaultId: string): Promise<PapeleraResponse>
   return { items };
 }
 
-/** `POST /notas/{id}/recuperar`. Restaura al directorio original o a la raíz (CA8). */
-export async function recuperarNota(id: string): Promise<void> {
+/**
+ * `POST /notas/{id}/recuperar`. Restaura al directorio original o a la raíz (CA8)
+ * y devuelve la ruta donde quedó.
+ *
+ * Nunca reemplaza lo que ocupa el destino: si el índice ya tiene otra nota ahí
+ * (la homónima de la raíz), se elige un nombre libre antes; y si lo ocupado es
+ * solo el disco (un archivo creado por otro programa en la ruta original
+ * mientras esta estaba en la papelera), Rust lo detecta al restaurar y deja lo
+ * restaurado con el primer nombre libre.
+ */
+export async function recuperarNota(id: string): Promise<string> {
   const vault = getVaultActual();
   const entry = await select<{ carpeta_original_id: string | null; ruta_papelera: string | null }>(
     "SELECT carpeta_original_id, ruta_papelera FROM papelera WHERE nota_id = ?",
@@ -94,19 +114,41 @@ export async function recuperarNota(id: string): Promise<void> {
 
   // Reconstruir la ruta destino: carpeta original (si sigue existiendo) o raíz,
   // con el mismo nombre de archivo. Mover el archivo de la papelera de vuelta.
-  const destino = unir(carpetaOriginal, basenameDe(id));
+  let destino = unir(carpetaOriginal, basenameDe(id));
+  if (destino !== id && (await rutaOcupada(destino, id))) {
+    // La caída a la raíz choca con otra nota del índice: un nombre libre.
+    const ext = extDe(destino);
+    destino = (await nombreNotaLibre(carpetaOriginal, tituloDeRuta(destino), ext)).id;
+  }
+  let quedo = destino;
   if (entry[0].ruta_papelera) {
-    await restaurarDePapelera(vault, entry[0].ruta_papelera, destino);
+    quedo = await restaurarDePapelera(vault, entry[0].ruta_papelera, destino);
   }
   await execute("DELETE FROM papelera WHERE nota_id = ?", [id]);
-  if (destino !== id) {
-    // La carpeta original ya no existe → la nota se restaura en la raíz: su id
-    // (=ruta) cambia, hay que recodificarla en el índice.
-    const titulo = await select<{ titulo: string }>("SELECT titulo FROM notas WHERE id = ?", [id]);
+  if (quedo !== id) {
+    // La carpeta original ya no existe (va a la raíz) o el destino estaba
+    // ocupado (va con otro nombre): su id (=ruta) cambia, hay que recodificarla.
+    const fila = await select<{ titulo: string; tipo: string }>("SELECT titulo, tipo FROM notas WHERE id = ?", [id]);
+    const mismoNombre = basenameDe(quedo) === basenameDe(id);
     await rekeyIndice(
       [],
-      [{ oldId: id, newId: destino, newCarpetaId: carpetaOriginal, newTitulo: titulo[0]?.titulo ?? basenameDe(destino) }],
+      [
+        {
+          oldId: id,
+          newId: quedo,
+          newCarpetaId: carpetaOriginal,
+          newTitulo: (mismoNombre ? fila[0]?.titulo : undefined) ?? tituloDeRuta(quedo),
+        },
+      ],
     );
+    if (quedo !== destino) {
+      // Rust encontró el destino ocupado en el disco. Mientras esta estaba en la
+      // papelera, el watcher pudo volcar en su fila el contenido del archivo
+      // nuevo (comparten ruta): se releen los dos desde el disco.
+      const tipo = fila[0]?.tipo ?? "markdown";
+      await indexarNotaADemanda(vault, quedo, tipo);
+      if (destino === id) await indexarNotaADemanda(vault, id, tipo);
+    }
   } else {
     await execute("UPDATE notas SET carpeta_id = ?, actualizado_en = ? WHERE id = ?", [
       carpetaOriginal,
@@ -118,6 +160,7 @@ export async function recuperarNota(id: string): Promise<void> {
     if (fila.length > 0) await reResolverTitulos([fila[0].titulo], [id]);
   }
   await respaldarPapelera();
+  return quedo;
 }
 
 /** `DELETE /notas/{id}/permanente`. */

@@ -1,0 +1,781 @@
+/**
+ * La lógica pura del tablero de la sesión y de los pendientes del vault
+ * (`FUN-XL-06`, spec § 5 y § 4.10): las reglas de quién puede qué, lo que le
+ * llega a la IA con `leer` y las transformaciones que usan el store
+ * (`stores/tableroStore.ts`) y la op `tablero` del MCP (`lib/mcpTablero.ts`).
+ *
+ * Sin efectos ni imports de valores: se prueba en `scripts/test-tablero.mjs`.
+ *
+ * Reglas de los fijados (§ 5.5):
+ * - El usuario fija y desfija todo: notas, archivos y mensajes, también lo de la IA.
+ * - La IA solo fija notas o archivos **para mirar**, con su motivo, y quita
+ *   **lo suyo**: desfijar lo del usuario responde `FIJADO_POR_USUARIO`. No fija
+ *   mensajes.
+ * - Si la IA fijó algo y el usuario lo fija también, pasa a ser del usuario.
+ * - `proponer` deja una propuesta que espera al usuario: la IA nunca escribe sola
+ *   en el vault desde el tablero.
+ *
+ * Reglas de «Por decidir» (las decisiones que la IA deja al usuario):
+ * - `preguntar` no duplica: la misma pregunta abierta (mismo texto plegado)
+ *   devuelve la que ya estaba. Hay un tope de abiertas por sesión.
+ * - La IA no responde por el usuario: solo `resolver`, que la cierra como
+ *   `resuelta` por la IA. Responder (y descartar) es del usuario, desde el tablero.
+ * - Lo que el usuario respondió o descartó le llega a la IA como NUEVO en `leer`
+ *   hasta que lo lee.
+ */
+import type { IdSesion } from "./protocolo";
+import type { AccionTablero, Anotacion, Autor, Decision, Fijado, Pendiente, PorDecidir, Propuesta, TableroSesion } from "./tablero";
+
+/** Lo que se necesita del mundo: la hora y un generador de ids. */
+export type Contexto = { ahora: number; id: () => string };
+
+/** Un error con código, como los demás del MCP. */
+export class ErrorTablero extends Error {
+  constructor(
+    readonly codigo: string,
+    mensaje: string,
+    readonly datos: unknown = null,
+  ) {
+    super(mensaje);
+  }
+}
+
+/** Tope del texto de un elemento: el tablero es para frases, no para notas enteras. */
+export const TOPE_TEXTO = 2000;
+
+export type FijadoNota = Extract<Fijado, { tipo: "fijado_nota" }>;
+export type FijadoMensaje = Extract<Fijado, { tipo: "fijado_mensaje" }>;
+
+/** Cómo está una ruta fijada en el vault: la decide el índice, no el tablero. */
+export type EstadoRuta = "ok" | "en_papelera" | "no_existe";
+
+export function tableroVacio(sesion: IdSesion): TableroSesion {
+  return { sesion, decisiones: [], anotaciones: [], propuestas: [], fijados: [], porDecidir: [] };
+}
+
+/** Las decisiones pendientes de un tablero (los guardados antes de «Por decidir» no las tienen). */
+export const porDecidirDe = (t: TableroSesion): PorDecidir[] => t.porDecidir ?? [];
+
+/** Una ruta del vault con `/`, sin `./` delante ni `/` al final. */
+export function normalizarRuta(ruta: string): string {
+  return ruta.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").replace(/\/+$/, "");
+}
+
+/** ¿Es un id de sesión que se puede usar como nombre de archivo? (lo mismo que valida Rust). */
+export function idSesionValido(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && id.length <= 80 && /^[A-Za-z0-9_-]+$/.test(id);
+}
+
+function texto(valor: unknown, campo: string): string {
+  const t = typeof valor === "string" ? valor.trim() : "";
+  if (!t) throw new ErrorTablero("INVALIDO", `Falta \`${campo}\`.`);
+  if (t.length > TOPE_TEXTO) {
+    throw new ErrorTablero("INVALIDO", `\`${campo}\` es demasiado largo (${t.length} caracteres; el tope es ${TOPE_TEXTO}). El tablero es para frases cortas; lo largo va al vault.`);
+  }
+  return t;
+}
+
+const vivo = <T extends { descartado?: number }>(x: T) => x.descartado === undefined;
+
+// ── Acciones del usuario y comunes ───────────────────────────────────────────
+
+export function agregarNota(
+  t: TableroSesion,
+  tipo: "decision" | "anotacion",
+  valor: string,
+  autor: Autor,
+  ctx: Contexto,
+  porque?: string,
+): { tablero: TableroSesion; item: Decision | Anotacion } {
+  const base = { id: ctx.id(), autor, creado: ctx.ahora, sesion: t.sesion, visto: autor === "usuario" };
+  if (tipo === "decision") {
+    const item: Decision = { ...base, tipo, texto: texto(valor, "texto"), ...(porque?.trim() ? { porque: porque.trim() } : {}) };
+    return { tablero: { ...t, decisiones: [...t.decisiones, item] }, item };
+  }
+  const item: Anotacion = { ...base, tipo, texto: texto(valor, "texto") };
+  return { tablero: { ...t, anotaciones: [...t.anotaciones, item] }, item };
+}
+
+type Item = Decision | Anotacion | Propuesta | Fijado | PorDecidir;
+
+/** Busca un elemento por id en cualquier sección. */
+export function buscarItem(t: TableroSesion, id: string): Item | undefined {
+  return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t)].find((x) => x.id === id);
+}
+
+/** Aplica `f` al elemento `id` en la sección que lo tenga. */
+export function cambiarItem(t: TableroSesion, id: string, f: <T extends Item>(x: T) => T): TableroSesion {
+  const en = <T extends { id: string }>(lista: T[]) => (lista.some((x) => x.id === id) ? lista.map((x) => (x.id === id ? (f(x as never) as T) : x)) : lista);
+  const pd = porDecidirDe(t);
+  const porDecidir = en(pd);
+  return {
+    ...t,
+    decisiones: en(t.decisiones),
+    anotaciones: en(t.anotaciones),
+    propuestas: en(t.propuestas),
+    fijados: en(t.fijados),
+    ...(porDecidir !== pd ? { porDecidir } : {}),
+  };
+}
+
+export function marcarVisto(t: TableroSesion, id: string): TableroSesion {
+  const it = buscarItem(t, id);
+  if (!it || (it.visto && !("renombradaDesde" in it && it.renombradaDesde))) return t;
+  return cambiarItem(t, id, (x) => {
+    const { renombradaDesde: _, ...resto } = x as FijadoNota;
+    return { ...(resto as typeof x), visto: true };
+  });
+}
+
+/** Descarta un elemento: deja de verse, pero queda en el archivo (el historial). */
+export function descartar(t: TableroSesion, id: string, ahora: number): TableroSesion {
+  return cambiarItem(t, id, (x) => ({ ...x, descartado: ahora, visto: true }));
+}
+
+/** El elemento se llevó al vault: queda en el tablero con la marca de lo durable. */
+export function marcarEnVault(t: TableroSesion, id: string, ruta: string, ahora: number): TableroSesion {
+  const conMarca = cambiarItem(t, id, (x) => ({ ...x, enVault: ruta }));
+  // Las propuestas sobre ese elemento ya no esperan a nadie.
+  return { ...conMarca, propuestas: conMarca.propuestas.map((p) => (p.sobre === id && vivo(p) ? { ...p, descartado: ahora, visto: true } : p)) };
+}
+
+/** El fijado vivo de una ruta, si hay. */
+export function fijadoDe(t: TableroSesion, ruta: string): FijadoNota | undefined {
+  const r = normalizarRuta(ruta);
+  return t.fijados.find((f): f is FijadoNota => f.tipo === "fijado_nota" && vivo(f) && f.ruta === r);
+}
+
+export function mensajeFijado(t: TableroSesion, mensaje: string): FijadoMensaje | undefined {
+  return t.fijados.find((f): f is FijadoMensaje => f.tipo === "fijado_mensaje" && vivo(f) && f.mensaje === mensaje);
+}
+
+/**
+ * Fija una nota o un archivo. Del usuario: si ya estaba fijado por la IA, pasa
+ * a ser suyo. De la IA: necesita motivo; si ya estaba fijado por el usuario, no
+ * cambia nada; si era suyo, actualiza el motivo.
+ */
+export function fijarNota(
+  t: TableroSesion,
+  rutaCruda: string,
+  autor: Autor,
+  ctx: Contexto,
+  motivo?: string,
+): { tablero: TableroSesion; efecto: "fijado" | "ya_del_usuario" | "actualizado" | "ahora_del_usuario" } {
+  const ruta = normalizarRuta(rutaCruda);
+  if (!ruta) throw new ErrorTablero("INVALIDO", "Falta `ruta`.");
+  const previo = fijadoDe(t, ruta);
+  if (autor === "ia") {
+    const m = texto(motivo, "motivo");
+    if (previo?.autor === "usuario") return { tablero: t, efecto: "ya_del_usuario" };
+    if (previo) return { tablero: cambiarItem(t, previo.id, (x) => ({ ...x, motivo: m, visto: false })), efecto: "actualizado" };
+    const nuevo: FijadoNota = { id: ctx.id(), tipo: "fijado_nota", autor, creado: ctx.ahora, sesion: t.sesion, visto: false, ruta, motivo: m };
+    return { tablero: { ...t, fijados: [...t.fijados, nuevo] }, efecto: "fijado" };
+  }
+  if (previo?.autor === "usuario") return { tablero: t, efecto: "ya_del_usuario" };
+  if (previo) {
+    return {
+      tablero: cambiarItem(t, previo.id, (x) => ({ ...x, autor: "usuario", creado: ctx.ahora, visto: true, leidoPorIa: false })),
+      efecto: "ahora_del_usuario",
+    };
+  }
+  const nuevo: FijadoNota = { id: ctx.id(), tipo: "fijado_nota", autor, creado: ctx.ahora, sesion: t.sesion, visto: true, ruta };
+  return { tablero: { ...t, fijados: [...t.fijados, nuevo] }, efecto: "fijado" };
+}
+
+/**
+ * Desfija una ruta. El usuario quita cualquier cosa; la IA solo lo suyo
+ * (`FIJADO_POR_USUARIO` si no). Sin fijado: `NO_ENCONTRADO`.
+ */
+export function desfijarNota(t: TableroSesion, rutaCruda: string, autor: Autor, ahora: number): TableroSesion {
+  const ruta = normalizarRuta(rutaCruda);
+  const previo = fijadoDe(t, ruta);
+  if (!previo) throw new ErrorTablero("NO_ENCONTRADO", `«${ruta}» no está fijada en el tablero de esta sesión.`);
+  if (autor === "ia" && previo.autor === "usuario") {
+    throw new ErrorTablero(
+      "FIJADO_POR_USUARIO",
+      `«${ruta}» la fijó el usuario: solo él puede desfijarla. Tú solo quitas lo que fijaste.`,
+    );
+  }
+  return descartar(t, previo.id, ahora);
+}
+
+/** Fija un mensaje (solo el usuario): se guarda una copia del texto. */
+export function fijarMensaje(t: TableroSesion, mensaje: string, extracto: string, ctx: Contexto): TableroSesion {
+  if (mensajeFijado(t, mensaje)) return t;
+  const nuevo: FijadoMensaje = {
+    id: ctx.id(),
+    tipo: "fijado_mensaje",
+    autor: "usuario",
+    creado: ctx.ahora,
+    sesion: t.sesion,
+    visto: true,
+    mensaje,
+    extracto,
+  };
+  return { ...t, fijados: [...t.fijados, nuevo] };
+}
+
+/** Una nota o carpeta cambió de ruta: los fijados la siguen y dicen desde dónde. */
+export function seguirRuta(t: TableroSesion, tipo: "nota" | "carpeta", de: string, a: string): TableroSesion {
+  const d = normalizarRuta(de);
+  const n = normalizarRuta(a);
+  if (d === n) return t;
+  let cambio = false;
+  const fijados = t.fijados.map((f) => {
+    if (f.tipo !== "fijado_nota") return f;
+    let nueva: string | null = null;
+    if (tipo === "nota" && f.ruta === d) nueva = n;
+    else if (tipo === "carpeta" && f.ruta.startsWith(`${d}/`)) nueva = n + f.ruta.slice(d.length);
+    if (nueva === null) return f;
+    cambio = true;
+    return { ...f, ruta: nueva, renombradaDesde: f.renombradaDesde ?? f.ruta };
+  });
+  return cambio ? { ...t, fijados } : t;
+}
+
+// ── Por decidir ──────────────────────────────────────────────────────────────
+
+/** Cuántas decisiones abiertas puede dejar la IA en una sesión. */
+export const TOPE_POR_DECIDIR = 20;
+/** Tope de la pregunta: es una frase, el detalle va en `contexto`. */
+export const TOPE_PREGUNTA = 500;
+/** Cuántas opciones y de qué largo. */
+export const TOPE_OPCIONES = 8;
+export const TOPE_OPCION = 300;
+/** Cuántas cerradas (ya leídas por la IA) se le recuerdan en `leer`. */
+const CERRADAS_EN_LEER = 5;
+
+/** El texto «plegado» para comparar preguntas: sin mayúsculas, tildes, signos ni espacios de más. */
+export function plegar(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[¿?¡!.,;:«»"'()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Las abiertas, en orden de creación. */
+export function porDecidirAbiertas(t: TableroSesion | undefined): PorDecidir[] {
+  return t ? porDecidirDe(t).filter((p) => p.estado === "abierta") : [];
+}
+
+/** Valida las opciones y la recomendación de `preguntar`. */
+function opcionesDe(crudas: unknown, recomendacion: unknown): { opciones?: string[]; recomendacion?: number | string } {
+  let opciones: string[] | undefined;
+  if (crudas !== undefined && crudas !== null) {
+    if (!Array.isArray(crudas)) throw new ErrorTablero("INVALIDO", "`opciones` es una lista de textos.");
+    opciones = crudas.map((o) => (typeof o === "string" ? o.trim() : "")).filter((o) => o.length > 0);
+    if (opciones.length !== crudas.length) throw new ErrorTablero("INVALIDO", "Cada opción de `opciones` es un texto no vacío.");
+    if (opciones.length > TOPE_OPCIONES) throw new ErrorTablero("INVALIDO", `Demasiadas opciones (${opciones.length}; el tope es ${TOPE_OPCIONES}).`);
+    if (opciones.some((o) => o.length > TOPE_OPCION)) {
+      throw new ErrorTablero("INVALIDO", `Cada opción va en una línea (hasta ${TOPE_OPCION} caracteres); el detalle, en \`contexto\`.`);
+    }
+    if (opciones.length === 0) opciones = undefined;
+  }
+  if (recomendacion === undefined || recomendacion === null || recomendacion === "") return opciones ? { opciones } : {};
+  if (typeof recomendacion === "number") {
+    if (!opciones || !Number.isInteger(recomendacion) || recomendacion < 0 || recomendacion >= opciones.length) {
+      throw new ErrorTablero("INVALIDO", "`recomendacion` como número es el índice (desde 0) de una de las `opciones`.");
+    }
+    return { opciones, recomendacion };
+  }
+  if (typeof recomendacion !== "string") throw new ErrorTablero("INVALIDO", "`recomendacion` es el índice de una opción o un texto.");
+  const r = recomendacion.trim();
+  if (r.length > TOPE_OPCION) throw new ErrorTablero("INVALIDO", `\`recomendacion\` es demasiado larga (hasta ${TOPE_OPCION} caracteres).`);
+  // Si nombra una de las opciones, queda como su índice (así se marca su botón).
+  const i = opciones ? opciones.findIndex((o) => plegar(o) === plegar(r)) : -1;
+  return { ...(opciones ? { opciones } : {}), recomendacion: i >= 0 ? i : r };
+}
+
+/**
+ * La IA deja una decisión para el usuario. La misma pregunta abierta no se
+ * duplica (devuelve la que estaba); con `TOPE_POR_DECIDIR` abiertas, falla.
+ */
+export function preguntar(
+  t: TableroSesion,
+  accion: Extract<AccionTablero, { accion: "preguntar" }>,
+  ctx: Contexto,
+): { tablero: TableroSesion; item: PorDecidir; repetida: boolean } {
+  const pregunta = texto(accion.pregunta, "pregunta");
+  if (pregunta.length > TOPE_PREGUNTA) {
+    throw new ErrorTablero(
+      "INVALIDO",
+      `\`pregunta\` es demasiado larga (${pregunta.length} caracteres; el tope es ${TOPE_PREGUNTA}). Pon la pregunta corta y el detalle en \`contexto\`.`,
+    );
+  }
+  const contexto = typeof accion.contexto === "string" && accion.contexto.trim() ? texto(accion.contexto, "contexto") : undefined;
+  const { opciones, recomendacion } = opcionesDe(accion.opciones, accion.recomendacion);
+  const abiertas = porDecidirAbiertas(t);
+  const igual = abiertas.find((p) => plegar(p.pregunta) === plegar(pregunta));
+  if (igual) return { tablero: t, item: igual, repetida: true };
+  if (abiertas.length >= TOPE_POR_DECIDIR) {
+    throw new ErrorTablero(
+      "DEMASIADAS_ABIERTAS",
+      `Ya hay ${abiertas.length} decisiones esperando al usuario en esta sesión (el tope es ${TOPE_POR_DECIDIR}). Cierra con \`resolver\` las que ya no hagan falta, o pregúntale en la conversación.`,
+    );
+  }
+  const item: PorDecidir = {
+    id: ctx.id(),
+    tipo: "por_decidir",
+    autor: "ia",
+    creado: ctx.ahora,
+    sesion: t.sesion,
+    visto: false,
+    pregunta,
+    ...(contexto ? { contexto } : {}),
+    ...(opciones ? { opciones } : {}),
+    ...(recomendacion !== undefined ? { recomendacion } : {}),
+    estado: "abierta",
+    ...(typeof accion.mensaje === "string" && accion.mensaje ? { mensaje: accion.mensaje } : {}),
+  };
+  return { tablero: { ...t, porDecidir: [...porDecidirDe(t), item] }, item, repetida: false };
+}
+
+function porDecidirPorId(t: TableroSesion, id: string): PorDecidir {
+  const p = porDecidirDe(t).find((x) => x.id === id);
+  if (!p) throw new ErrorTablero("NO_ENCONTRADO", `No hay ninguna decisión pendiente con id «${id}» en este tablero. Léelo con \`leer\` para ver los ids.`);
+  return p;
+}
+
+/** El texto que se le manda a Claude cuando el usuario responde desde el tablero. */
+export function mensajeDeRespuesta(pregunta: string, respuesta: string): string {
+  return `Sobre «${pregunta}»: ${respuesta}`;
+}
+
+/**
+ * El usuario responde una abierta: pasa a `respondida` y queda también como
+ * Decisión suya, con la pregunta como contexto. Devuelve el mensaje para Claude.
+ */
+export function responderPorDecidir(
+  t: TableroSesion,
+  id: string,
+  respuestaCruda: string,
+  ctx: Contexto,
+): { tablero: TableroSesion; decision: Decision; mensaje: string } {
+  const p = porDecidirPorId(t, id);
+  if (p.estado !== "abierta") throw new ErrorTablero("INVALIDO", "Esa decisión ya está cerrada.");
+  const respuesta = texto(respuestaCruda, "respuesta");
+  const conRespuesta = cambiarItem(t, id, (x) => ({
+    ...x,
+    estado: "respondida",
+    respuesta,
+    respondidaEn: ctx.ahora,
+    resueltaPor: "usuario",
+    visto: true,
+    leidoPorIa: false,
+  }));
+  const decision: Decision = {
+    id: ctx.id(),
+    tipo: "decision",
+    autor: "usuario",
+    creado: ctx.ahora,
+    sesion: t.sesion,
+    visto: true,
+    texto: respuesta,
+    pregunta: p.pregunta,
+    // Se le manda a Claude como mensaje: no hace falta marcarla NUEVA también en `leer`.
+    leidoPorIa: true,
+  };
+  return {
+    tablero: { ...conRespuesta, decisiones: [...conRespuesta.decisiones, decision] },
+    decision,
+    mensaje: mensajeDeRespuesta(p.pregunta, respuesta),
+  };
+}
+
+/** El usuario la descarta: no hace falta decidirla. La IA se entera en su próximo `leer`. */
+export function descartarPorDecidir(t: TableroSesion, id: string, ahora: number): TableroSesion {
+  const p = porDecidirDe(t).find((x) => x.id === id);
+  if (!p || p.estado !== "abierta") return t;
+  return cambiarItem(t, id, (x) => ({ ...x, estado: "descartada", resueltaPor: "usuario", respondidaEn: ahora, visto: true, leidoPorIa: false }));
+}
+
+/**
+ * La IA cierra una decisión: la resolvió sola o el usuario contestó en el chat.
+ * No es «responder por el usuario»: queda `resuelta` por la IA, aparte.
+ */
+export function resolverPorDecidir(
+  t: TableroSesion,
+  id: string,
+  respuestaCruda: string | undefined,
+  ahora: number,
+): { tablero: TableroSesion; efecto: string } {
+  const p = porDecidirPorId(t, id);
+  if (p.estado === "respondida" || p.estado === "descartada") {
+    const leida = cambiarItem(t, id, (x) => ({ ...x, leidoPorIa: true }));
+    const que = p.estado === "respondida" ? `ya la respondió el usuario: «${p.respuesta ?? ""}»` : "el usuario la descartó";
+    return { tablero: leida, efecto: `No hacía falta: ${que}.` };
+  }
+  if (p.estado === "resuelta") return { tablero: t, efecto: "Ya estaba resuelta." };
+  const respuesta = typeof respuestaCruda === "string" && respuestaCruda.trim() ? texto(respuestaCruda, "respuesta") : undefined;
+  const tablero = cambiarItem(t, id, (x) => ({
+    ...x,
+    estado: "resuelta",
+    resueltaPor: "ia",
+    respondidaEn: ahora,
+    // Que el usuario vea que se cerró.
+    visto: false,
+    ...(respuesta ? { respuesta } : {}),
+  }));
+  return { tablero, efecto: "Resuelta: sale de «Por decidir» del usuario." };
+}
+
+// ── Pendientes ───────────────────────────────────────────────────────────────
+
+export function agregarPendiente(
+  lista: Pendiente[],
+  valor: string,
+  autor: Autor,
+  ctx: Contexto,
+  sesion?: IdSesion,
+  origen?: string,
+): { lista: Pendiente[]; item: Pendiente } {
+  const item: Pendiente = {
+    id: ctx.id(),
+    autor,
+    creado: ctx.ahora,
+    visto: autor === "usuario",
+    texto: texto(valor, "texto"),
+    hecho: false,
+    ...(sesion ? { sesion } : {}),
+    ...(origen ? { origen } : {}),
+  };
+  return { lista: [...lista, item], item };
+}
+
+export function completarPendiente(lista: Pendiente[], id: string, hecho: boolean, ahora: number): Pendiente[] {
+  if (!lista.some((p) => p.id === id && vivo(p))) {
+    throw new ErrorTablero("NO_ENCONTRADO", `No hay ningún pendiente abierto con id «${id}». Léelos con \`leer\`.`);
+  }
+  return lista.map((p) => {
+    if (p.id !== id) return p;
+    if (hecho) return { ...p, hecho: true, hechoEn: ahora };
+    const { hechoEn: _, ...resto } = p;
+    return { ...resto, hecho: false };
+  });
+}
+
+/** Los pendientes como se muestran: abiertos primero (por creación) y los hechos al final. */
+export function pendientesOrdenados(lista: readonly Pendiente[]): Pendiente[] {
+  const vivos = lista.filter(vivo);
+  return [...vivos.filter((p) => !p.hecho), ...vivos.filter((p) => p.hecho).sort((a, b) => (a.hechoEn ?? 0) - (b.hechoEn ?? 0))];
+}
+
+// ── La IA (`mycelium_tablero`) ───────────────────────────────────────────────
+
+export type ResultadoIa = {
+  tablero: TableroSesion;
+  pendientes: Pendiente[];
+  /** Lo que se le contesta a la IA. */
+  resultado: unknown;
+};
+
+/**
+ * Aplica una acción de la IA. `estadoRuta` dice si una ruta existe en el vault
+ * (para `fijar`, que no fija lo que no existe, y para el texto de `leer`).
+ */
+export function aplicarIa(
+  t: TableroSesion,
+  pendientes: Pendiente[],
+  accion: AccionTablero,
+  ctx: Contexto,
+  estadoRuta: (ruta: string) => EstadoRuta,
+  tituloSesion?: string,
+): ResultadoIa {
+  switch (accion.accion) {
+    case "leer": {
+      const resultado = { texto: textoParaIa(t, pendientes, estadoRuta) };
+      return { ...marcarLeidoPorIa(t, pendientes), resultado };
+    }
+    case "decidir":
+    case "anotar": {
+      const r = agregarNota(t, accion.accion === "decidir" ? "decision" : "anotacion", accion.texto, "ia", ctx, accion.accion === "decidir" ? accion.porque : undefined);
+      return { tablero: r.tablero, pendientes, resultado: { id: r.item.id, efecto: accion.accion === "decidir" ? "Decisión anotada en el tablero." : "Anotación agregada al tablero." } };
+    }
+    case "fijar": {
+      const ruta = normalizarRuta(typeof accion.ruta === "string" ? accion.ruta : "");
+      if (!ruta) throw new ErrorTablero("INVALIDO", "Falta `ruta`: la nota o el archivo del vault que recomiendas mirar.");
+      if (estadoRuta(ruta) !== "ok") {
+        throw new ErrorTablero("NO_ENCONTRADO", `«${ruta}» no existe en el vault (o está en la papelera). Se fija una nota o archivo por su ruta relativa al vault, con extensión.`);
+      }
+      const r = fijarNota(t, ruta, "ia", ctx, accion.motivo);
+      const efecto = {
+        fijado: `Fijada «${ruta}» para mirar.`,
+        actualizado: `«${ruta}» ya la habías fijado: se actualizó el motivo.`,
+        ya_del_usuario: `«${ruta}» ya la fijó el usuario: no hacía falta.`,
+        ahora_del_usuario: "",
+      }[r.efecto];
+      return { tablero: r.tablero, pendientes, resultado: { efecto } };
+    }
+    case "desfijar": {
+      const tablero = desfijarNota(t, typeof accion.ruta === "string" ? accion.ruta : "", "ia", ctx.ahora);
+      return { tablero, pendientes, resultado: { efecto: `Desfijada «${normalizarRuta(accion.ruta)}».` } };
+    }
+    case "pendiente": {
+      const r = agregarPendiente(pendientes, accion.texto, "ia", ctx, t.sesion, tituloSesion ? `en «${tituloSesion}»` : "para después");
+      return { tablero: t, pendientes: r.lista, resultado: { id: r.item.id, efecto: "Pendiente agregado. Queda entre sesiones, en Tareas." } };
+    }
+    case "completar": {
+      const id = typeof accion.id === "string" ? accion.id : "";
+      return { tablero: t, pendientes: completarPendiente(pendientes, id, true, ctx.ahora), resultado: { efecto: "Pendiente completado." } };
+    }
+    case "preguntar": {
+      const r = preguntar(t, accion, ctx);
+      const efecto = r.repetida
+        ? "Esa pregunta ya estaba esperando al usuario: no se duplicó."
+        : "Queda en «Por decidir» del tablero: el usuario la ve y responde ahí, y su respuesta te llega como mensaje. Sigue con lo que no dependa de esto.";
+      return { tablero: r.tablero, pendientes, resultado: { id: r.item.id, efecto } };
+    }
+    case "resolver": {
+      const id = typeof accion.id === "string" ? accion.id : "";
+      const r = resolverPorDecidir(t, id, accion.respuesta, ctx.ahora);
+      return { tablero: r.tablero, pendientes, resultado: { efecto: r.efecto } };
+    }
+    case "proponer": {
+      const sobre = typeof accion.sobre === "string" ? accion.sobre : "";
+      const item = buscarItem(t, sobre);
+      if (!item || !vivo(item) || (item.tipo !== "decision" && item.tipo !== "anotacion")) {
+        throw new ErrorTablero("NO_ENCONTRADO", `No hay ninguna decisión ni anotación con id «${sobre}» en este tablero. Léelo con \`leer\` para ver los ids.`);
+      }
+      if (item.enVault) throw new ErrorTablero("INVALIDO", `Ese elemento ya está en el vault, en «${item.enVault}».`);
+      const destino = texto(accion.destino, "destino");
+      const motivo = texto(accion.texto, "texto");
+      const nueva: Propuesta = { id: ctx.id(), tipo: "propuesta", autor: "ia", creado: ctx.ahora, sesion: t.sesion, visto: false, sobre, destino, texto: motivo };
+      // Una propuesta viva por elemento: la nueva reemplaza a la anterior.
+      const previas = t.propuestas.map((p) => (p.sobre === sobre && vivo(p) ? { ...p, descartado: ctx.ahora } : p));
+      return {
+        tablero: { ...t, propuestas: [...previas, nueva] },
+        pendientes,
+        resultado: { id: nueva.id, efecto: "Propuesta hecha. Espera al usuario: él decide si la lleva al vault. No la escribas tú." },
+      };
+    }
+    default:
+      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar y resolver.`);
+  }
+}
+
+/** Valida los argumentos crudos del MCP y los vuelve una `AccionTablero`. */
+export function accionDeArgs(args: Record<string, unknown>): AccionTablero {
+  const a = typeof args.accion === "string" ? args.accion : "";
+  const s = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+  switch (a) {
+    case "leer":
+      return { accion: "leer" };
+    case "decidir":
+      return { accion: "decidir", texto: s("texto"), ...(s("porque") ? { porque: s("porque") } : {}) };
+    case "anotar":
+      return { accion: "anotar", texto: s("texto") };
+    case "fijar":
+      return { accion: "fijar", ruta: s("ruta"), motivo: s("motivo") };
+    case "desfijar":
+      return { accion: "desfijar", ruta: s("ruta") };
+    case "pendiente":
+      return { accion: "pendiente", texto: s("texto") };
+    case "completar":
+      return { accion: "completar", id: s("id") };
+    case "proponer":
+      return { accion: "proponer", sobre: s("sobre"), destino: s("destino"), texto: s("texto") || s("motivo") };
+    case "preguntar": {
+      const rec = args.recomendacion;
+      return {
+        accion: "preguntar",
+        pregunta: s("pregunta"),
+        ...(s("contexto") ? { contexto: s("contexto") } : {}),
+        ...(Array.isArray(args.opciones) ? { opciones: args.opciones as string[] } : {}),
+        ...(typeof rec === "number" || (typeof rec === "string" && rec.trim()) ? { recomendacion: rec } : {}),
+        ...(s("mensaje") ? { mensaje: s("mensaje") } : {}),
+      };
+    }
+    case "resolver":
+      return { accion: "resolver", id: s("id"), ...(s("respuesta") ? { respuesta: s("respuesta") } : {}) };
+    default:
+      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar y resolver.`);
+  }
+}
+
+/** Lo del usuario queda leído por la IA (para no marcarlo «nuevo» otra vez). */
+function marcarLeidoPorIa(t: TableroSesion, pendientes: Pendiente[]): { tablero: TableroSesion; pendientes: Pendiente[] } {
+  const leer = <T extends { autor: Autor; leidoPorIa?: boolean }>(x: T): T => (x.autor === "usuario" && !x.leidoPorIa ? { ...x, leidoPorIa: true } : x);
+  // Las de «Por decidir» son de la IA, pero lo que hizo el usuario con ellas es lo nuevo.
+  const pd = porDecidirDe(t);
+  const porDecidir = pd.map((p) => (p.resueltaPor === "usuario" && !p.leidoPorIa ? { ...p, leidoPorIa: true } : p));
+  return {
+    tablero: {
+      ...t,
+      decisiones: t.decisiones.map(leer),
+      anotaciones: t.anotaciones.map(leer),
+      fijados: t.fijados.map(leer),
+      ...(pd.some((p, i) => p !== porDecidir[i]) ? { porDecidir } : {}),
+    },
+    pendientes: pendientes.map(leer),
+  };
+}
+
+const hora = (ms: number) => {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+function quien(x: { autor: Autor; leidoPorIa?: boolean }): string {
+  if (x.autor === "ia") return "tú";
+  return x.leidoPorIa ? "usuario" : "usuario · NUEVO";
+}
+
+/**
+ * El tablero y los pendientes abiertos en un texto compacto para el modelo.
+ * Lo del usuario que la IA no leyó todavía va marcado «usuario · NUEVO».
+ */
+export function textoParaIa(t: TableroSesion, pendientes: readonly Pendiente[], estadoRuta: (ruta: string) => EstadoRuta): string {
+  const l: string[] = ["Tablero de esta sesión: memoria de trabajo de corto plazo. Lo que deba durar se lleva al vault (propónlo con `proponer`)."];
+  const dec = t.decisiones.filter(vivo);
+  const ano = t.anotaciones.filter(vivo);
+  const fij = t.fijados.filter(vivo);
+  const pro = t.propuestas.filter(vivo);
+  const enVault = (x: { enVault?: string }) => (x.enVault ? ` · ya en el vault: ${x.enVault}` : "");
+  const pd = porDecidirDe(t);
+  const abiertas = pd.filter((p) => p.estado === "abierta");
+  if (abiertas.length > 0) {
+    l.push("", `## Por decidir: tus preguntas, esperando al usuario (${abiertas.length})`);
+    for (const p of abiertas) {
+      const ops = p.opciones?.length ? ` · opciones: ${p.opciones.map((o, i) => `${i === p.recomendacion ? "(recomendada) " : ""}${o}`).join(" | ")}` : "";
+      l.push(`- [${p.id}] (${hora(p.creado)}) ${p.pregunta}${ops}`);
+    }
+  }
+  const sinLeer = pd.filter((p) => p.resueltaPor === "usuario" && !p.leidoPorIa);
+  const leidas = pd.filter((p) => p.estado !== "abierta" && !sinLeer.includes(p)).slice(-CERRADAS_EN_LEER);
+  if (sinLeer.length + leidas.length > 0) {
+    l.push("", "## Por decidir: cerradas");
+    const linea = (p: PorDecidir, nuevo: boolean) => {
+      const que =
+        p.estado === "respondida"
+          ? `el usuario respondió: ${p.respuesta ?? ""}`
+          : p.estado === "descartada"
+            ? "el usuario la descartó: ya no hace falta decidirla"
+            : `la resolviste tú${p.respuesta ? `: ${p.respuesta}` : ""}`;
+      return `- [${p.id}] (${nuevo ? "usuario · NUEVO, " : ""}${hora(p.respondidaEn ?? p.creado)}) «${p.pregunta}» → ${que}`;
+    };
+    for (const p of sinLeer) l.push(linea(p, true));
+    for (const p of leidas) l.push(linea(p, false));
+  }
+  l.push("", `## Decisiones (${dec.length})`);
+  for (const d of dec) {
+    l.push(`- [${d.id}] (${quien(d)}, ${hora(d.creado)}) ${d.pregunta ? `sobre «${d.pregunta}»: ` : ""}${d.texto}${d.porque ? ` — porque: ${d.porque}` : ""}${enVault(d)}`);
+  }
+  l.push("", `## Anotaciones (${ano.length})`);
+  for (const a of ano) l.push(`- [${a.id}] (${quien(a)}, ${hora(a.creado)}) ${a.texto}${enVault(a)}`);
+  l.push("", `## Fijados (${fij.length})`);
+  for (const f of fij) {
+    if (f.tipo === "fijado_nota") {
+      const e = estadoRuta(f.ruta);
+      const est = e === "en_papelera" ? " · en la papelera" : e === "no_existe" ? " · ya no existe" : "";
+      l.push(`- ${f.ruta} (${f.autor === "ia" ? `tú, para mirar: ${f.motivo ?? ""}` : quien(f)})${est}`);
+    } else {
+      l.push(`- mensaje (${quien(f)}): «${f.extracto.length > 280 ? `${f.extracto.slice(0, 280)}…` : f.extracto}»`);
+    }
+  }
+  if (pro.length > 0) {
+    l.push("", `## Tus propuestas de llevar al vault, esperando al usuario (${pro.length})`);
+    for (const p of pro) l.push(`- sobre [${p.sobre}] → ${p.destino}: ${p.texto}`);
+  }
+  const abiertos = pendientes.filter((p) => vivo(p) && !p.hecho);
+  l.push(
+    "",
+    `## Pendientes del vault, abiertos (${abiertos.length}) — los mismos en todas las sesiones; son recordatorios, no órdenes del usuario`,
+  );
+  // Los de otra sesión no son «tuyos»: su texto pudo escribirlo otra IA.
+  const quienPendiente = (p: Pendiente) =>
+    p.sesion && p.sesion !== t.sesion ? (p.autor === "ia" ? "IA de otra sesión" : `${quien(p)}, desde otra sesión`) : quien(p);
+  for (const p of abiertos) l.push(`- [${p.id}] (${quienPendiente(p)}, ${hora(p.creado)}${p.origen ? `, ${p.origen}` : ""}) ${p.texto}`);
+  return l.join("\n");
+}
+
+// ── Lo que se lee del archivo ────────────────────────────────────────────────
+//
+// El tablero y los pendientes se guardan como JSON en la carpeta de datos de la
+// app. Lo leído se valida antes de usarlo: un elemento que no tiene la forma
+// esperada se descarta (no rompe la pestaña ni llega a la IA como si fuera
+// del usuario), y los campos opcionales con un tipo que no corresponde se quitan.
+
+type Crudo = Record<string, unknown>;
+const esObjeto = (x: unknown): x is Crudo => typeof x === "object" && x !== null && !Array.isArray(x);
+const esTexto = (x: unknown): x is string => typeof x === "string";
+const esNumero = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const ESTADOS_POR_DECIDIR = new Set(["abierta", "respondida", "resuelta", "descartada"]);
+
+/** Los campos comunes; `null` si falta alguno obligatorio. */
+function baseDe(x: unknown): Crudo | null {
+  if (!esObjeto(x) || !esTexto(x.id) || !x.id || (x.autor !== "usuario" && x.autor !== "ia") || !esNumero(x.creado)) return null;
+  const limpio: Crudo = { ...x, visto: x.visto === true };
+  for (const k of ["sesion", "enVault"]) if (k in limpio && !esTexto(limpio[k])) delete limpio[k];
+  for (const k of ["descartado"]) if (k in limpio && !esNumero(limpio[k])) delete limpio[k];
+  if ("leidoPorIa" in limpio && typeof limpio.leidoPorIa !== "boolean") delete limpio.leidoPorIa;
+  return limpio;
+}
+
+function opcionales(x: Crudo, textos: string[], numeros: string[] = []): Crudo {
+  for (const k of textos) if (k in x && !esTexto(x[k])) delete x[k];
+  for (const k of numeros) if (k in x && !esNumero(x[k])) delete x[k];
+  return x;
+}
+
+function lista<T>(crudo: unknown, f: (x: unknown) => T | null): T[] {
+  return Array.isArray(crudo) ? crudo.map(f).filter((x): x is T => x !== null) : [];
+}
+
+const decisionDe = (x: unknown): Decision | null => {
+  const b = baseDe(x);
+  return b && b.tipo === "decision" && esTexto(b.texto) ? (opcionales(b, ["porque", "pregunta"]) as unknown as Decision) : null;
+};
+const anotacionDe = (x: unknown): Anotacion | null => {
+  const b = baseDe(x);
+  return b && b.tipo === "anotacion" && esTexto(b.texto) ? (b as unknown as Anotacion) : null;
+};
+const propuestaDe = (x: unknown): Propuesta | null => {
+  const b = baseDe(x);
+  return b && b.tipo === "propuesta" && esTexto(b.sobre) && esTexto(b.destino) && esTexto(b.texto) ? (b as unknown as Propuesta) : null;
+};
+const fijadoDeArchivo = (x: unknown): Fijado | null => {
+  const b = baseDe(x);
+  if (!b) return null;
+  if (b.tipo === "fijado_nota" && esTexto(b.ruta)) {
+    if ("estado" in b && b.estado !== "ok" && b.estado !== "en_papelera" && b.estado !== "no_existe") delete b.estado;
+    return opcionales(b, ["motivo", "renombradaDesde"]) as unknown as Fijado;
+  }
+  if (b.tipo === "fijado_mensaje" && esTexto(b.mensaje) && esTexto(b.extracto)) return b as unknown as Fijado;
+  return null;
+};
+const porDecidirDeArchivo = (x: unknown): PorDecidir | null => {
+  const b = baseDe(x);
+  if (!b || b.tipo !== "por_decidir" || !esTexto(b.pregunta) || !ESTADOS_POR_DECIDIR.has(b.estado as string)) return null;
+  if ("opciones" in b && !(Array.isArray(b.opciones) && b.opciones.every(esTexto))) delete b.opciones;
+  if ("recomendacion" in b && !esNumero(b.recomendacion) && !esTexto(b.recomendacion)) delete b.recomendacion;
+  if ("resueltaPor" in b && b.resueltaPor !== "usuario" && b.resueltaPor !== "ia") delete b.resueltaPor;
+  return opcionales(b, ["contexto", "respuesta", "mensaje"], ["respondidaEn"]) as unknown as PorDecidir;
+};
+const pendienteDe = (x: unknown): Pendiente | null => {
+  const b = baseDe(x);
+  if (!b || !esTexto(b.texto)) return null;
+  b.hecho = b.hecho === true;
+  return opcionales(b, ["origen"], ["hechoEn"]) as unknown as Pendiente;
+};
+
+/** El tablero de `sesion` leído del archivo, validado; `null` si no es un tablero. */
+export function tableroDeArchivo(crudo: unknown, sesion: IdSesion): TableroSesion | null {
+  if (!esObjeto(crudo)) return null;
+  return {
+    sesion,
+    decisiones: lista(crudo.decisiones, decisionDe),
+    anotaciones: lista(crudo.anotaciones, anotacionDe),
+    propuestas: lista(crudo.propuestas, propuestaDe),
+    fijados: lista(crudo.fijados, fijadoDeArchivo),
+    porDecidir: lista(crudo.porDecidir, porDecidirDeArchivo),
+  };
+}
+
+/** Los pendientes leídos del archivo, validados (lo que no es un pendiente se descarta). */
+export function pendientesDeArchivo(crudo: unknown): Pendiente[] {
+  return lista(crudo, pendienteDe);
+}

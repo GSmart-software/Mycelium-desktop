@@ -9,7 +9,8 @@ import { anotarPaso } from "@/lib/comandos/preferenciasMacros";
 import { comandosDePaleta, textoEnPaleta, type IconoComando } from "@/lib/comandos/registro";
 import { ejecutarComando, useComandos, useVersionAtajos } from "@/lib/comandos/useComandos";
 import { textoAtajoVisible, useDistribucion } from "@/lib/comandos/distribucion";
-import { ICONO_POR_TIPO } from "@/lib/iconosDeTipo";
+import { ICONO_OTRO_ARCHIVO, ICONO_POR_TIPO } from "@/lib/iconosDeTipo";
+import { tabIdDeArchivo } from "@/lib/otrosArchivos";
 import { useDialogoModal } from "@/lib/useDialogoModal";
 import { useRecientesStore } from "@/stores/recientesStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -25,7 +26,8 @@ import styles from "./PaletaComandos.module.css";
  * camino corto a cualquier nota o acción, como el selector rápido de Obsidian y
  * la paleta de VS Code.
  *
- * Un solo campo. Por defecto busca notas por nombre (Ctrl+O); si el texto
+ * Un solo campo. Por defecto busca notas por nombre (Ctrl+O), y también los
+ * archivos que Mycelium no indexa, que se abren en el visor (`FUN-S-47`); si el texto
  * empieza con «>», busca comandos (Ctrl+P). Sin coincidencia exacta ofrece crear
  * la nota con ese nombre. Patrón combobox: el foco queda en el campo y la
  * opción activa se anuncia con `aria-activedescendant`.
@@ -94,7 +96,10 @@ export function PaletaComandos() {
   const notas = useVaultStore((s) => s.notas);
   const recientes = useRecientesStore((s) => s.recientes);
   const carpetas = useVaultStore((s) => s.carpetas);
-  const dev = useUpdaterStore((s) => s.estado?.dev ?? false);
+  // Los archivos que Mycelium no indexa (`FUN-S-47`): una imagen, un PDF. La
+  // misma lista que el explorador, ya sin lo que oculta el `.mycignore`.
+  const otros = useVaultStore((s) => s.otros);
+  const dev =useUpdaterStore((s) => s.estado?.dev ?? false);
 
   const [texto, setTexto] = useState("");
   const [activa, setActiva] = useState(0);
@@ -178,12 +183,42 @@ export function PaletaComandos() {
       if (vistas.length > 0) return vistas.map(aOpcion);
     }
 
-    const halladas = notas
-      .map((n) => ({ n, p: puntaje(n.titulo, consulta) }))
-      .filter((x) => x.p !== null)
-      .sort((a, b) => a.p! - b.p! || a.n.titulo.localeCompare(b.n.titulo))
+    // Notas y archivos no indexados (`FUN-S-47`) compiten por el mismo
+    // puntaje; a igual puntaje, la nota primero. Los archivos solo con
+    // consulta: sin ella se listan las notas recientes.
+    type Hallada = { titulo: string; p: number; archivo: boolean; opcion: () => Opcion };
+    const candidatas: Hallada[] = [];
+    for (const n of notas) {
+      const p = puntaje(n.titulo, consulta);
+      if (p !== null) candidatas.push({ titulo: n.titulo, p, archivo: false, opcion: () => aOpcion(n) });
+    }
+    if (consulta) {
+      for (const o of otros) {
+        const p = puntaje(o.nombre, consulta);
+        if (p === null) continue;
+        candidatas.push({
+          titulo: o.nombre,
+          p,
+          archivo: true,
+          opcion: () => ({
+            id: `archivo-${o.ruta}`,
+            // Con la extensión, como en el explorador: `captura.png`.
+            titulo: o.nombre,
+            detalle: rutaDe(o.carpetaId, porId),
+            icono: ICONO_OTRO_ARCHIVO,
+            // Se abre en el visor (`FUN-L-11`), en una pestaña `archivo:<ruta>`.
+            // No es un paso de macro: «abrir» de una macro es abrir una nota.
+            ejecutar: () => abrirNota(tabIdDeArchivo(o.ruta)),
+          }),
+        });
+      }
+    }
+    const halladas = candidatas
+      .sort(
+        (a, b) => a.p - b.p || Number(a.archivo) - Number(b.archivo) || a.titulo.localeCompare(b.titulo),
+      )
       .slice(0, MAX_RESULTADOS)
-      .map(({ n }) => aOpcion(n));
+      .map((h) => h.opcion());
     const exacta = notas.some((n) => normalizar(n.titulo) === normalizar(consulta));
     if (consulta && !exacta) {
       halladas.push({
@@ -198,7 +233,7 @@ export function PaletaComandos() {
       });
     }
     return halladas;
-  }, [enComandos, texto, consulta, comandos, notas, carpetas, recientes, abrirNota]);
+  }, [enComandos, texto, consulta, comandos, notas, otros, carpetas, recientes, abrirNota]);
 
   // La opción activa siempre existe y se ve.
   useEffect(() => setActiva(0), [texto]);

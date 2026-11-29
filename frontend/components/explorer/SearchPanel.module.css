@@ -291,3 +291,25 @@
   border-radius: 2px;
   padding: 0 1px;
 }
+
+/* Archivos que Mycelium no indexa (`FUN-S-47`): atenuados, como en el
+   explorador (`.rowOtro`), para que se distingan de una nota de un vistazo. */
+.resultArchivo {
+  opacity: 0.72;
+}
+
+.resultArchivo:hover,
+.resultArchivo:focus-visible {
+  opacity: 1;
+}
+
+/* El título de la sección «Archivos» en la vista de lista. */
+.seccion {
+  margin-top: 0.5rem;
+  padding: 0 0.4rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mic-text-muted);
+}

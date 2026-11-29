@@ -1,0 +1,538 @@
+/* El panel izquierdo de la pestaña de Claude (`FUN-XL-06`, spec § 3.3).
+   Las variables `--mic-claude-*` las declara `.cc` (PestanaClaude.module.css).
+   Los nodos son fijos: ningún estado late (spec § 3.6). */
+
+.red {
+  position: relative;
+  background: var(--mic-bg-surface);
+  border-right: 1px solid var(--mic-border);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.red button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+
+/* ── Mitades ── */
+.mitad {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+.mSes {
+  flex: 0 0 var(--div, 54%);
+}
+.mAg {
+  flex: 1 1 0;
+}
+.red[data-pleg="ses"] .mSes,
+.red[data-pleg="ambas"] .mSes {
+  flex: 0 0 auto;
+}
+.red[data-pleg="ag"] .mSes {
+  flex: 1 1 0;
+}
+.red[data-pleg="ag"] .mAg,
+.red[data-pleg="ambas"] .mAg {
+  flex: 0 0 auto;
+}
+.mitad[data-plegada="true"] > :not(.cab) {
+  display: none;
+}
+.red[data-pleg] .divisor {
+  display: none;
+}
+.red[data-pleg] .mAg .cab {
+  border-top: 1px solid var(--mic-border);
+}
+
+.cab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 6px 8px;
+}
+.cab h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+  min-width: 0;
+}
+.plegar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px 0 0 !important;
+  border-radius: 6px;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  font-weight: inherit;
+}
+.plegar:hover {
+  color: var(--mic-text-primary);
+}
+.plegar svg {
+  color: var(--mic-claude-tenue);
+}
+.plegar[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.nueva {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--mic-glow-texto);
+  background: color-mix(in srgb, var(--mic-glow) 12%, transparent) !important;
+  flex: none;
+}
+.icbtn {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--mic-claude-tenue);
+  flex: none;
+}
+.icbtn:hover {
+  background: var(--mic-bg-hover) !important;
+  color: var(--mic-text-primary);
+}
+.cuenta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--mic-glow-texto);
+  white-space: nowrap;
+  padding-right: 4px;
+}
+.cuenta[data-quieta] {
+  color: var(--mic-claude-tenue);
+}
+
+/* ── La red de sesiones ── */
+.raiz {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 6px 14px;
+  font-size: 12px;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+}
+.nodoRaiz {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex: none;
+  background:
+    radial-gradient(circle, var(--mic-glow) 0 35%, transparent 40%),
+    color-mix(in srgb, var(--mic-glow) 18%, transparent);
+}
+.lista {
+  margin: 0;
+  padding: 4px 8px 10px 0;
+  overflow: auto;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.lista::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 0;
+  bottom: 18px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mic-claude-hifa) 55%, transparent),
+    color-mix(in srgb, var(--mic-claude-hifa) 8%, transparent)
+  );
+}
+.filaSes {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.ses {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  margin-left: 8px;
+  padding: 7px 8px 7px 30px !important;
+  border-radius: 10px;
+}
+.ses::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 15px;
+  width: 14px;
+  height: 2px;
+  background: color-mix(in srgb, var(--mic-claude-hifa) 45%, transparent);
+}
+.ses b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ses small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--mic-claude-tenue);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ses small[data-tono="trabaja"] {
+  color: var(--mic-glow-texto);
+}
+.ses small[data-tono="aviso"] {
+  color: var(--mic-claude-aviso-texto);
+}
+.ses small[data-tono="error"] {
+  color: var(--mic-claude-error-texto);
+}
+.num {
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  text-align: center;
+  line-height: 16px;
+  background: var(--mic-callout-warning-border);
+  color: #1b1203;
+}
+.ses:hover {
+  background: var(--mic-bg-hover) !important;
+}
+.ses[aria-current="true"] {
+  background: color-mix(in srgb, var(--mic-glow) 13%, transparent) !important;
+}
+.ses[aria-current="true"] b {
+  font-weight: 600;
+}
+.retomar {
+  flex: none;
+  margin-left: 4px;
+  font-size: 11.5px !important;
+  padding: 2px 8px !important;
+  border-radius: 999px;
+  border: 1px solid var(--mic-border) !important;
+  color: var(--mic-glow-texto) !important;
+}
+.retomar:hover {
+  background: var(--mic-bg-hover) !important;
+}
+.sep {
+  margin: 10px 0 2px 30px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mic-claude-tenue);
+}
+
+/* Los nodos: anillo doble en glow si trabaja, relleno ámbar si espera, rojo
+   si falló, hueco si está quieta, punteado si es anterior. */
+.nodo {
+  position: absolute;
+  left: 7px;
+  top: 10px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--mic-bg-surface);
+  border: 2px solid color-mix(in srgb, var(--mic-text-muted) 70%, transparent);
+}
+[data-tono="trabaja"] > .nodo {
+  border-color: var(--mic-glow);
+  background: color-mix(in srgb, var(--mic-glow) 35%, var(--mic-bg-surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mic-glow) 22%, transparent);
+}
+[data-tono="aviso"] > .nodo {
+  border-color: var(--mic-callout-warning-border);
+  background: var(--mic-callout-warning-border);
+}
+[data-tono="error"] > .nodo {
+  border-color: var(--mic-callout-error-border);
+  background: var(--mic-callout-error-border);
+}
+[data-tono="anterior"] > .nodo {
+  border-style: dashed;
+}
+
+/* ── El divisor ── */
+.divisor {
+  flex: none;
+  height: 9px;
+  position: relative;
+  cursor: row-resize;
+  touch-action: none;
+}
+.divisor::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 4px;
+  height: 1px;
+  background: var(--mic-border);
+}
+.divisor::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 22px;
+  height: 5px;
+  margin-left: -11px;
+  border-radius: 999px;
+  border: 1px solid var(--mic-border);
+  background: var(--mic-bg-surface);
+}
+.divisor:hover::before,
+.divisor:focus-visible::before {
+  background: var(--mic-glow);
+}
+.divisor:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ── Los subagentes: hifas punteadas que nacen de la sesión ── */
+.agRaiz {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 4px 14px;
+  font-size: 12px;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.agRaiz span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nodoAgRaiz {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+  background: color-mix(in srgb, var(--mic-glow) 35%, var(--mic-bg-surface));
+  border: 2px solid var(--mic-glow);
+}
+.agLista {
+  padding: 2px 8px 10px 0;
+  overflow: auto;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.agLista::before {
+  content: "";
+  position: absolute;
+  left: 19px;
+  top: 0;
+  bottom: 24px;
+  width: 0;
+  border-left: 2px dashed color-mix(in srgb, var(--mic-claude-hifa) 45%, transparent);
+}
+.ag {
+  position: relative;
+  display: flex !important;
+  flex-direction: column;
+  width: calc(100% - 8px);
+  margin-left: 8px;
+  padding: 6px 8px 6px 30px !important;
+  border-radius: 10px;
+  line-height: 1.35;
+}
+.ag::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 14px;
+  width: 12px;
+  height: 0;
+  border-top: 2px dashed color-mix(in srgb, var(--mic-claude-hifa) 45%, transparent);
+}
+.ag > .nodo {
+  top: 9px;
+  width: 11px;
+  height: 11px;
+}
+.ag[data-tono="trabaja"] > .nodo {
+  background: var(--mic-bg-surface);
+}
+.ag[data-hecho][data-tono="quieta"] > .nodo {
+  background: color-mix(in srgb, var(--mic-text-muted) 60%, var(--mic-bg-surface));
+  border-color: transparent;
+}
+.l1 {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.l1 b {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.l1 small {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+}
+.ag[data-tono="trabaja"] .l1 small {
+  color: var(--mic-glow-texto);
+}
+.ag[data-tono="aviso"] .l1 small {
+  color: var(--mic-claude-aviso-texto);
+}
+.ag[data-tono="error"] .l1 small {
+  color: var(--mic-claude-error-texto);
+}
+.tarea {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ahora {
+  font-size: 11.5px;
+  color: var(--mic-claude-tenue);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ag[data-tono="trabaja"] .ahora {
+  color: var(--mic-claude-paso);
+}
+/* Terminados en tinta tenue: color, no opacidad, para no perder contraste. */
+.ag[data-hecho] {
+  color: var(--mic-claude-tenue);
+}
+.ag[data-hecho] .l1 b {
+  font-weight: 500;
+}
+.ag:hover {
+  background: var(--mic-bg-hover) !important;
+}
+.ag[aria-current="true"] {
+  background: color-mix(in srgb, var(--mic-glow) 13%, transparent) !important;
+  box-shadow: inset 2px 0 0 var(--mic-glow);
+}
+.agSep {
+  display: block;
+  margin: 8px 0 2px 30px !important;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mic-claude-tenue);
+}
+.agVacio {
+  margin: 2px 10px 4px 30px;
+  font-size: 12px;
+  color: var(--mic-claude-tenue);
+  line-height: 1.4;
+}
+
+/* ── La tira de 48px (oculto) o la columna de nodos (angosto) ── */
+.tira {
+  align-items: center;
+  gap: 3px;
+  padding: 7px 0;
+  overflow-y: auto;
+}
+.tiraSep {
+  flex: none;
+  width: 22px;
+  height: 1px;
+  background: var(--mic-border);
+  margin: 4px 0;
+}
+.tiraEt {
+  flex: none;
+  color: var(--mic-claude-tenue);
+  display: grid;
+  place-items: center;
+  height: 20px;
+}
+.tn {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 30px;
+  display: grid !important;
+  place-items: center;
+  border-radius: 8px;
+}
+.tn:hover {
+  background: var(--mic-bg-hover) !important;
+}
+.tn[data-actual] {
+  background: color-mix(in srgb, var(--mic-glow) 14%, transparent) !important;
+  box-shadow: inset 2px 0 0 var(--mic-glow);
+}
+.tn > .nodo {
+  position: static;
+}
+.agN > .nodo {
+  width: 10px;
+  height: 10px;
+}
+.nuevaN {
+  color: var(--mic-glow-texto) !important;
+}
+.badgeAviso {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  background: var(--mic-callout-warning-border);
+  color: #1b1203;
+}
+
+/* «2 por decidir» en la línea de estado de una sesión. */
+.porDecidir {
+  color: var(--mic-claude-aviso-texto);
+}

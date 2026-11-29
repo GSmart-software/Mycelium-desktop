@@ -16,6 +16,7 @@ import { VisorArchivo } from "@/components/visor/VisorArchivo";
 import { rutaDeTabArchivo } from "@/lib/otrosArchivos";
 import { tipoDePestana } from "@/lib/pestanas";
 import { termIdDe } from "@/lib/terminalBase";
+import { sesionDeTab } from "@/lib/claude/pestana";
 import { useTabsStore, type LeafPane, type SplitEdge } from "@/stores/tabsStore";
 import { useSidebarViewerStore } from "@/stores/sidebarViewerStore";
 import { useVaultStore } from "@/stores/vaultStore";
@@ -29,6 +30,11 @@ const TerminalView = dynamic(
   async () => (await import("@/components/terminal/TerminalView")).TerminalView,
   { ssr: false },
 );
+
+// La pestaña de Claude (`FUN-XL-06`) también se carga cuando se muestra una.
+const PestanaClaude = dynamic(async () => (await import("@/components/claude/PestanaClaude")).default, {
+  ssr: false,
+});
 
 /** Pane hoja: tab bar propio + editor de la pestaña activa (HU-25 CA2). */
 export function EditorPane({ pane }: { pane: LeafPane }) {
@@ -102,6 +108,15 @@ export function EditorPane({ pane }: { pane: LeafPane }) {
           />
         ) : activeTab && pestana === "terminal" ? (
           <TerminalView key={activeTab.notaId} termId={termIdDe(activeTab.notaId)} />
+        ) : activeTab && pestana === "claude" ? (
+          // Cerrarla no termina la sesión, como la consola. `key` por pestaña:
+          // cambiar de sesión en la misma pestaña («Abrir aquí») la redibuja.
+          <PestanaClaude
+            key={activeTab.id}
+            sesion={sesionDeTab(activeTab.notaId)}
+            tabId={activeTab.id}
+            paneId={pane.id}
+          />
         ) : activeTab && pestana === "archivo" ? (
           <VisorArchivo
             key={activeTab.notaId}

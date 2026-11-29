@@ -1,0 +1,63 @@
+/* La ventana propia de una pestaña de Claude desprendida (`FUN-XL-06`). La
+   barra va en el tono del marco, como la superior de Mycelium. */
+.ventana {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--mic-bg-canvas);
+  color: var(--mic-text-primary);
+}
+.barra {
+  flex: none;
+  height: 34px;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding-left: 12px;
+  background: var(--mic-bg-sidebar);
+  color: var(--mic-marco-texto);
+  --mic-focus: var(--mic-marco-glow);
+}
+.ico {
+  align-self: center;
+  color: var(--mic-marco-glow);
+  flex: none;
+}
+.barra b {
+  align-self: center;
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.volver {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--mic-marco-texto);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.volver:hover {
+  background: color-mix(in srgb, var(--mic-marco-glow) 16%, transparent);
+  color: var(--mic-marco-glow);
+}
+.cuerpo {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.error {
+  margin: auto;
+  color: var(--mic-text-muted);
+}

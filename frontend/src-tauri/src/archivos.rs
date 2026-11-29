@@ -142,12 +142,18 @@ fn es_temporal_propio(minus: &str) -> bool {
 /// (`..`, rutas absolutas, prefijos de unidad en Windows). Es la defensa contra
 /// path traversal: el frontend arma las rutas a partir de títulos del usuario.
 /// `pub(crate)` para reutilizarla desde `vault_fs` (mutaciones a disco, fase 4).
+///
+/// En Windows rechaza además los segmentos que el sistema no nombra tal como
+/// están escritos (ver `segmento_ambiguo`).
 pub(crate) fn ruta_segura(base: &Path, relativa: &str) -> Result<PathBuf, String> {
     let rel = Path::new(relativa);
     let mut destino = base.to_path_buf();
 
     for comp in rel.components() {
         match comp {
+            Component::Normal(seg) if segmento_ambiguo(seg) => {
+                return Err(format!("Nombre de archivo no permitido: {relativa}"));
+            }
             Component::Normal(seg) => destino.push(seg),
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
@@ -160,6 +166,22 @@ pub(crate) fn ruta_segura(base: &Path, relativa: &str) -> Result<PathBuf, String
         return Err(format!("Ruta fuera de la carpeta destino: {relativa}"));
     }
     Ok(destino)
+}
+
+/// En Windows, un segmento que el sistema no nombra tal cual está escrito: con
+/// `:` nombra un **flujo alternativo** de NTFS (`nota.md:oculto`, `x.bat::$DATA`)
+/// o una unidad, y uno que termina en punto o espacio lo recorta Win32
+/// (`x.bat.` es `x.bat`). Ninguno puede ser el nombre de un archivo creado
+/// desde el explorador ni desde Mycelium (que no deja poner `:` en un título),
+/// así que rechazarlos no deja fuera nada legítimo, y evita que la extensión
+/// que se lee del texto no sea la del archivo que se termina tocando. En macOS
+/// y Linux esos nombres son archivos comunes y pasan.
+pub(crate) fn segmento_ambiguo(seg: &std::ffi::OsStr) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let s = seg.to_string_lossy();
+    s.contains(':') || s.ends_with('.') || s.ends_with(' ')
 }
 
 /// Escribe los archivos del vault dentro de `destino`, creando los subdirectorios
@@ -1919,6 +1941,30 @@ mod tests {
         // Los envoltorios devuelven lo mismo que la pasada única.
         assert_eq!(recorrer_vault_en(&base.to_string_lossy()).unwrap().archivos_meta.len(), 2);
         assert_eq!(listar_otros_archivos_en(base.to_string_lossy().to_string()).unwrap().len(), 2);
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Los otros archivos son lo que la búsqueda encuentra por nombre
+    /// (`FUN-S-47`): lo que el `.mycignore` del vault oculta —una carpeta, un
+    /// patrón de extensión— no entra en la lista, así que tampoco en la búsqueda.
+    #[test]
+    fn listar_otros_respeta_el_mycignore() {
+        let base = std::env::temp_dir().join(format!("mycelium-otros-ign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("privado")).unwrap();
+        std::fs::create_dir_all(base.join("Assets")).unwrap();
+        std::fs::write(base.join(".mycignore"), ".*\nprivado/\n*.psd\n").unwrap();
+        std::fs::write(base.join("privado/clave.png"), "x").unwrap();
+        std::fs::write(base.join("Assets/boceto.psd"), "x").unwrap();
+        std::fs::write(base.join("Assets/luz.png"), "x").unwrap();
+
+        let otros: Vec<String> = listar_otros_archivos_en(base.to_string_lossy().to_string())
+            .unwrap()
+            .into_iter()
+            .map(|a| a.ruta_relativa)
+            .collect();
+        assert_eq!(otros, vec!["Assets/luz.png".to_string()]);
 
         std::fs::remove_dir_all(&base).unwrap();
     }

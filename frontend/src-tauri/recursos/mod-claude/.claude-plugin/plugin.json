@@ -1,0 +1,5 @@
+{
+  "name": "mycelium-panel",
+  "version": "1.0.0",
+  "description": "Adaptador del panel de Claude de Mycelium: traduce la sesión al protocolo de Mycelium. Sin las variables MYCELIUM_PANEL_* no hace nada."
+}

@@ -49,7 +49,9 @@ if (cargo.status !== 0) {
   process.exit(cargo.status ?? 1);
 }
 
-const origen = join(TAURI, "target", perfil, `mycelium-mcp${ext}`);
+// Respeta CARGO_TARGET_DIR (los worktrees de los subagentes compilan en uno propio).
+const target = process.env.CARGO_TARGET_DIR || join(TAURI, "target");
+const origen = join(target, perfil, `mycelium-mcp${ext}`);
 const destino = join(TAURI, "binaries", `mycelium-mcp-${triple}${ext}`);
 mkdirSync(dirname(destino), { recursive: true });
 copyFileSync(origen, destino);

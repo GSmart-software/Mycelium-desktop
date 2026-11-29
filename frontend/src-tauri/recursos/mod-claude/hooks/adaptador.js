@@ -1,0 +1,1436 @@
+/**
+ * El adaptador de Claude Code del panel de Claude de Mycelium (`FUN-XL-06`).
+ *
+ * Mycelium lanza `claude --session-id <uuid> --plugin-dir <este mod>` en un PTY
+ * oculto con `MYCELIUM_PANEL_URL`, `MYCELIUM_PANEL_TOKEN`, `MYCELIUM_PANEL_SESION`
+ * y `MYCELIUM_PANEL_VAULT`. Este módulo de hooks de función observa la sesión y
+ * la traduce al protocolo de Mycelium (`frontend/lib/ia/sesion/protocolo.ts`),
+ * por el canal de `frontend/lib/ia/sesion/canal.ts`; y ejecuta las órdenes que
+ * llegan de la pestaña (enviar, interrumpir, responder un permiso…).
+ *
+ * **Sin las tres primeras variables no hace nada**: en una consola cualquiera
+ * cada hook pasa de largo. Observar no cuesta tokens: nada de lo que se manda lo
+ * escribe el modelo.
+ *
+ * La API de hooks de función es *early access* (Claude Code 2.1.332 al
+ * escribirlo): la autoridad es la declaración de tipos del motor. Todo hook
+ * protege su parte con `try` para que un error del adaptador nunca frene la
+ * sesión, y los que deciden (el permiso) llevan su `.catch`.
+ */
+import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
+import { canjearToken, crearCanal, esperarOrdenes } from "./canal.js";
+import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import { TOPE_PEDIDO, alcanceSiempre, cubre, describirRuta } from "./permisos.js";
+import {
+  crearMods,
+  modsArmar,
+  modsAtajos,
+  modsBanda,
+  modsCerrado,
+  modsComando,
+  modsComandos,
+  modsFocoAjeno,
+  modsPanel,
+  modsPress,
+  modsPropio,
+  modsPuedePulsar,
+  modsPulsar,
+  modsPulsarCancelar,
+  modsSuscribir,
+} from "./mods.js";
+import {
+  HERRAMIENTAS_AGENTE,
+  HERRAMIENTAS_DE_LA_PERSONA,
+  HERRAMIENTAS_EDICION,
+  argumentos,
+  clasePaso,
+  comandoEscrito,
+  nombreModelo,
+  crearRelativizador,
+  objetoPaso,
+  planDeTodoWrite,
+  primeraLinea,
+  recortarEntrada,
+  recortarEntradaPermiso,
+  resumenPedido,
+  resumenResultado,
+  salidaComando,
+  salidaRecortada,
+} from "./pasos.js";
+
+const PROTOCOLO_VERSION = "1.0.0";
+/** Si no se puede leer `plugin.json`; debe coincidir con su `version`. */
+const VERSION_RESERVA = "1.0.0";
+
+/** Cuánto espera un permiso la respuesta de Mycelium antes de negarlo (el motor da 20 min de llamadas a `$`). */
+const ESPERA_PERMISO_MS = 15 * 60 * 1000;
+/** Cada pedido de órdenes del hook de un permiso: corto, porque la respuesta puede llegar por el bucle de fondo. */
+const ESPERA_ORDENES_PERMISO_MS = 1000;
+/** Cuánto espera `enviar_ahora` a que la sesión quede quieta tras cortar el turno. */
+const ESPERA_QUIETA_MS = 10_000;
+/**
+ * Un comando que no termina en este tiempo es casi siempre uno que abrió un
+ * diálogo en la terminal oculta (`/config`, `/permissions`…): se avisa con
+ * `espera_terminal`. Los de `COMANDOS_LENTOS` tardan sin preguntar nada.
+ */
+const ESPERA_COMANDO_MS = 4_000;
+/** Comandos que tardan sin abrir un diálogo (`/compact` resume la conversación: 5–30 s). */
+const COMANDOS_LENTOS = new Set(["compact"]);
+/** Cuánto después de correr un comando se reconoce el pedido que manda al modelo (un skill). */
+const VIGENCIA_COMANDO_MS = 15_000;
+/** Lo mínimo entre dos lecturas de consumo seguidas. */
+const INTERVALO_CONSUMO_MS = 1000;
+/** Tope de lo que se lee de un archivo para la diferencia (el motor corta en 4 MiB). */
+const TOPE_ARCHIVO = 2 * 1024 * 1024;
+/** Tope del encargo de un subagente en `agente_inicio`. */
+const TOPE_ENCARGO = 4 * 1024;
+/**
+ * El modo `!` (orden `bash`, ver `bash.js`): cuánto se espera, tras avisar
+ * `bash_teclas` y vaciar el canal, a que la terminal procese lo tecleado;
+ * cuánto a que el comando quede escrito; y cuánto, tras Enter, a que el motor
+ * anote el `<bash-input>`.
+ */
+const ESPERA_TECLA_BASH_MS = 350;
+const ESPERA_TEXTO_BASH_MS = 2000;
+const ESPERA_ACUSE_BASH_MS = 4000;
+
+const CAPACIDADES = [
+  "conversacion",
+  "herramientas",
+  "cambios",
+  "estado",
+  "consumo",
+  "permisos",
+  "escribir",
+  "interrumpir",
+  // "avisar" no se declara: el aviso llega en el próximo paso, pero el modelo lo
+  // tomó por una instrucción inyectada y lo ignoró (prueba del 2026-11-28). La
+  // orden sigue respondiendo por si una versión futura lo hace confiable.
+  "modelo",
+  "comandos",
+  "tareas",
+  "agentes",
+  "avisos",
+  "mods",
+  "bash",
+];
+
+const VENTANAS = { five_hour: "cinco_horas", seven_day: "semana" };
+
+/** Todo el estado del adaptador; se pierde con una recarga del módulo, y está bien. */
+const st = {
+  activo: false,
+  canal: null,
+  sesion: "",
+  relativa: (r) => r,
+  /** El turno de la conversación principal en curso, y cuándo empezó. */
+  turno: null,
+  turnoInicio: 0,
+  /** El último turno principal, para lo que llega fuera de uno (un agente en segundo plano). */
+  ultimoTurno: null,
+  /** El texto del próximo mensaje del usuario, guardado en `prompt.submit` hasta su `turn.start`. */
+  mensajePendiente: null,
+  /** El último `enviar` (texto sin las menciones y adjuntos), para su `mensaje_usuario`. */
+  envio: null,
+  titulado: false,
+  /** Quien espera a que la sesión quede quieta (`enviar_ahora`). */
+  esperandoQuieta: [],
+  /** Pasos en curso: tool_use_id → lo que hace falta al terminar. */
+  pasos: new Map(),
+  /** Permisos esperando respuesta: id → { resolver }. */
+  permisos: new Map(),
+  /**
+   * Lo que el usuario permitió «siempre en esta sesión»: alcances de
+   * `permisos.js` (ediciones en el vault, un host, una carpeta, un comando tal cual).
+   */
+  permitidosSiempre: [],
+  /** La carpeta del vault (`MYCELIUM_PANEL_VAULT`) y el cwd de Claude, para el alcance de los permisos. */
+  vault: "",
+  cwd: "",
+  /** Pasos que negó el usuario, para marcar `negado` en su `paso_fin`. */
+  negados: new Set(),
+  /** Subagentes conocidos: agentId → { padre, turno, inicio, pasos }. */
+  agentes: new Map(),
+  /** Promesas de alta de un subagente, para no anunciarlo dos veces. */
+  altasAgente: new Map(),
+  /** Llamadas a Agent/Task sin subagente asignado todavía (`agent.spawn`). */
+  encargos: [],
+  /** Avisos enviados que el modelo todavía no vio. */
+  avisosPendientes: [],
+  /** Consumo: cuándo se leyó y si hay una lectura programada. */
+  consumoUltimo: 0,
+  consumoProgramado: false,
+  consumoClave: "",
+  limitesAvisados: new Set(),
+  comandosClave: "",
+  /** Los nombres de `$.command.list()` de la última lectura (para reconocer un comando escrito). */
+  comandosNombres: null,
+  /** El comando que corre desde la pestaña, hasta que `$.command.run` resuelve (uno a la vez). */
+  comandoCorriendo: null,
+  /**
+   * El último comando que corrió la pestaña y hasta cuándo vale: el pedido que
+   * mande al modelo (un skill: `prompt.submit` con `command`) no lleva otro globo
+   * del usuario, porque el comando ya se mostró.
+   */
+  comandoReciente: null,
+  /** El plan de TaskCreate/TaskUpdate, si Claude usa esas herramientas en vez de TodoWrite. */
+  tareas: new Map(),
+  /** El modelo elegido en el panel para esta sesión (alias o id); `null`: el de Claude Code. */
+  modeloSesion: null,
+  /** El último modelo informado en un evento `modelo` (id o alias, sin traducir). */
+  modeloInformado: null,
+  /** Los globos de texto abiertos, para cerrarlos si el turno termina de golpe. */
+  cierresTexto: new Set(),
+  /** El `!` que la pestaña está tecleando (orden `bash`): { id, comando, fase, acuse }. Uno a la vez. */
+  bash: null,
+  /** El `!` que corre (visto su `<bash-input>`), hasta su salida: { id }. */
+  bashCorriendo: null,
+};
+
+const emitir = (ev) => st.canal?.emitir(ev);
+/** La interfaz de los otros mods (`mods.js`, capacidad `mods`). */
+const mods = crearMods(emitir);
+const turnoActual = () => st.turno ?? st.ultimoTurno ?? "sin-turno";
+
+/** @type {import("claude-code").Register} */
+export const register = (on) => {
+  // ── Arranque y cierre ──────────────────────────────────────────────────────
+
+  on("session.start", async ($, e, next) => {
+    const r = await next(e);
+    try {
+      await arrancar($, e);
+    } catch {
+      // Sin canal, el mod no hace nada: la sesión sigue igual.
+    }
+    return r;
+  });
+
+  on("session.end", async ($, e, next) => {
+    if (st.activo && e.reason !== "clear") {
+      try {
+        cerrarTextoPendiente();
+        // Lo que esperaba (permisos, enviar_ahora) se suelta: la sesión termina.
+        for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "terminal", motivo: "La sesión terminó." });
+        emitir({ tipo: "chau", motivo: e.reason });
+        const resto = next.budget?.remainingMs ?? 1000;
+        await st.canal.vaciar(Math.max(100, Math.min(1500, resto - 200)));
+        st.canal.cerrar();
+        st.activo = false;
+      } catch {
+        // Cerrar nunca frena la salida.
+      }
+    }
+    return next(e);
+  });
+
+  // ── Mensajes y turnos ──────────────────────────────────────────────────────
+
+  on("prompt.submit", async ($, e, next) => {
+    if (!st.activo) return next(e);
+    // Un `!` que se tecleó y llegó como mensaje: el prompt no estaba en el modo
+    // `!`. No entra: el comando nunca va al modelo como texto (ver `bash.js`).
+    try {
+      const b = st.bash;
+      if (b && b.fase === "enter" && !e.isMeta && typeof e.text === "string" && [b.comando, `!${b.comando}`].includes(e.text.trim())) {
+        b.fase = "perdido";
+        b.acuse?.(false);
+        return { drop: "Mycelium no pudo poner el prompt en modo !: el comando no se envió." };
+      }
+    } catch {
+      // Sigue como siempre.
+    }
+    let texto = null;
+    try {
+      if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
+      // El pedido de un comando que corrió la pestaña: ya se ve como comando.
+      const reciente = st.comandoReciente;
+      if (e.command && reciente && reciente.nombre === e.command.name && Date.now() <= reciente.hasta) {
+        st.comandoReciente = null;
+        texto = "";
+      }
+      // El turno empieza antes de que `next(e)` resuelva: el texto se deja listo.
+      // Uno que la persona no escribió (el aviso de un subagente que terminó, por
+      // ejemplo) abre un turno sin mensaje del usuario: queda en "".
+      if (!e.turnId) st.mensajePendiente = e.isMeta ? "" : texto;
+    } catch {
+      texto = null;
+    }
+    const r = await next(e);
+    try {
+      if (r.drop !== undefined) {
+        st.mensajePendiente = null;
+      } else if (texto && e.turnId) {
+        // Escrito con un turno en curso: Claude lo lee dentro de ese turno.
+        emitir({ tipo: "mensaje_usuario", turno: e.turnId, texto });
+      }
+    } catch {
+      // Observar nunca cambia lo que entra.
+    }
+    return r;
+  });
+
+  on("turn.start", async ($, e, next) => {
+    try {
+      if (st.activo) {
+        if (e.agentId === undefined) {
+          st.turno = e.turnId;
+          st.ultimoTurno = e.turnId;
+          st.turnoInicio = Date.now();
+          // Sin `prompt.submit` antes (no debería pasar), el texto con que empieza el turno.
+          let texto = st.mensajePendiente !== null ? st.mensajePendiente : e.text || null;
+          // El turno que sigue a un `!` empieza con su salida: ya se ve como bloque.
+          if (esTextoBash(texto)) texto = null;
+          let adjuntos;
+          const envio = st.envio;
+          st.mensajePendiente = null;
+          st.envio = null;
+          if (envio && texto === envio.compuesto) {
+            // Lo mandó la pestaña: el globo lleva su texto y los adjuntos aparte.
+            texto = envio.texto;
+            adjuntos = envio.adjuntos;
+          }
+          if (texto) {
+            emitir({ tipo: "mensaje_usuario", turno: e.turnId, texto, ...(adjuntos?.length ? { adjuntos } : {}) });
+            if (!st.titulado) {
+              st.titulado = true;
+              const titulo = primeraLinea(texto.replace(/^@\S+\s*/gm, ""));
+              if (titulo) emitir({ tipo: "titulo", titulo: titulo.length > 60 ? `${titulo.slice(0, 59)}…` : titulo });
+            }
+          }
+          emitir({ tipo: "turno_inicio", turno: e.turnId });
+        } else {
+          await asegurarAgente($, e.agentId, e.text);
+        }
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("turn.step", async function* ($, e, next) {
+    if (!st.activo) {
+      return yield* next(e);
+    }
+    const agente = e.agentId;
+    let turno = turnoActual();
+    try {
+      if (agente !== undefined) {
+        await asegurarAgente($, agente);
+        turno = st.agentes.get(agente)?.turno ?? turno;
+      } else if (st.avisosPendientes.length > 0) {
+        // Un aviso agregado con `$.session.append` sale en el próximo pedido del
+        // bucle principal: este.
+        for (const aviso of st.avisosPendientes.splice(0)) emitir({ tipo: "aviso_visto", aviso });
+      }
+      emitir({ tipo: "pensando", turno, ...(agente ? { agente } : {}) });
+    } catch {
+      // Observar.
+    }
+
+    // Cada bloque de texto de la respuesta es un globo.
+    let bloqueAbierto = null;
+    let ultimoTipo = null;
+    const prefijo = `${agente ?? "s"}.${e.turnId}.${e.index}`;
+    const cerrarBloque = () => {
+      if (bloqueAbierto) {
+        emitir({ tipo: "texto", turno, bloque: bloqueAbierto, delta: "", fin: true, ...(agente ? { agente } : {}) });
+        bloqueAbierto = null;
+      }
+    };
+    cerrarBloque.agente = agente;
+    st.cierresTexto.add(cerrarBloque);
+
+    // Con el turno cortado el generador se cierra a mitad: el `finally` cierra el globo igual.
+    try {
+      // El modelo elegido en el panel vale para la conversación principal; los
+      // subagentes siguen con el suyo (el de su definición o el heredado).
+      const pedido = agente === undefined && st.modeloSesion ? { ...e, model: st.modeloSesion } : e;
+      for await (const pieza of next(pedido)) {
+        try {
+          if (pieza.kind === "text") {
+            const bloque = `${prefijo}.${pieza.index}`;
+            if (bloqueAbierto && bloqueAbierto !== bloque) cerrarBloque();
+            bloqueAbierto = bloque;
+            if (pieza.text) emitir({ tipo: "texto", turno, bloque, delta: pieza.text, ...(agente ? { agente } : {}) });
+          } else if (pieza.kind === "thinking") {
+            cerrarBloque();
+            if (ultimoTipo !== "thinking") emitir({ tipo: "pensando", turno, ...(agente ? { agente } : {}) });
+          } else if (pieza.kind === "tool" || pieza.kind === "stop") {
+            cerrarBloque();
+            // El modelo que de verdad contestó este paso (el alias ya resuelto).
+            if (pieza.kind === "stop" && agente === undefined && pieza.usage?.model) informarModelo(pieza.usage.model);
+          }
+          if (pieza.kind !== "input" && pieza.kind !== "engine") ultimoTipo = pieza.kind;
+        } catch {
+          // Observar.
+        }
+        yield pieza;
+      }
+    } finally {
+      try {
+        cerrarBloque();
+      } catch {
+        // Observar.
+      }
+      st.cierresTexto.delete(cerrarBloque);
+    }
+  });
+
+  on("turn.complete", async ($, e, next) => {
+    try {
+      if (st.activo) {
+        if (e.agentId === undefined) {
+          if (st.turno === e.turnId || st.turno === null) {
+            // Solo los globos de la conversación principal: un subagente en segundo
+            // plano puede seguir escribiendo después del fin del turno.
+            cerrarTextoPendiente(true);
+            const motivo = e.reason === "aborted" ? "interrumpido" : e.reason === "answer" ? "terminado" : "error";
+            emitir({ tipo: "turno_fin", turno: e.turnId, motivo, duracion_ms: e.durationMs });
+            st.turno = null;
+            const esperando = st.esperandoQuieta.splice(0);
+            for (const r of esperando) r(true);
+            void emitirConsumo($, true);
+            void emitirComandos($, false);
+          }
+        } else {
+          const ag = st.agentes.get(e.agentId);
+          if (ag) {
+            emitir({
+              tipo: "agente_fin",
+              agente: e.agentId,
+              ok: e.reason === "answer",
+              pasos: ag.pasos,
+              duracion_ms: Date.now() - ag.inicio,
+              ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
+            });
+          }
+        }
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // ── Herramientas ───────────────────────────────────────────────────────────
+
+  on("tool.call", async ($, e, next) => {
+    if (!st.activo || !e.tool_use_id) return next(e);
+    const herramienta = String(e.tool);
+    const id = e.tool_use_id;
+    let paso = null;
+    try {
+      paso = await prepararPaso($, e, herramienta);
+    } catch {
+      paso = null;
+    }
+
+    const r = await next(e);
+
+    try {
+      if (paso) await terminarPaso($, paso, r);
+    } catch {
+      // Observar.
+    } finally {
+      st.pasos.delete(id);
+      st.negados.delete(id);
+    }
+    return r;
+  });
+
+  // ── Permisos ───────────────────────────────────────────────────────────────
+
+  // El permiso se pide en `classic.PermissionRequest`: es el momento en que el
+  // motor mostraría el diálogo a la persona (después de las reglas, del modo y,
+  // en modo auto, del clasificador). Contestarlo ahí evita que la terminal
+  // oculta se quede esperando una tecla. `tool.check` no sirve: corre antes de
+  // que el modo decida, así que en modo auto le quitaría la decisión al
+  // clasificador.
+  on("classic.PermissionRequest", async ($, e, next) => {
+    if (!st.activo) return next(e);
+    const herramienta = String(e.tool_name);
+    // Una pregunta o un plan: los responde la persona en la terminal (espera_terminal).
+    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
+    const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
+    const { paso, exacto } = buscarPasoPendiente(herramienta, args, e.agent_id);
+    const ctx = { vault: st.vault, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
+    // El alcance del «siempre» lo decide el adaptador (conoce el vault): fuera de
+    // él no se ofrece, y lo ya permitido solo cubre lo que cae dentro.
+    const alcance = alcanceSiempre(herramienta, args, ctx);
+    if (alcance && st.permitidosSiempre.some((a) => cubre(a, alcance))) return { decision: { behavior: "allow" } };
+
+    const permiso = `perm-${paso?.id ?? `${Date.now()}`}`;
+    if (st.canal.caido()) {
+      // Sin Mycelium que conteste, la terminal oculta esperaría una tecla para siempre.
+      if (paso) st.negados.add(paso.id);
+      emitir({ tipo: "permiso_resuelto", permiso, decision: "negar", por: "terminal" });
+      return { decision: { behavior: "deny", message: "Mycelium no respondió el pedido de permiso: se negó por seguridad." } };
+    }
+
+    // Lo que se aprueba se muestra entero: un comando que no entra en la
+    // compuerta no se puede revisar, así que no se pide.
+    const resumen = resumenPedido(herramienta, args, st.relativa);
+    if ((herramienta === "Bash" || herramienta === "PowerShell") && typeof args.command === "string" && args.command.length > TOPE_PEDIDO) {
+      if (paso) st.negados.add(paso.id);
+      return {
+        decision: {
+          behavior: "deny",
+          message: `El comando tiene ${args.command.length} caracteres y el panel de Mycelium muestra hasta ${TOPE_PEDIDO} para aprobarlo: no se ejecutó. Pártelo en pasos más cortos o escríbelo en un archivo de script.`,
+        },
+      };
+    }
+
+    // La diferencia propuesta: la del paso si es el mismo pedido; si no, se
+    // calcula de esta entrada (nunca la de otro paso de la misma herramienta).
+    let diferencia = exacto ? paso?.propuesta : undefined;
+    if (!diferencia && HERRAMIENTAS_EDICION.has(herramienta)) diferencia = (await propuestaDe($, herramienta, args)) ?? undefined;
+    const ruta = describirRuta(herramienta, args, ctx);
+
+    emitir({
+      tipo: "permiso_pedido",
+      turno: paso?.turno ?? turnoActual(),
+      permiso,
+      ...(paso ? { paso: paso.id } : {}),
+      pedido: {
+        herramienta,
+        clase: clasePaso(herramienta),
+        resumen,
+        ...(diferencia ? { diferencia } : {}),
+        ...(HERRAMIENTAS_EDICION.has(herramienta) && !diferencia ? { sin_vista_previa: true } : {}),
+        ...(ruta ? { ruta: { texto: ruta.texto, en_vault: ruta.enVault, ...(ruta.avisos ? { avisos: ruta.avisos } : {}) } } : {}),
+        ...(alcance ? { siempre: { etiqueta: alcance.etiqueta } } : {}),
+        entrada: recortarEntradaPermiso(args),
+      },
+      ...(e.agent_id ? { agente: e.agent_id } : {}),
+    });
+
+    // La respuesta llega por una orden `responder_permiso`. El hook no puede
+    // esperar una promesa propia (su presupuesto es de 10 s de tiempo propio):
+    // espera con sus propios GET /ordenes cortos, que no cuentan (son llamadas a `$`).
+    let respuesta = null;
+    st.permisos.set(permiso, {
+      resolver: (valor) => {
+        if (respuesta === null) respuesta = valor;
+      },
+    });
+    const desde = Date.now();
+    while (respuesta === null) {
+      if (next.signal?.aborted) respuesta = { decision: "negar", por: "terminal", motivo: "Se cortó el turno." };
+      else if (Date.now() - desde > ESPERA_PERMISO_MS) respuesta = { decision: "negar", por: "terminal", motivo: "Nadie respondió el permiso a tiempo." };
+      else if (st.canal.caido()) respuesta = { decision: "negar", por: "terminal", motivo: "Se perdió el canal con Mycelium." };
+      else await esperarOrdenes($, st.canal, ESPERA_ORDENES_PERMISO_MS);
+    }
+    st.permisos.delete(permiso);
+
+    emitir({ tipo: "permiso_resuelto", permiso, decision: respuesta.decision, por: respuesta.por });
+    if (respuesta.decision === "permitir") {
+      // Un «siempre» sin alcance (la pestaña no debería mandarlo) vale como «una vez».
+      if (respuesta.siempre && alcance) st.permitidosSiempre.push(alcance);
+      return { decision: { behavior: "allow" } };
+    }
+    if (paso) st.negados.add(paso.id);
+    const mensaje = respuesta.por === "usuario"
+      ? respuesta.motivo ? `El usuario lo negó desde Mycelium: ${respuesta.motivo}` : "El usuario lo negó desde Mycelium."
+      : `No se ejecutó: ${respuesta.motivo ?? "nadie respondió el permiso"} (se niega por seguridad).`;
+    return { decision: { behavior: "deny", message: mensaje } };
+  }).catch(() => ({
+    // Si el adaptador falla esperando, la terminal oculta quedaría pidiendo una
+    // tecla: un pedido sin respuesta se niega.
+    decision: { behavior: "deny", message: "El panel de Mycelium falló al pedir el permiso." },
+  }));
+
+  // ── Subagentes ─────────────────────────────────────────────────────────────
+
+  on("agent.spawn", async ($, e, next) => {
+    try {
+      if (st.activo && e.tool_use_id) {
+        const encargo = st.encargos.find((x) => x.paso === e.tool_use_id);
+        if (encargo) encargo.encargo = e.prompt;
+        else st.encargos.push({ paso: e.tool_use_id, descripcion: e.description, tipo: e.subagentType, encargo: e.prompt, turno: turnoActual() });
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.SubagentStop", async ($, e, next) => {
+    try {
+      const ag = st.agentes.get(e.agent_id);
+      if (ag && e.agent_transcript_path) ag.transcripcion = e.agent_transcript_path;
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // ── Lo que pasa fuera de los hooks de herramientas ─────────────────────────
+
+  on("classic.Notification", async ($, e, next) => {
+    try {
+      // `idle_prompt` es «Claude espera tu mensaje»: eso la pestaña ya lo sabe. Y el
+      // aviso de permiso del diálogo que el panel ya está pidiendo no es una espera
+      // en la terminal (el TUI lo muestra igual, en paralelo al hook).
+      const tipo = e.notification_type;
+      const permisoDelPanel = tipo === "permission_prompt" && st.permisos.size > 0;
+      if (st.activo && tipo !== "idle_prompt" && !permisoDelPanel) {
+        emitir({ tipo: "espera_terminal", detalle: e.message });
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.Elicitation", async ($, e, next) => {
+    try {
+      if (st.activo) emitir({ tipo: "espera_terminal", detalle: e.message ?? "Un servidor MCP pide datos." });
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.PostModelSwitch", async ($, e, next) => {
+    try {
+      if (st.activo && !st.modeloSesion) informarModelo(e.to_model);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("classic.StopFailure", async ($, e, next) => {
+    try {
+      if (st.activo) {
+        emitir({ tipo: "error", mensaje: e.error_details || String(e.error), codigo: String(e.error) });
+        if (e.error === "rate_limit") void emitirConsumo($, true);
+      }
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("session.append", async ($, e, next) => {
+    // Los avisos del motor que la transcripción muestra: el de reintento trae el
+    // número de intento (es la única vía: en `turn.step` el reintento es opaco).
+    try {
+      if (st.activo && e.door === "notice") observarAviso(e.message);
+      if (st.activo && e.door === "command") observarBash(e.message);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  on("session.measure", async ($, e, next) => {
+    try {
+      if (st.activo) enviarConsumo({ context: e.context, rateLimits: e.rateLimits, cost: e.cost });
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // ── La interfaz de los otros mods (capacidad `mods`, ver `mods.js`) ─────────
+
+  // La franja sobre el prompt, ya armada: una fila por mod, en el orden de la
+  // cadena. `AbovePromptList` recibe las filas asentadas de todos los mods, así
+  // que no depende de quién va por fuera en la cadena de `AbovePrompt`. Se
+  // devuelve lo que da `next(e)` intacto: la terminal oculta se dibuja igual.
+  on("ui.render", { component: "AbovePromptList" }, async ($, e, next) => {
+    const r = await next(e);
+    try {
+      if (st.activo) modsBanda($, mods, e);
+    } catch {
+      // Observar.
+    }
+    return r;
+  });
+
+  // La fila de cada mod en la franja: solo para armar el botón que Mycelium
+  // pidió pulsar (`mods_pulsar`); sin pulsación, lo de `next(e)` intacto.
+  on("ui.render", { component: "AbovePrompt", plugin: "*" }, async ($, e, next) => {
+    const r = await next(e);
+    return st.activo ? modsArmar(mods, "banda", e, r) : r;
+  });
+
+  // Los paneles que abren los otros mods (`$.ui.open`): uno por `requestId`. Se
+  // captura lo que dibujó el mod y se devuelve, armado si hay una pulsación.
+  on("ui.render", { component: "Pane", plugin: "*" }, async ($, e, next) => {
+    const r = await next(e);
+    try {
+      if (st.activo) modsPanel($, mods, e, r);
+    } catch {
+      // Observar.
+    }
+    return st.activo ? modsArmar(mods, "panel", e, r) : r;
+  });
+
+  // Los clics en los botones de cualquier mod: el acuse de una pulsación
+  // (`mods_pulsar`). Sin una armada, `next(e)` intacto.
+  on("ui.press", { plugin: "*" }, async ($, e, next) => (st.activo ? modsPress($, mods, e, next) : next(e)));
+
+  // Un panel que se cierra deja de estar a la vista.
+  on("ui.close", async ($, e, next) => {
+    try {
+      if (st.activo) modsCerrado($, mods, e.id);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // El comando de un mod que corre: si abre un panel, es el que lo vuelve a abrir.
+  on("command.run", async ($, e, next) => {
+    try {
+      if (st.activo) modsComando(mods, e);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+};
+
+async function arrancar($, e) {
+  if (st.activo) return;
+  const url = await $.env.get("MYCELIUM_PANEL_URL");
+  const arranque = await $.env.get("MYCELIUM_PANEL_TOKEN");
+  const sesion = await $.env.get("MYCELIUM_PANEL_SESION");
+  const vault = await $.env.get("MYCELIUM_PANEL_VAULT");
+  if (!url || !arranque || !sesion) return;
+  // El token de arranque sale del entorno antes que nada: lo que Claude Code
+  // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
+  // se canjea por el de la sesión, que solo vive en este módulo; el de arranque
+  // deja de valer (ver `canal.js`). Sin canje, el mod no hace nada.
+  try {
+    await $.env.set("MYCELIUM_PANEL_TOKEN", undefined);
+  } catch {
+    // El canje lo invalida igual.
+  }
+  const token = await canjearToken($, url, arranque);
+  if (!token) return;
+
+  st.sesion = sesion;
+  st.relativa = crearRelativizador(vault || e.cwd);
+  st.vault = vault || "";
+  st.cwd = typeof e.cwd === "string" ? e.cwd : "";
+  st.canal = crearCanal($, { url, token, sesion }, (orden) => manejarOrden($, orden));
+  st.activo = true;
+
+  let version = VERSION_RESERVA;
+  try {
+    version = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)).version ?? version;
+  } catch {
+    // La de reserva.
+  }
+  let versionServicio;
+  try {
+    versionServicio = (await $.session.version()).version;
+  } catch {
+    versionServicio = undefined;
+  }
+  let modelo;
+  try {
+    modelo = await $.session.model();
+  } catch {
+    modelo = undefined;
+  }
+  try {
+    st.titulado = (await $.session.turns()) > 0;
+  } catch {
+    st.titulado = false;
+  }
+  // El plan nativo solo si la sesión tiene la herramienta (en 2.1.332, con la
+  // configuración del usuario, ni TodoWrite ni TaskCreate estaban).
+  let capacidades = CAPACIDADES;
+  try {
+    const herramientas = new Set((await $.tool.list()).map((t) => t.name));
+    if (!herramientas.has("TodoWrite") && !herramientas.has("TaskCreate")) capacidades = CAPACIDADES.filter((c) => c !== "tareas");
+  } catch {
+    // Sin la lista, se declara: el bloque queda vacío si nunca llega un plan.
+  }
+  // Pulsar los botones de otros mods: solo si Mycelium dio un atajo que pueda
+  // escribir para alguna de las acciones prestables (ver `mods.js`).
+  try {
+    modsAtajos(mods, await $.env.get("MYCELIUM_PANEL_ATAJOS"));
+  } catch {
+    // Sin atajos, no se declara.
+  }
+  if (modsPuedePulsar(mods)) capacidades = [...capacidades, "mods_pulsar"];
+
+  emitir({
+    tipo: "hola",
+    protocolo: PROTOCOLO_VERSION,
+    servicio: "claude-code",
+    version_servicio: versionServicio,
+    version_adaptador: version,
+    capacidades,
+    cwd: e.cwd,
+    ...(modelo ? { modelo: nombreModelo(modelo) } : {}),
+  });
+  if (modelo) informarModelo(modelo, true);
+  try {
+    modsPropio(mods, $.plugin.name);
+  } catch {
+    // El de reserva.
+  }
+  st.canal.arrancarOrdenes();
+  void emitirComandos($, true);
+  void emitirConsumo($, true);
+}
+
+/** Manda `modelo` si cambió (o siempre, con `forzar`). */
+function informarModelo(modelo, forzar = false) {
+  if (!modelo || (!forzar && modelo === st.modeloInformado)) return;
+  st.modeloInformado = modelo;
+  emitir({ tipo: "modelo", modelo: nombreModelo(modelo) });
+}
+
+function cerrarTextoPendiente(soloPrincipal = false) {
+  for (const cerrar of st.cierresTexto) {
+    if (soloPrincipal && cerrar.agente !== undefined) continue;
+    try {
+      cerrar();
+    } catch {
+      // Nada.
+    }
+    st.cierresTexto.delete(cerrar);
+  }
+}
+
+async function prepararPaso($, e, herramienta) {
+  const id = e.tool_use_id;
+  const agente = e.agentId;
+  let turno = turnoActual();
+  if (agente !== undefined) {
+    await asegurarAgente($, agente);
+    const ag = st.agentes.get(agente);
+    if (ag) {
+      ag.pasos++;
+      turno = ag.turno;
+    }
+  }
+  const args = argumentos(e);
+  const clase = clasePaso(herramienta);
+  const objeto = objetoPaso(herramienta, args, st.relativa);
+  const paso = { id, herramienta, clase, objeto, turno, agente, args, inicio: Date.now() };
+
+  // Una edición: el contenido de antes, para la diferencia (y la propuesta, para el permiso).
+  if (HERRAMIENTAS_EDICION.has(herramienta) && typeof args.file_path === "string") {
+    paso.ruta = args.file_path;
+    paso.viejo = await leerArchivo($, args.file_path);
+    let propuesto = null;
+    if (herramienta === "Write") propuesto = normalizarFinales(args.content ?? "");
+    else if (herramienta === "Edit") propuesto = aplicarEdicion(paso.viejo, [args]);
+    else if (Array.isArray(args.edits)) propuesto = aplicarEdicion(paso.viejo, args.edits);
+    if (propuesto !== null && paso.viejo !== undefined) {
+      paso.propuesta = diferenciaDeTextos(st.relativa(args.file_path), paso.viejo, propuesto);
+    }
+  }
+  if (HERRAMIENTAS_AGENTE.has(herramienta)) {
+    st.encargos.push({ paso: id, descripcion: args.description, tipo: args.subagent_type, encargo: args.prompt, turno });
+  }
+  st.pasos.set(id, paso);
+
+  emitir({
+    tipo: "paso_inicio",
+    turno,
+    paso: id,
+    herramienta,
+    clase,
+    ...(objeto !== undefined ? { objeto } : {}),
+    entrada: recortarEntrada(args),
+    ...(agente ? { agente } : {}),
+  });
+
+  if (herramienta === "TodoWrite") {
+    emitir({ tipo: "plan", turno, items: planDeTodoWrite(args.todos) });
+  }
+  if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) {
+    emitir({
+      tipo: "espera_terminal",
+      detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta.",
+    });
+  }
+  return paso;
+}
+
+async function terminarPaso($, paso, r) {
+  const negado = typeof r?.deny === "string" || st.negados.has(paso.id);
+  const ok = !negado && !r?.isError;
+  let diferencia;
+  if (ok && paso.ruta && paso.viejo !== undefined) {
+    const nuevo = await leerArchivo($, paso.ruta);
+    if (nuevo !== undefined && nuevo !== null) {
+      diferencia = diferenciaDeTextos(st.relativa(paso.ruta), paso.viejo, nuevo) ?? undefined;
+    }
+  }
+  if (ok && (paso.herramienta === "TaskCreate" || paso.herramienta === "TaskUpdate")) {
+    actualizarTareas(paso, r);
+  }
+  emitir({
+    tipo: "paso_fin",
+    turno: paso.turno,
+    paso: paso.id,
+    ok,
+    resumen: negado ? "negado" : resumenResultado(paso.herramienta, r, diferencia),
+    salida: salidaRecortada(r),
+    ...(diferencia ? { diferencia } : {}),
+    ...(negado ? { negado: true } : {}),
+    ...(paso.agente ? { agente: paso.agente } : {}),
+  });
+  programarConsumo($);
+}
+
+/** El plan de las herramientas TaskCreate/TaskUpdate, armado como el de TodoWrite. */
+function actualizarTareas(paso, r) {
+  const res = r?.result && typeof r.result === "object" ? r.result : {};
+  if (paso.herramienta === "TaskCreate") {
+    const tid = String(res.task?.id ?? res.id ?? res.taskId ?? st.tareas.size + 1);
+    st.tareas.set(tid, { content: paso.args.subject, status: "pending", activeForm: paso.args.activeForm });
+  } else {
+    const tid = String(paso.args.taskId ?? paso.args.id ?? "");
+    const t = st.tareas.get(tid);
+    if (!t) return;
+    if (paso.args.status === "deleted") st.tareas.delete(tid);
+    else {
+      if (paso.args.status) t.status = paso.args.status;
+      if (paso.args.subject) t.content = paso.args.subject;
+      if (paso.args.activeForm) t.activeForm = paso.args.activeForm;
+    }
+  }
+  emitir({ tipo: "plan", turno: paso.turno, items: planDeTodoWrite([...st.tareas.values()]) });
+}
+
+/**
+ * El paso en curso al que corresponde un pedido de permiso. `PermissionRequest`
+ * no trae el id de la llamada: se busca por herramienta, subagente y entrada.
+ * `exacto` dice si la entrada coincide: si no, el paso sirve para ubicar el
+ * pedido en el rastro, pero su diferencia no es la de este pedido.
+ */
+function buscarPasoPendiente(herramienta, args, agente) {
+  let firma;
+  try {
+    firma = JSON.stringify(args);
+  } catch {
+    firma = undefined;
+  }
+  let candidato;
+  for (const paso of st.pasos.values()) {
+    if (paso.herramienta !== herramienta || paso.agente !== (agente || undefined)) continue;
+    let igual = false;
+    try {
+      igual = firma !== undefined && JSON.stringify(paso.args) === firma;
+    } catch {
+      igual = false;
+    }
+    if (igual) return { paso, exacto: true };
+    candidato = paso;
+  }
+  return { paso: candidato, exacto: false };
+}
+
+/** La diferencia que dejaría una edición con esta entrada, leyendo el archivo ahora (`null` si no se puede saber). */
+async function propuestaDe($, herramienta, args) {
+  try {
+    if (typeof args.file_path !== "string") return null;
+    const viejo = await leerArchivo($, args.file_path);
+    if (viejo === undefined) return null;
+    let propuesto = null;
+    if (herramienta === "Write") propuesto = normalizarFinales(args.content ?? "");
+    else if (herramienta === "Edit") propuesto = aplicarEdicion(viejo, [args]);
+    else if (Array.isArray(args.edits)) propuesto = aplicarEdicion(viejo, args.edits);
+    if (propuesto === null) return null;
+    return diferenciaDeTextos(st.relativa(args.file_path), viejo, propuesto);
+  } catch {
+    return null;
+  }
+}
+
+async function leerArchivo($, ruta) {
+  try {
+    if (!(await $.fs.exists(ruta))) return null;
+    const { size } = await $.fs.stat(ruta);
+    if (typeof size === "number" && size > TOPE_ARCHIVO) return undefined;
+    return await $.fs.read(ruta);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Anuncia un subagente la primera vez que aparece (su turno, un paso o un pedido). */
+function asegurarAgente($, agentId, textoInicio) {
+  if (st.agentes.has(agentId)) return Promise.resolve();
+  let alta = st.altasAgente.get(agentId);
+  if (alta) return alta;
+  alta = (async () => {
+    let info;
+    try {
+      info = (await $.agent.list()).find((a) => a.id === agentId);
+    } catch {
+      info = undefined;
+    }
+    // Su llamada a Agent/Task: por el encargo exacto, por la descripción, o la más vieja.
+    let idx = textoInicio ? st.encargos.findIndex((x) => x.encargo === textoInicio) : -1;
+    if (idx < 0 && info) idx = st.encargos.findIndex((x) => x.descripcion === info.description);
+    if (idx < 0 && st.encargos.length > 0) idx = 0;
+    const encargo = idx >= 0 ? st.encargos.splice(idx, 1)[0] : undefined;
+    const turno = encargo?.turno ?? turnoActual();
+    let transcripcion;
+    try {
+      const { transcriptPath } = await $.session.info();
+      if (transcriptPath) transcripcion = transcriptPath.replace(/\.jsonl$/, "") + `/subagents/agent-${agentId}.jsonl`;
+    } catch {
+      transcripcion = undefined;
+    }
+    st.agentes.set(agentId, { turno, inicio: info?.startTime ?? Date.now(), pasos: 0, transcripcion });
+    const texto = encargo?.encargo ?? textoInicio;
+    emitir({
+      tipo: "agente_inicio",
+      agente: agentId,
+      ...(encargo?.paso ? { padre_paso: encargo.paso } : {}),
+      tipo_agente: info?.type ?? encargo?.tipo ?? "general-purpose",
+      tarea: info?.description ?? encargo?.descripcion ?? "",
+      ...(texto ? { encargo: texto.length > TOPE_ENCARGO ? `${texto.slice(0, TOPE_ENCARGO)}…` : texto } : {}),
+      ...(transcripcion ? { transcripcion } : {}),
+    });
+  })();
+  st.altasAgente.set(agentId, alta);
+  return alta;
+}
+
+function observarAviso(mensaje) {
+  const nombre = mensaje?.name ?? mensaje?.subtype;
+  if (nombre !== "api_error") return;
+  const m = mensaje;
+  const intento = m.retryAttempt ?? m.attempt;
+  if (typeof intento !== "number") return;
+  const espera = m.retryInMs;
+  emitir({
+    tipo: "reintento",
+    intento,
+    ...(typeof m.maxRetries === "number" ? { maximo: m.maxRetries } : {}),
+    ...(typeof espera === "number" ? { a_las: Date.now() + espera } : {}),
+    ...(m.error?.message ? { motivo: String(m.error.message) } : {}),
+  });
+}
+
+function enviarConsumo(u) {
+  st.consumoUltimo = Date.now();
+  const limites = (u.rateLimits ?? []).map((l) => ({
+    ventana: VENTANAS[l.kind] ?? l.kind,
+    usado: l.percentUsed,
+    ...(l.resetsAt ? { reinicia: l.resetsAt } : {}),
+  }));
+  const consumo = {
+    ...(typeof u.context?.percent === "number" ? { contexto: u.context.percent } : {}),
+    ...(typeof u.context?.tokens === "number" ? { tokens: u.context.tokens } : {}),
+    ...(typeof u.cost?.usd === "number" ? { costo_usd: u.cost.usd } : {}),
+    limites,
+  };
+  // La misma lectura dos veces seguidas (session.measure y el fin del turno) no se repite.
+  const clave = JSON.stringify(consumo);
+  if (clave !== st.consumoClave) {
+    st.consumoClave = clave;
+    emitir({ tipo: "consumo", consumo });
+  }
+  for (const l of limites) {
+    const claveLimite = `${l.ventana}|${l.reinicia ?? ""}`;
+    if (l.usado >= 100 && !st.limitesAvisados.has(claveLimite)) {
+      st.limitesAvisados.add(claveLimite);
+      emitir({ tipo: "limite_alcanzado", ventana: l.ventana, ...(l.reinicia ? { vuelve: l.reinicia } : {}) });
+    }
+  }
+}
+
+async function emitirConsumo($, forzar) {
+  if (!st.activo) return;
+  if (!forzar && Date.now() - st.consumoUltimo < INTERVALO_CONSUMO_MS) return programarConsumo($);
+  try {
+    enviarConsumo(await $.session.usage());
+  } catch {
+    // Sin lectura no se inventa nada.
+  }
+}
+
+function programarConsumo($) {
+  if (st.consumoProgramado) return;
+  st.consumoProgramado = true;
+  const falta = Math.max(0, INTERVALO_CONSUMO_MS - (Date.now() - st.consumoUltimo));
+  $.clock.after(falta, () => {
+    st.consumoProgramado = false;
+    void emitirConsumo($, true);
+  });
+}
+
+async function emitirComandos($, forzar) {
+  if (!st.activo) return;
+  try {
+    const lista = await $.command.list();
+    modsComandos(mods, lista);
+    st.comandosNombres = new Set(lista.map((c) => c.name));
+    const comandos = lista.map((c) => ({
+      nombre: c.name,
+      ...(c.description ? { descripcion: c.description } : {}),
+      // `user` son los archivos propios del usuario o del proyecto: en un vault de
+      // Mycelium, sus skills. `plugin` y `mcp` (los prompts de un servidor MCP) van
+      // como plugin. El motor no distingue skill de comando propio.
+      origen: c.source === "builtin" ? "servicio" : c.source === "user" ? "skill" : "plugin",
+      ...(c.plugin ? { mod: c.plugin } : {}),
+    }));
+    const clave = JSON.stringify(comandos);
+    if (!forzar && clave === st.comandosClave) return;
+    st.comandosClave = clave;
+    emitir({ tipo: "comandos", comandos });
+  } catch {
+    // Sin lista, no se manda.
+  }
+}
+
+/**
+ * El aviso como le llega al modelo: un recordatorio del plugin pegado al
+ * resultado de una herramienta. Tal cual, el modelo lo tomó por una instrucción
+ * inyectada en el archivo que leía y lo ignoró (prueba del 2026-11-28): por eso
+ * dice de quién es.
+ */
+function textoAviso(texto) {
+  return [
+    "Mensaje del usuario, escrito en el panel de Claude de Mycelium mientras trabajas.",
+    "No viene de un archivo ni de una herramienta: lo escribió la persona con la que conversas.",
+    "Tenlo en cuenta sin abandonar la tarea en curso:",
+    "",
+    String(texto ?? ""),
+  ].join("\n");
+}
+
+function textoConAdjuntos(texto, adjuntos) {
+  if (!Array.isArray(adjuntos) || adjuntos.length === 0) return texto;
+  const menciones = adjuntos.map((a) => `@${String(a).replace(/\\/g, "/")}`).join(" ");
+  return texto ? `${texto}\n\n${menciones}` : menciones;
+}
+
+function esperarQuieta($) {
+  if (st.turno === null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let hecho = false;
+    const fin = (v) => {
+      if (hecho) return;
+      hecho = true;
+      resolve(v);
+    };
+    st.esperandoQuieta.push(fin);
+    $.clock.after(ESPERA_QUIETA_MS, () => fin(st.turno === null));
+  });
+}
+
+async function enviar($, orden) {
+  const adjuntos = Array.isArray(orden.adjuntos) && orden.adjuntos.length ? orden.adjuntos : undefined;
+  // Un comando escrito a mano (`/context`, `/progreso tablero`) no va como
+  // mensaje: `$.prompt.submit` no acepta comandos y el texto le llegaría al
+  // modelo tal cual. Se corre con `$.command.run`, como desde el autocompletado.
+  const escrito = comandoEscrito(orden.texto ?? "");
+  if (escrito) {
+    const argumentos = textoConAdjuntos(escrito.argumentos ?? "", adjuntos);
+    return correrComando($, { id: orden.id, nombre: escrito.nombre, argumentos });
+  }
+  const compuesto = textoConAdjuntos(orden.texto ?? "", adjuntos);
+  st.envio = { compuesto, texto: orden.texto ?? "", adjuntos };
+  let r;
+  try {
+    r = await $.prompt.submit({ text: compuesto, asUser: true });
+  } catch (err) {
+    st.envio = null;
+    return { ok: false, error: errorDeEnvio(compuesto, err) };
+  }
+  if (r.drop !== undefined) {
+    st.envio = null;
+    return { ok: false, error: r.drop };
+  }
+  return { ok: true };
+}
+
+/** Lo que dice la persona cuando `$.prompt.submit` falla. */
+function errorDeEnvio(texto, err) {
+  // El motor toma como comando todo texto que empieza con «/» y no lo acepta
+  // como mensaje (una ruta como `/tmp/x.md`, un comando mal escrito).
+  if (/^\s*\//.test(texto)) return "Claude Code toma como comando todo mensaje que empieza con «/». Si es una ruta, escríbela después de alguna palabra.";
+  return String(err?.message ?? err);
+}
+
+/** Si `nombre` es un comando de la sesión: `true`, `false`, o `null` si no se pudo leer la lista. */
+async function existeComando($, nombre) {
+  if (!st.comandosNombres?.has(nombre)) {
+    // La lista cambia (un skill nuevo, un mod que se cargó): se vuelve a leer.
+    try {
+      st.comandosNombres = new Set((await $.command.list()).map((c) => c.name));
+    } catch {
+      return null;
+    }
+  }
+  return st.comandosNombres.has(nombre);
+}
+
+/**
+ * Corre un comando `/` (orden `comando`, o un `enviar` cuyo texto es un
+ * comando). En la conversación se ve con `comando_inicio` y `comando_fin` (su
+ * salida), salvo con `silencioso` (volver a abrir el panel de un mod). Un
+ * comando que abre un turno (un skill, `/compact`) se ve además con sus eventos
+ * de siempre.
+ */
+async function correrComando($, orden) {
+  const nombre = String(orden.nombre ?? "").replace(/^\//, "").trim();
+  const argumentos = typeof orden.argumentos === "string" && orden.argumentos.trim() ? orden.argumentos.trim() : undefined;
+  if (!nombre) return { ok: false, error: "Falta el nombre del comando." };
+  // `/model` guarda el modelo como predeterminado del usuario para todas las
+  // sesiones y, a mitad de una conversación, abre un diálogo de confirmación
+  // en la terminal oculta. El panel cambia el modelo con la orden `modelo`.
+  if (nombre === "model") return { ok: false, error: "Para cambiar el modelo usa el selector de modelo de la pestaña: /model cambia el predeterminado de todas tus sesiones." };
+  const existe = await existeComando($, nombre);
+  if (existe === false) return { ok: false, error: `No existe el comando /${nombre}.` };
+  // Si es el de un mod y abre un panel, es el que lo vuelve a abrir (el
+  // `command.run` de un comando que corre este mod no pasa por sus hooks).
+  modsComando(mods, { command: nombre, args: argumentos });
+  const id = `cmd:${orden.id ?? Date.now()}`;
+  const visible = orden.silencioso !== true;
+  if (visible) emitir({ tipo: "comando_inicio", comando: id, nombre, ...(argumentos ? { argumentos } : {}), ...(orden.id ? { orden: orden.id } : {}) });
+  const corriendo = { id, nombre, terminado: false };
+  st.comandoCorriendo = corriendo;
+  if (visible) st.comandoReciente = { nombre, hasta: Date.now() + VIGENCIA_COMANDO_MS };
+  $.clock.after(ESPERA_COMANDO_MS, () => {
+    if (corriendo.terminado || st.turno !== null || !visible || COMANDOS_LENTOS.has(nombre)) return;
+    emitir({ tipo: "espera_terminal", detalle: `El comando /${nombre} espera una respuesta en la terminal. Ábrela con «Ver la terminal», respóndelo y vuelve: la sesión sigue aquí.` });
+  });
+  let r;
+  let error;
+  try {
+    r = await $.command.run({ command: nombre, ...(argumentos ? { args: argumentos } : {}) });
+  } catch (err) {
+    error = String(err?.message ?? err) || `No se pudo correr /${nombre}.`;
+  }
+  corriendo.terminado = true;
+  if (st.comandoCorriendo === corriendo) st.comandoCorriendo = null;
+  // Sin texto (un comando que dibuja en la terminal, como `/context`), lo que le
+  // deja al modelo es lo mismo dicho en Markdown: es lo que se muestra.
+  const salida = salidaComando(r?.text) ?? salidaComando(Array.isArray(r?.context) ? r.context.join("\n\n") : undefined);
+  if (!error && typeof r?.exitCode === "number" && r.exitCode !== 0) error = salida ?? `/${nombre} terminó con el código ${r.exitCode}.`;
+  if (visible) {
+    emitir({
+      tipo: "comando_fin",
+      comando: id,
+      ok: !error,
+      ...(salida ? { salida } : {}),
+      ...(error ? { error } : {}),
+    });
+  }
+  return error ? { ok: false, error } : { ok: true };
+}
+
+/** Corta el turno en curso; los permisos que esperaban se niegan (cortar es no permitir). */
+async function cortarTurno($) {
+  for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "usuario", motivo: "Interrumpió el turno." });
+  if (st.turno !== null) await $.turn.abort({ turnId: st.turno });
+}
+
+async function manejarOrden($, orden) {
+  switch (orden?.orden) {
+    case "enviar":
+      if (st.turno !== null) return { ok: false, error: "Claude está trabajando: la sesión no está quieta." };
+      if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
+      return enviar($, orden);
+    case "interrumpir":
+      await cortarTurno($);
+      return { ok: true };
+    case "enviar_ahora": {
+      await cortarTurno($);
+      const quieta = await esperarQuieta($);
+      if (!quieta) return { ok: false, error: "La sesión no quedó quieta tras cortar el turno." };
+      return enviar($, orden);
+    }
+    case "avisar": {
+      const r = await $.session.append({ message: { type: "user", content: [{ type: "text", text: textoAviso(orden.texto) }] } });
+      if (r.deny !== undefined) return { ok: false, error: r.deny };
+      st.avisosPendientes.push(orden.aviso);
+      return { ok: true };
+    }
+    case "responder_permiso": {
+      const p = st.permisos.get(orden.permiso);
+      if (!p) return { ok: false, error: "Ese permiso ya no está pendiente." };
+      p.resolver({ decision: orden.decision === "permitir" ? "permitir" : "negar", por: "usuario", siempre: orden.siempre, motivo: orden.motivo });
+      return { ok: true };
+    }
+    case "modelo": {
+      const modelo = typeof orden.modelo === "string" ? orden.modelo.trim() : "";
+      if (!modelo) return { ok: false, error: "Falta el modelo." };
+      st.modeloSesion = modelo;
+      informarModelo(modelo, true);
+      return { ok: true };
+    }
+    case "comando":
+      if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
+      return correrComando($, orden);
+    case "pedir_comandos":
+      await emitirComandos($, true);
+      return { ok: true };
+    case "pedir_consumo":
+      await emitirConsumo($, true);
+      return { ok: true };
+    case "mods_suscribir":
+      modsSuscribir($, mods, orden.activo === true);
+      return { ok: true };
+    case "mods_pulsar":
+      return modsPulsar($, mods, orden);
+    case "mods_pulsar_cancelar":
+      return modsPulsarCancelar($, mods, orden);
+    case "bash":
+      return correrBash($, orden);
+    default:
+      return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
+  }
+}
+
+// ── El modo `!` (orden `bash`, capacidad `bash`; ver `bash.js`) ─────────────
+
+/**
+ * Un `<bash-input>` o un `<bash-stdout>` en la transcripción: el `!` se ve en la
+ * conversación como un comando (`comando_inicio` con `clase: "bash"`) y su
+ * salida como la de un comando. Vale para el que tecleó la pestaña y para uno
+ * escrito en la terminal cruda.
+ */
+function observarBash(mensaje) {
+  const b = leerBash(textoDeMensaje(mensaje));
+  if (!b) return;
+  if (b.entrada !== undefined) {
+    const propio = st.bash && st.bash.fase === "enter" && st.bash.comando === b.entrada.trim() ? st.bash : null;
+    const id = `bash:${propio ? propio.id : Date.now()}`;
+    st.bashCorriendo = { id };
+    emitir({ tipo: "comando_inicio", comando: id, nombre: b.entrada, clase: "bash", ...(propio ? { orden: propio.id } : {}) });
+    if (propio) {
+      propio.fase = "corriendo";
+      propio.acuse?.(true);
+    }
+    return;
+  }
+  const corriendo = st.bashCorriendo;
+  if (!corriendo) return;
+  st.bashCorriendo = null;
+  const salida = salidaComando(salidaBash(b));
+  emitir({ tipo: "comando_fin", comando: corriendo.id, ok: true, ...(salida ? { salida } : {}) });
+}
+
+/**
+ * Avisa a Rust qué teclear (`bash_teclas`) y espera a que la terminal lo procese.
+ * Con un permiso pendiente no se teclea (una tecla podría contestarlo): se corta.
+ */
+async function teclearBash($, b, paso) {
+  if (st.permisos.size > 0) throw new Error(PERMISO_EN_MEDIO);
+  emitir({ tipo: "bash_teclas", bash: b.id, paso });
+  await st.canal.vaciar(1500);
+  await $.clock.sleep(ESPERA_TECLA_BASH_MS);
+}
+
+/** Deja el prompt vacío y fuera del modo `!` (tras un intento que no llegó a correr). */
+async function limpiarBash($, b) {
+  try {
+    await $.prompt.fill({ text: "", mode: "replace" });
+    await teclearBash($, b, "salir");
+  } catch {
+    // Lo que se pudo.
+  }
+}
+
+const PERMISO_EN_MEDIO = "Llegó un pedido de permiso mientras se tecleaba el comando: no se corrió.";
+
+/** Por qué no se puede empezar un `!` ahora, o `null`. */
+function bashNoPuede(comando) {
+  const invalido = bashInvalido(comando);
+  if (invalido) return invalido;
+  if (st.turno !== null) return "Claude está trabajando: el modo ! se usa con la sesión quieta.";
+  if (st.comandoCorriendo) return `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.`;
+  if (st.permisos.size > 0) return "Hay un permiso pendiente: respóndelo antes de correr un comando con !.";
+  if (st.bash || st.bashCorriendo) return "Ya hay un comando con ! corriendo: espera a que termine.";
+  if (mods.pulsar) return "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento.";
+  const ajeno = modsFocoAjeno(mods);
+  if (ajeno) return `El panel de ${ajeno} tiene el teclado en la terminal: ciérralo o sal de él con Esc en la terminal cruda.`;
+  return null;
+}
+
+/** La orden `bash { id, comando }`: teclea `!comando` en el prompt oculto. */
+async function correrBash($, orden) {
+  const comando = typeof orden?.comando === "string" ? orden.comando.trim() : "";
+  const id = String(orden?.id ?? Date.now());
+  const noPuede = bashNoPuede(comando);
+  if (noPuede) {
+    // Rust olvida la orden también cuando no llega a empezar.
+    emitir({ tipo: "bash_teclas", bash: id, paso: "fin" });
+    return { ok: false, error: noPuede };
+  }
+
+  const b = { id, comando, fase: "preparando", acuse: null };
+  st.bash = b;
+  try {
+    // 1. El prompt vacío: `fill` dice si hay un diálogo con el teclado.
+    const f = await $.prompt.fill({ text: "", mode: "replace" });
+    if (!f?.isFilled) {
+      return {
+        ok: false,
+        error:
+          f?.refusal === "dialog"
+            ? "Claude Code tiene un diálogo abierto: respóndelo en la terminal cruda y vuelve a intentarlo."
+            : "No se pudo usar el prompt de Claude Code.",
+      };
+    }
+    // 2 y 3. Fuera del modo `!` si quedó puesto, y adentro de nuevo con `!`.
+    let enModo = false;
+    for (let intento = 0; intento < 2 && !enModo; intento++) {
+      await teclearBash($, b, "salir");
+      await teclearBash($, b, "modo");
+      enModo = (await $.prompt.read()).text === "";
+      if (!enModo) await $.prompt.fill({ text: "", mode: "replace" });
+    }
+    if (!enModo) {
+      await limpiarBash($, b);
+      return { ok: false, error: "El prompt de Claude Code no entró en modo !: vuelve a intentarlo." };
+    }
+    // 4. El comando, y Enter solo si el prompt dice exactamente eso.
+    await teclearBash($, b, "texto");
+    let escrito = false;
+    for (let t = 0; t < ESPERA_TEXTO_BASH_MS && !escrito; t += 100) {
+      escrito = (await $.prompt.read()).text === comando;
+      if (!escrito) await $.clock.sleep(100);
+    }
+    if (!escrito) {
+      await limpiarBash($, b);
+      return { ok: false, error: "El comando no quedó escrito tal cual en el prompt de Claude Code: no se corrió." };
+    }
+    // 5. Enter y el acuse (`<bash-input>`), o el descarte si llegó como mensaje.
+    const acuse = new Promise((resolver) => {
+      b.acuse = resolver;
+      $.clock.after(ESPERA_ACUSE_BASH_MS, () => resolver(null));
+    });
+    b.fase = "enter";
+    await teclearBash($, b, "enter");
+    const r = await acuse;
+    if (r === true) return { ok: true };
+    if (b.fase === "enter") await limpiarBash($, b);
+    return {
+      ok: false,
+      error:
+        r === false
+          ? "El prompt de Claude Code no estaba en modo !: el comando no se corrió ni se envió a Claude."
+          : "El comando no llegó a correr: mira la terminal cruda.",
+    };
+  } catch (err) {
+    await limpiarBash($, b);
+    if (err?.message === PERMISO_EN_MEDIO) return { ok: false, error: PERMISO_EN_MEDIO };
+    return { ok: false, error: `No se pudo correr el comando: ${String(err?.message ?? err).slice(0, 200)}` };
+  } finally {
+    b.acuse = null;
+    if (st.bash === b) st.bash = null;
+    // Rust olvida el comando que tenía para esta orden.
+    emitir({ tipo: "bash_teclas", bash: b.id, paso: "fin" });
+  }
+}

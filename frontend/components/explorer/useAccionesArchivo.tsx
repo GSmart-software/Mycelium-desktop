@@ -31,6 +31,9 @@ import {
   Pencil,
   Trash2,
   Upload,
+  AtSign,
+  Pin,
+  PinOff,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -55,6 +58,8 @@ import { enlaceANota } from "@/lib/menuNota";
 import { abrirConSistema, tabIdDeArchivo, type OtroArchivo } from "@/lib/otrosArchivos";
 import { avisar, avisarFallo, avisarSiFallo } from "@/stores/avisosStore";
 import { useImportStore } from "@/stores/importStore";
+import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { sesionParaMenu, useTablero } from "@/stores/tableroStore";
 import { useTabsStore } from "@/stores/tabsStore";
 import { useVaultSessionStore } from "@/stores/vaultSessionStore";
 import { useVaultStore, type TreeCarpeta, type TreeNota } from "@/stores/vaultStore";
@@ -329,6 +334,30 @@ export function useAccionesArchivo() {
     ];
   }
 
+  /**
+   * El grupo del panel de Claude (`FUN-XL-06`, spec § 5.5): bajo «Claude ·
+   * <sesión>» —la pestaña de Claude enfocada o la última usada—, fijar o
+   * desfijar en su tablero y mencionar en su mensaje. Sin pestaña de Claude, nada.
+   */
+  function grupoClaude(ruta: string): MenuItem[] {
+    const sesion = sesionParaMenu();
+    if (!sesion) return [];
+    const titulo = usePanelClaude.getState().sesiones[sesion]?.titulo ?? "Nueva sesión";
+    const fijada = useTablero.getState().estaFijada(sesion, ruta);
+    return [
+      { label: `Claude · ${titulo}`, encabezado: true, separadorAntes: true },
+      fijada
+        ? { label: "Desfijar del tablero", icono: ico(PinOff), onClick: () => useTablero.getState().desfijarNota(sesion, ruta) }
+        : { label: "Fijar en el tablero", icono: ico(Pin), onClick: () => useTablero.getState().fijarNota(sesion, ruta) },
+      {
+        label: "Mencionar en el mensaje",
+        icono: ico(AtSign),
+        title: "La deja adjunta en el mensaje que estás escribiendo a Claude",
+        onClick: () => usePanelClaude.getState().adjuntar(sesion, ruta),
+      },
+    ];
+  }
+
   function notaMenu(nota: TreeNota): MenuItem[] {
     // Grupos (`FUN-S-28`, `FUN-S-32`): abrir · organizar · copiar y exportar ·
     // mostrar · eliminar.
@@ -371,6 +400,7 @@ export function useAccionesArchivo() {
         icono: ico(FileOutput),
         onClick: () => exportNotePdfActive(nota.id, nota.titulo),
       },
+      ...grupoClaude(nota.id),
       ...(rutaVault
         ? [
             {
@@ -439,6 +469,7 @@ export function useAccionesArchivo() {
         title: "Descargar el archivo tal cual, fuera del vault",
         onClick: () => void guardarCopiaOtro(vault, otro).catch(fallo("guardar una copia de")),
       },
+      ...grupoClaude(otro.ruta),
       {
         label: "Mostrar en el explorador",
         icono: ico(FolderOpen),
