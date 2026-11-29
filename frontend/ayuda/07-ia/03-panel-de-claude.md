@@ -63,7 +63,17 @@ ver la diferencia. Encima del campo de escribir, la **línea de actividad** dice
 ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
 
 - **Permisos**: cuando Claude pide permiso, aparece una compuerta ámbar con **Permitir** y
-  **Negar**. Nada se aprueba solo.
+  **Negar**. Nada se aprueba solo. La compuerta muestra entero lo que apruebas: la **ruta** del
+  archivo (relativa si está en el vault; completa, con el aviso «Fuera del vault», si no), un
+  aviso si es un archivo de configuración (`.claude/`, `.git/`, `.mcp.json`, `CLAUDE.md`,
+  `AGENTS.md`, `.mycelium/`), el comando completo con sus opciones y los datos que recibe una
+  herramienta de un servidor MCP. Si no se puede armar la vista previa de un cambio, lo dice.
+  - **Permitir… en esta sesión** aparece solo cuando se puede acotar, y su texto dice qué cubre:
+    las ediciones **dentro del vault** (nunca los archivos de configuración), un **sitio web**,
+    la lectura de **una carpeta** del vault, o **ese mismo comando** con las mismas opciones.
+    Lo demás —lo de fuera del vault, las herramientas MCP— se pregunta cada vez.
+  - **Alt+P** permite y **Alt+N** niega la compuerta que tiene el foco o que está a la vista. Si
+    no se ve ninguna, la primera tecla te lleva a ella sin responder.
 - **Interrumpir**: el botón redondo del campo, o **Esc**.
 - **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno.
 - **Comandos**: escribe `/` para ver la lista, o escribe el comando entero (`/context`,

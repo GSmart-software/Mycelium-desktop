@@ -6,7 +6,8 @@
  * `MenuCambios`.
  *
  * Teclado con el foco dentro (§ 8): Esc interrumpe (o vuelve de un subagente);
- * Alt+P / Alt+N permiten o niegan el primer permiso pendiente; Ctrl+Shift+T
+ * Alt+P / Alt+N permiten o niegan el permiso de la compuerta enfocada o a la
+ * vista (si no se ve ninguna, llevan a la primera sin responder); Ctrl+Shift+T
  * abre o cierra Tareas; Ctrl+L va al compositor. Un permiso nuevo se anuncia
  * en una región `assertive` sin mover el foco.
  *
@@ -98,7 +99,10 @@ export default function Conversacion({
       onNuevaSesion,
       onRetomar,
       onReintentar: ultimoMensaje ? () => void st().enviarTexto(sesion, ultimoMensaje.texto, ultimoMensaje.adjuntos) : undefined,
-      onEnviarAviso: (texto: string) => void st().enviarTexto(sesion, texto),
+      // Un aviso se manda como mensaje, nunca como comando: si empieza con `!` o
+      // `/` entraría en el modo `!` o correría un comando.
+      onEnviarAviso: (texto: string) =>
+        void st().enviarTexto(sesion, /^\s*[!/]/.test(texto) ? `Te dejé este aviso y no llegaste a verlo: ${texto.trim()}` : texto),
     }),
     [abrir, onAbrirAgente, responderPermiso, onTerminalCruda, onNuevaSesion, onRetomar, ultimoMensaje, sesion, st],
   );
@@ -142,7 +146,16 @@ export default function Conversacion({
     }
     if (e.altKey && !e.ctrlKey && (k === "p" || k === "n") && pendiente && vista.capacidades.includes("permisos")) {
       e.preventDefault();
-      responderPermiso(pendiente, k === "p" ? "permitir" : "negar");
+      // Solo el permiso que se ve: el de la compuerta enfocada o, si no, el de
+      // la que está a la vista. Si no se ve ninguna, se lleva a la primera y se
+      // enfoca, sin responder: se responde lo que se leyó.
+      const objetivo = compuertaAtendible(raiz.current, vista.permisosPendientes);
+      if (objetivo) responderPermiso(objetivo, k === "p" ? "permitir" : "negar");
+      else {
+        const el = raiz.current?.querySelector<HTMLElement>(`[data-compuerta="${CSS.escape(pendiente)}"]`);
+        el?.scrollIntoView({ block: "center" });
+        el?.focus({ preventScroll: true });
+      }
       return;
     }
     if (e.ctrlKey && e.shiftKey && k === "t" && !agente) {
@@ -217,6 +230,39 @@ export default function Conversacion({
       )}
     </div>
   );
+}
+
+/**
+ * El permiso que Alt+P / Alt+N pueden responder: el de la compuerta que tiene el
+ * foco (o lo contiene) o, si no, el de la primera pendiente que se ve casi
+ * entera en el hilo. `null` si no se ve ninguna.
+ */
+function compuertaAtendible(raiz: HTMLElement | null, pendientes: readonly string[]): string | null {
+  if (!raiz) return null;
+  const activo = document.activeElement;
+  const enfocada = activo instanceof HTMLElement ? activo.closest<HTMLElement>("[data-compuerta]") : null;
+  if (enfocada && raiz.contains(enfocada) && pendientes.includes(enfocada.dataset.compuerta ?? "")) return enfocada.dataset.compuerta!;
+  for (const el of raiz.querySelectorAll<HTMLElement>("[data-compuerta]")) {
+    const id = el.dataset.compuerta ?? "";
+    if (!pendientes.includes(id)) continue;
+    const r = el.getBoundingClientRect();
+    const c = contenedorVisible(el);
+    const alto = Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top);
+    if (r.height > 0 && alto >= Math.min(r.height, c.bottom - c.top) * 0.9) return id;
+  }
+  return null;
+}
+
+/** Lo visible del primer antepasado que se desplaza (o la ventana). */
+function contenedorVisible(el: HTMLElement): { top: number; bottom: number } {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY;
+    if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight) {
+      const r = p.getBoundingClientRect();
+      return { top: Math.max(r.top, 0), bottom: Math.min(r.bottom, window.innerHeight) };
+    }
+  }
+  return { top: 0, bottom: window.innerHeight };
 }
 
 export { default as SelectorModelo } from "./SelectorModelo";

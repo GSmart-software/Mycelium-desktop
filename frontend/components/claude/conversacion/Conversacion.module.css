@@ -213,6 +213,12 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .compuerta h3 small { margin-left: auto; font-weight: 400; color: var(--cv-tenue); white-space: nowrap; font-size: 12px; }
 .que { margin: 0 0 4px; font-size: 12px; color: var(--cv-tenue); }
 .compuerta pre { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--mic-font-mono); }
+.rutaPermiso { margin: 0 0 6px; font-size: 12px; word-break: break-all; }
+.rutaPermiso code { font: 12px/1.5 var(--mic-font-mono); color: var(--mic-text-primary); }
+.avisosPermiso { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--cv-aviso-txt); }
+.avisosPermiso li { display: flex; gap: 6px; align-items: flex-start; }
+.avisosPermiso .ico { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+.compuerta pre.desplazable { max-height: 16em; overflow: auto; }
 .acc { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .atajo { margin-left: auto; font-size: 11px; display: flex; gap: 4px; }
 .motivo { display: flex; gap: 6px; margin-top: 8px; }

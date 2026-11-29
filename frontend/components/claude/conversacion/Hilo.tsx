@@ -10,6 +10,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CircleStop, FileText, GitFork, Check, ShieldAlert, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
 import type { Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
+import type { PedidoPermiso } from "@/lib/ia/sesion/protocolo";
 import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
@@ -464,28 +465,59 @@ function Sistema({
   );
 }
 
-/** El título de la compuerta según lo que se pide (§ 4.5 y § 9). */
-function tituloPermiso(clase: string, herramienta: string): string {
-  switch (clase) {
+/** El título de la compuerta según lo que se pide (§ 4.5 y § 9) y, en una edición, según la ruta. */
+function tituloPermiso(pedido: PedidoPermiso): string {
+  const nota = !!pedido.ruta?.en_vault && /\.md$/i.test(pedido.ruta.texto);
+  switch (pedido.clase) {
     case "ejecutar":
       return "Claude pide permiso para ejecutar un comando";
     case "editar":
-      return "Claude pide permiso para editar una nota";
+      return nota ? "Claude pide permiso para editar una nota" : "Claude pide permiso para editar un archivo";
     case "escribir":
-      return "Claude pide permiso para crear un archivo";
+      return nota ? "Claude pide permiso para escribir una nota" : "Claude pide permiso para escribir un archivo";
     case "web":
       return "Claude pide permiso para consultar la web";
     case "leer":
       return "Claude pide permiso para leer un archivo";
     default:
-      return `Claude pide permiso para usar ${herramienta}`;
+      return `Claude pide permiso para usar ${pedido.herramienta}`;
+  }
+}
+
+/** La entrada de un pedido sin lo que ya se ve en otro lado (el comando, el rótulo del modelo). */
+function entradaVisible(pedido: PedidoPermiso): string | null {
+  const e = pedido.entrada;
+  if (e === undefined || e === null) return null;
+  if (typeof e !== "object" || Array.isArray(e)) return textoJson(e);
+  const resto: Record<string, unknown> = { ...(e as Record<string, unknown>) };
+  if (pedido.clase === "ejecutar") {
+    delete resto.command;
+    delete resto.description;
+  } else if (pedido.clase === "web") {
+    delete resto.url;
+  } else if (pedido.ruta) {
+    // La ruta ya se ve arriba; con diferencia, el cambio también.
+    if (pedido.diferencia || pedido.clase === "leer") return null;
+    delete resto.file_path;
+    delete resto.notebook_path;
+  }
+  return Object.keys(resto).length ? textoJson(resto) : null;
+}
+
+function textoJson(v: unknown): string {
+  try {
+    return JSON.stringify(v, null, 2);
+  } catch {
+    return String(v);
   }
 }
 
 /**
  * La compuerta (§ 4.5): corta la hifa donde Claude se detuvo. Permitir y Negar
- * del mismo peso; «Permitir siempre en esta sesión» y «Negar y explicar…».
- * Alt+P / Alt+N los atiende la conversación (con el foco en la pestaña).
+ * del mismo peso; «Permitir siempre…» (solo si el adaptador dice qué cubre:
+ * `pedido.siempre`) y «Negar y explicar…». Muestra entero lo que se aprueba: la
+ * ruta con sus avisos, el comando, los datos de un MCP. Alt+P / Alt+N los
+ * atiende la conversación, sobre la compuerta enfocada o a la vista.
  */
 function Compuerta({
   el,
@@ -506,11 +538,13 @@ function Compuerta({
   const agente = el.agente ? vista.agentes[el.agente] : undefined;
   const responder = (d: "permitir" | "negar", op?: { siempre?: boolean; motivo?: string }) =>
     acciones.onResponderPermiso?.(el.id, d, op);
+  const ruta = el.pedido.ruta;
+  const entrada = entradaVisible(el.pedido);
   return (
     <section className={s.compuerta} data-compuerta={el.id} data-paso={el.id} data-nav="" tabIndex={-1} aria-labelledby={`cp-${el.id}`}>
       <h3 id={`cp-${el.id}`}>
         <ShieldAlert className={s.ico} aria-hidden="true" />
-        {tituloPermiso(el.pedido.clase, el.pedido.herramienta)}
+        {tituloPermiso(el.pedido)}
         {(total > 1 || agente) && (
           <small>
             {agente ? `desde ${agente.tipoAgente}` : ""}
@@ -519,13 +553,45 @@ function Compuerta({
           </small>
         )}
       </h3>
+      {ruta && (
+        <>
+          <p className={s.rutaPermiso}>
+            <code>{ruta.texto}</code>
+          </p>
+          {ruta.avisos && ruta.avisos.length > 0 && (
+            <ul className={s.avisosPermiso}>
+              {ruta.avisos.map((a) => (
+                <li key={a}>
+                  <TriangleAlert className={s.ico} aria-hidden="true" />
+                  {a}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
       {el.pedido.clase === "ejecutar" && <p className={s.que}>En la carpeta del vault:</p>}
       {el.pedido.diferencia ? (
-        <HojaDiferencias dif={el.pedido.diferencia} />
-      ) : (
-        <pre className={el.pedido.clase === "ejecutar" ? s.consola : undefined}>
+        <>
+          <HojaDiferencias dif={el.pedido.diferencia} />
+          {el.pedido.diferencia.total !== undefined && (
+            <p className={s.que}>La vista previa está recortada: revisa el cambio completo en la terminal antes de permitirlo.</p>
+          )}
+        </>
+      ) : el.pedido.sin_vista_previa ? (
+        <p className={s.que}>Sin vista previa del cambio.</p>
+      ) : !ruta ? (
+        <pre className={`${s.desplazable} ${el.pedido.clase === "ejecutar" ? s.consola : ""}`} tabIndex={0} aria-label="Lo que se pide">
           {el.pedido.clase === "ejecutar" ? el.pedido.resumen : <Objeto objeto={el.pedido.resumen} abrir={acciones.abrir} />}
         </pre>
+      ) : null}
+      {entrada && (
+        <>
+          <p className={s.que}>{el.pedido.clase === "ejecutar" ? "Con estas opciones:" : "Con estos datos:"}</p>
+          <pre className={s.desplazable} tabIndex={0} aria-label="Datos del pedido">
+            {entrada}
+          </pre>
+        </>
       )}
       {puede ? (
         <>
@@ -538,9 +604,11 @@ function Compuerta({
               <X className={s.ico} aria-hidden="true" />
               Negar
             </button>
-            <button className={s.btn} onClick={() => responder("permitir", { siempre: true })}>
-              Permitir siempre en esta sesión
-            </button>
+            {el.pedido.siempre && (
+              <button className={s.btn} onClick={() => responder("permitir", { siempre: true })}>
+                {el.pedido.siempre.etiqueta}
+              </button>
+            )}
             <button className={s.btn} aria-expanded={explicando} onClick={() => setExplicando(!explicando)}>
               Negar y explicar…
             </button>

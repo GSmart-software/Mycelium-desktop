@@ -20,6 +20,7 @@
 import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
 import { crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import { TOPE_PEDIDO, alcanceSiempre, cubre, describirRuta } from "./permisos.js";
 import {
   crearMods,
   modsArmar,
@@ -50,6 +51,7 @@ import {
   planDeTodoWrite,
   primeraLinea,
   recortarEntrada,
+  recortarEntradaPermiso,
   resumenPedido,
   resumenResultado,
   salidaComando,
@@ -135,10 +137,16 @@ const st = {
   esperandoQuieta: [],
   /** Pasos en curso: tool_use_id → lo que hace falta al terminar. */
   pasos: new Map(),
-  /** Permisos esperando respuesta: id → { resolver, clave }. */
+  /** Permisos esperando respuesta: id → { resolver }. */
   permisos: new Map(),
-  /** Lo que el usuario permitió «siempre en esta sesión». */
-  permitidosSiempre: new Set(),
+  /**
+   * Lo que el usuario permitió «siempre en esta sesión»: alcances de
+   * `permisos.js` (ediciones en el vault, un host, una carpeta, un comando tal cual).
+   */
+  permitidosSiempre: [],
+  /** La carpeta del vault (`MYCELIUM_PANEL_VAULT`) y el cwd de Claude, para el alcance de los permisos. */
+  vault: "",
+  cwd: "",
   /** Pasos que negó el usuario, para marcar `negado` en su `paso_fin`. */
   negados: new Set(),
   /** Subagentes conocidos: agentId → { padre, turno, inicio, pasos }. */
@@ -446,9 +454,12 @@ export const register = (on) => {
     // Una pregunta o un plan: los responde la persona en la terminal (espera_terminal).
     if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
     const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
-    const paso = buscarPasoPendiente(herramienta, args, e.agent_id);
-    const clave = herramienta === "Bash" || herramienta === "PowerShell" ? `${herramienta}:${args.command}` : herramienta;
-    if (st.permitidosSiempre.has(clave)) return { decision: { behavior: "allow" } };
+    const { paso, exacto } = buscarPasoPendiente(herramienta, args, e.agent_id);
+    const ctx = { vault: st.vault, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
+    // El alcance del «siempre» lo decide el adaptador (conoce el vault): fuera de
+    // él no se ofrece, y lo ya permitido solo cubre lo que cae dentro.
+    const alcance = alcanceSiempre(herramienta, args, ctx);
+    if (alcance && st.permitidosSiempre.some((a) => cubre(a, alcance))) return { decision: { behavior: "allow" } };
 
     const permiso = `perm-${paso?.id ?? `${Date.now()}`}`;
     if (st.canal.caido()) {
@@ -458,6 +469,25 @@ export const register = (on) => {
       return { decision: { behavior: "deny", message: "Mycelium no respondió el pedido de permiso: se negó por seguridad." } };
     }
 
+    // Lo que se aprueba se muestra entero: un comando que no entra en la
+    // compuerta no se puede revisar, así que no se pide.
+    const resumen = resumenPedido(herramienta, args, st.relativa);
+    if ((herramienta === "Bash" || herramienta === "PowerShell") && typeof args.command === "string" && args.command.length > TOPE_PEDIDO) {
+      if (paso) st.negados.add(paso.id);
+      return {
+        decision: {
+          behavior: "deny",
+          message: `El comando tiene ${args.command.length} caracteres y el panel de Mycelium muestra hasta ${TOPE_PEDIDO} para aprobarlo: no se ejecutó. Pártelo en pasos más cortos o escríbelo en un archivo de script.`,
+        },
+      };
+    }
+
+    // La diferencia propuesta: la del paso si es el mismo pedido; si no, se
+    // calcula de esta entrada (nunca la de otro paso de la misma herramienta).
+    let diferencia = exacto ? paso?.propuesta : undefined;
+    if (!diferencia && HERRAMIENTAS_EDICION.has(herramienta)) diferencia = (await propuestaDe($, herramienta, args)) ?? undefined;
+    const ruta = describirRuta(herramienta, args, ctx);
+
     emitir({
       tipo: "permiso_pedido",
       turno: paso?.turno ?? turnoActual(),
@@ -466,9 +496,12 @@ export const register = (on) => {
       pedido: {
         herramienta,
         clase: clasePaso(herramienta),
-        resumen: resumenPedido(herramienta, args, st.relativa),
-        ...(paso?.propuesta ? { diferencia: paso.propuesta } : {}),
-        entrada: recortarEntrada(args),
+        resumen,
+        ...(diferencia ? { diferencia } : {}),
+        ...(HERRAMIENTAS_EDICION.has(herramienta) && !diferencia ? { sin_vista_previa: true } : {}),
+        ...(ruta ? { ruta: { texto: ruta.texto, en_vault: ruta.enVault, ...(ruta.avisos ? { avisos: ruta.avisos } : {}) } } : {}),
+        ...(alcance ? { siempre: { etiqueta: alcance.etiqueta } } : {}),
+        entrada: recortarEntradaPermiso(args),
       },
       ...(e.agent_id ? { agente: e.agent_id } : {}),
     });
@@ -478,7 +511,6 @@ export const register = (on) => {
     // espera con sus propios GET /ordenes cortos, que no cuentan (son llamadas a `$`).
     let respuesta = null;
     st.permisos.set(permiso, {
-      clave,
       resolver: (valor) => {
         if (respuesta === null) respuesta = valor;
       },
@@ -494,7 +526,8 @@ export const register = (on) => {
 
     emitir({ tipo: "permiso_resuelto", permiso, decision: respuesta.decision, por: respuesta.por });
     if (respuesta.decision === "permitir") {
-      if (respuesta.siempre) st.permitidosSiempre.add(clave);
+      // Un «siempre» sin alcance (la pestaña no debería mandarlo) vale como «una vez».
+      if (respuesta.siempre && alcance) st.permitidosSiempre.push(alcance);
       return { decision: { behavior: "allow" } };
     }
     if (paso) st.negados.add(paso.id);
@@ -672,6 +705,8 @@ async function arrancar($, e) {
 
   st.sesion = sesion;
   st.relativa = crearRelativizador(vault || e.cwd);
+  st.vault = vault || "";
+  st.cwd = typeof e.cwd === "string" ? e.cwd : "";
   st.canal = crearCanal($, { url, token, sesion }, (orden) => manejarOrden($, orden));
   st.activo = true;
 
@@ -863,6 +898,8 @@ function actualizarTareas(paso, r) {
 /**
  * El paso en curso al que corresponde un pedido de permiso. `PermissionRequest`
  * no trae el id de la llamada: se busca por herramienta, subagente y entrada.
+ * `exacto` dice si la entrada coincide: si no, el paso sirve para ubicar el
+ * pedido en el rastro, pero su diferencia no es la de este pedido.
  */
 function buscarPasoPendiente(herramienta, args, agente) {
   let firma;
@@ -880,10 +917,27 @@ function buscarPasoPendiente(herramienta, args, agente) {
     } catch {
       igual = false;
     }
-    if (igual) return paso;
+    if (igual) return { paso, exacto: true };
     candidato = paso;
   }
-  return candidato;
+  return { paso: candidato, exacto: false };
+}
+
+/** La diferencia que dejaría una edición con esta entrada, leyendo el archivo ahora (`null` si no se puede saber). */
+async function propuestaDe($, herramienta, args) {
+  try {
+    if (typeof args.file_path !== "string") return null;
+    const viejo = await leerArchivo($, args.file_path);
+    if (viejo === undefined) return null;
+    let propuesto = null;
+    if (herramienta === "Write") propuesto = normalizarFinales(args.content ?? "");
+    else if (herramienta === "Edit") propuesto = aplicarEdicion(viejo, [args]);
+    else if (Array.isArray(args.edits)) propuesto = aplicarEdicion(viejo, args.edits);
+    if (propuesto === null) return null;
+    return diferenciaDeTextos(st.relativa(args.file_path), viejo, propuesto);
+  } catch {
+    return null;
+  }
 }
 
 async function leerArchivo($, ruta) {

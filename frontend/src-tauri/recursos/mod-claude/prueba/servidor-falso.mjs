@@ -11,7 +11,7 @@
  *
  *   node servidor-falso.mjs [--puerto 0] [--token t] [--sesion uuid] [--vault ruta]
  *                           [--registro eventos.jsonl] [--ordenes ordenes.jsonl]
- *                           [--permisos permitir|negar|nada] [--silencio]
+ *                           [--permisos permitir|negar|siempre|nada] [--silencio]
  *
  * Al arrancar imprime las variables de entorno para lanzar `claude` con el mod
  * (y las escribe en `<registro>.env` si hay `--registro`). Las órdenes se encolan:
@@ -21,7 +21,8 @@
  *   `comandos`, `consumo`;
  * - o agregando líneas al archivo de `--ordenes` (se vigila; cada línea nueva es una orden).
  *
- * `--permisos permitir|negar` responde solo cada `permiso_pedido` (tras 300 ms).
+ * `--permisos permitir|negar` responde solo cada `permiso_pedido` (tras 300 ms);
+ * `--permisos siempre` contesta «Permitir siempre» si el pedido lo ofrece y niega si no.
  * Es una herramienta de prueba: no forma parte del bundle de la app.
  */
 import { createServer } from "node:http";
@@ -100,6 +101,10 @@ const servidor = createServer(async (req, res) => {
           permisosPendientes.push(ev.permiso);
           if (PERMISOS === "permitir" || PERMISOS === "negar") {
             setTimeout(() => encolar({ orden: "responder_permiso", permiso: ev.permiso, decision: PERMISOS }), 300);
+          } else if (PERMISOS === "siempre") {
+            // «Permitir siempre» solo donde el adaptador lo ofrece; si no, se niega.
+            const siempre = !!ev.pedido?.siempre;
+            setTimeout(() => encolar({ orden: "responder_permiso", permiso: ev.permiso, decision: siempre ? "permitir" : "negar", ...(siempre ? { siempre: true } : {}) }), 300);
           }
         }
         if (ev.tipo === "permiso_resuelto") {

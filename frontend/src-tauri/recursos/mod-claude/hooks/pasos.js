@@ -11,6 +11,11 @@
 export const TOPE_SALIDA = 8 * 1024;
 /** Tope de cada texto de la entrada que viaja en `paso_inicio`. */
 const TOPE_TEXTO_ENTRADA = 2 * 1024;
+/**
+ * Tope de lo que viaja en un pedido de permiso (el resumen y cada texto de la
+ * entrada): lo que se aprueba se muestra entero, con desplazamiento.
+ */
+const TOPE_TEXTO_PERMISO = 16 * 1024;
 
 const CLASES = {
   Read: "leer",
@@ -75,13 +80,22 @@ function recortarTexto(texto, tope) {
 }
 
 /** Una copia de la entrada con los textos largos recortados (el contenido de un Write, por ejemplo). */
-export function recortarEntrada(valor, profundidad = 0) {
-  if (typeof valor === "string") return recortarTexto(valor, TOPE_TEXTO_ENTRADA);
+export function recortarEntrada(valor, profundidad = 0, tope = TOPE_TEXTO_ENTRADA) {
+  if (typeof valor === "string") return recortarTexto(valor, tope);
   if (valor === null || typeof valor !== "object" || profundidad > 6) return valor;
-  if (Array.isArray(valor)) return valor.slice(0, 50).map((v) => recortarEntrada(v, profundidad + 1));
+  if (Array.isArray(valor)) {
+    const lista = valor.slice(0, 50).map((v) => recortarEntrada(v, profundidad + 1, tope));
+    if (valor.length > 50) lista.push(`… [${valor.length - 50} elementos más]`);
+    return lista;
+  }
   const copia = {};
-  for (const [k, v] of Object.entries(valor)) copia[k] = recortarEntrada(v, profundidad + 1);
+  for (const [k, v] of Object.entries(valor)) copia[k] = recortarEntrada(v, profundidad + 1, tope);
   return copia;
+}
+
+/** La entrada de un pedido de permiso: con un tope más alto, porque es lo que se aprueba. */
+export function recortarEntradaPermiso(valor) {
+  return recortarEntrada(valor, 0, TOPE_TEXTO_PERMISO);
 }
 
 /** Los argumentos de la herramienta, sin las claves del sobre del evento. */
@@ -126,12 +140,17 @@ export function objetoPaso(herramienta, args, relativa) {
   }
 }
 
-/** Una línea legible para la compuerta de un permiso. */
+/**
+ * Lo que la compuerta de un permiso muestra como objeto: el comando o la
+ * dirección enteros (hasta `TOPE_TEXTO_PERMISO`; un comando más largo ni se
+ * pide, ver `adaptador.js`). De un MCP, «servidor · herramienta»: sus
+ * argumentos van en `entrada`.
+ */
 export function resumenPedido(herramienta, args, relativa) {
   const objeto = objetoPaso(herramienta, args, relativa);
-  if (typeof objeto === "string" && objeto !== "") return recortarTexto(objeto, 400);
+  if (typeof objeto === "string" && objeto !== "") return recortarTexto(objeto, TOPE_TEXTO_PERMISO);
   try {
-    return recortarTexto(`${herramienta} ${JSON.stringify(args)}`, 400);
+    return recortarTexto(`${herramienta} ${JSON.stringify(args)}`, TOPE_TEXTO_PERMISO);
   } catch {
     return herramienta;
   }
