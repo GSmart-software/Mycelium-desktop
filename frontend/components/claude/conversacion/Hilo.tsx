@@ -190,6 +190,7 @@ const Turno = memo(function Turno({
             <div
               key={el.id}
               className={s.globo}
+              data-globo={el.id}
               data-nav=""
               tabIndex={-1}
               aria-label={`${quien}, ${horaCorta(el.ts)}`}

@@ -196,6 +196,24 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
           Enviarlo como mensaje
         </button>
       );
+  } else if (/mycelium_tablero$/.test(p.herramienta) && p.estado !== "error" && !enCurso) {
+    // `mycelium_tablero` (spec § 5): qué dejó en el tablero, en palabras.
+    const e = (p.entrada ?? {}) as { accion?: string; pregunta?: string; texto?: string; ruta?: string };
+    const textos: Record<string, [string, string | undefined]> = {
+      preguntar: ["Dejó una decisión para ti", e.pregunta],
+      decidir: ["Anotó una decisión en el tablero", e.texto],
+      anotar: ["Anotó en el tablero", e.texto],
+      fijar: ["Fijó en el tablero", e.ruta],
+      pendiente: ["Dejó un pendiente", e.texto],
+      proponer: ["Propuso llevar algo al vault", e.texto],
+      resolver: ["Cerró una decisión pendiente", undefined],
+      leer: ["Leyó el tablero", undefined],
+    };
+    const t = textos[e.accion ?? ""];
+    if (t) {
+      verbo = t[0];
+      objeto = t[1] ? `«${t[1].length > 90 ? `${t[1].slice(0, 90)}…` : t[1]}»` : null;
+    }
   } else if (p.cortado) {
     verbo = "Se cortó";
     objeto = <Objeto objeto={p.objeto ?? p.herramienta} abrir={abrir} codigo={codigo} />;
