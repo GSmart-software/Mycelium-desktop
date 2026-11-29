@@ -39,7 +39,9 @@ El panel de la izquierda tiene dos mitades:
 
 - **Sesiones**, arriba: las del vault, como nodos de una red que nace de él, con una línea que
   dice qué hace cada una. Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
-  con **Retomar**.
+  con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
+  conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
+  sesión, con lo anterior a la vista.
   - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
     nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
   - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y
@@ -145,7 +147,7 @@ conversación más angosta de lo que necesita, y Mycelium recuerda el ancho, tam
 - **El tablero y los pendientes**: también en la carpeta de datos de la app, uno por vault. No
   viajan con el vault ni aparecen en sus archivos.
 - **Anteriores**: lee lo que Claude Code guarda para este vault en `~/.claude/projects/`, solo la
-  carpeta de este vault.
+  carpeta de este vault, para listarlas y mostrar su conversación al abrirlas.
 - **Tu cuenta de Claude**: de las credenciales solo mira si existen (para saber si iniciaste
   sesión); no las lee ni las guarda. De `keybindings.json` solo lee el atajo que necesita.
 
