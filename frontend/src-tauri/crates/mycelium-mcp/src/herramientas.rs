@@ -1332,6 +1332,11 @@ pub const SIN_SESION_DE_PANEL: &str = "SIN_SESION_DE_PANEL";
 
 /// Tope de cada texto que se anota en el tablero.
 const TOPE_TEXTO_TABLERO: usize = 4000;
+/// «Por decidir»: tope de la pregunta (el detalle va en `contexto`), de las
+/// opciones y de cada una. La app valida lo mismo (`tableroLogica.ts`).
+const TOPE_PREGUNTA_TABLERO: usize = 500;
+const TOPE_OPCIONES_TABLERO: usize = 8;
+const TOPE_OPCION_TABLERO: usize = 300;
 
 fn sesion_de_panel() -> Option<String> {
     std::env::var(VARIABLE_SESION).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -1357,21 +1362,30 @@ fn definicion_tablero() -> Value {
             dato o hallazgo, `texto`); `fijar` (una nota o archivo del vault que el usuario debería mirar: `ruta` y \
             `motivo`); `desfijar` (`ruta`; solo lo que fijaste tú: lo del usuario contesta FIJADO_POR_USUARIO); \
             `pendiente` (algo para después, `texto`); `completar` (un pendiente, por su `id`); `proponer` (llevar algo \
-            al vault: `sobre` qué elemento o tema, `destino` la nota, `texto` el motivo). Anota poco y lo que valga: \
+            al vault: `sobre` qué elemento o tema, `destino` la nota, `texto` el motivo); `preguntar` (deja en «Por \
+            decidir» una decisión que el usuario tiene que tomar y que no pausa la sesión: `pregunta` corta, y opcionales \
+            `contexto`, `opciones` y `recomendacion`; devuelve el id, y la respuesta del usuario te llega como mensaje); \
+            `resolver` (cierra una de «Por decidir» por su `id`, con `respuesta` opcional, si se resolvió sola o el \
+            usuario contestó en la conversación: no respondes por él). Anota poco y lo que valga: \
             no repitas la conversación. Solo funciona en sesiones abiertas desde el panel (si no, SIN_SESION_DE_PANEL).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "accion": {
                     "type": "string",
-                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer"],
+                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer", "preguntar", "resolver"],
                     "description": "Qué hacer. Por defecto leer."
                 },
                 "texto": { "type": "string", "description": "decidir, anotar, pendiente: el texto. proponer: por qué llevarlo al vault." },
                 "porque": { "type": "string", "description": "decidir: opcional, el motivo de la decisión." },
                 "ruta": { "type": "string", "description": "fijar, desfijar: la nota o archivo, relativo al vault (`docs/Plan.md`)." },
                 "motivo": { "type": "string", "description": "fijar: por qué el usuario debería mirarla, en una línea." },
-                "id": { "type": "string", "description": "completar: el id del pendiente, como lo dio `leer`." },
+                "id": { "type": "string", "description": "completar: el id del pendiente; resolver: el de la decisión de «Por decidir». Como lo dio `leer` (o `preguntar`)." },
+                "pregunta": { "type": "string", "description": "preguntar: la decisión, como pregunta corta («¿Publico la 2.9.2 hoy o espero el arreglo?»)." },
+                "contexto": { "type": "string", "description": "preguntar: opcional, por qué importa y qué depende de esto." },
+                "opciones": { "type": "array", "items": { "type": "string" }, "description": "preguntar: opcional, las opciones que propones (hasta 8, una línea cada una)." },
+                "recomendacion": { "type": ["integer", "string"], "description": "preguntar: opcional, la opción que recomiendas: su índice en `opciones` (desde 0) o un texto." },
+                "respuesta": { "type": "string", "description": "resolver: opcional, cómo se resolvió." },
                 "sobre": { "type": "string", "description": "proponer: qué se llevaría al vault (el elemento del tablero o el tema)." },
                 "destino": { "type": "string", "description": "proponer: la nota del vault donde iría (nueva o existente)." }
             },
@@ -1392,8 +1406,15 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
     let accion = match args.get("accion").filter(|v| !v.is_null()) {
         None => "leer",
         Some(v) => match v.as_str() {
-            Some(a @ ("leer" | "decidir" | "anotar" | "fijar" | "desfijar" | "pendiente" | "completar" | "proponer")) => a,
-            _ => return invalido("`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar o proponer.".into()),
+            Some(
+                a @ ("leer" | "decidir" | "anotar" | "fijar" | "desfijar" | "pendiente" | "completar" | "proponer" | "preguntar"
+                | "resolver"),
+            ) => a,
+            _ => {
+                return invalido(
+                    "`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar o resolver.".into(),
+                )
+            }
         },
     };
     let (obligatorios, opcionales): (&[&str], &[&str]) = match accion {
@@ -1404,6 +1425,8 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
         "desfijar" => (&["ruta"], &[]),
         "completar" => (&["id"], &[]),
         "proponer" => (&["sobre", "destino", "texto"], &[]),
+        "preguntar" => (&["pregunta"], &["contexto"]),
+        "resolver" => (&["id"], &["respuesta"]),
         _ => unreachable!("acción validada arriba"),
     };
     let mut salida = json!({ "sesion": sesion, "accion": accion });
@@ -1421,12 +1444,71 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
                         "`{campo}` es demasiado largo (hasta {TOPE_TEXTO_TABLERO} caracteres): resúmelo, o escríbelo en una nota."
                     ));
                 }
+                if campo == "pregunta" && t.chars().count() > TOPE_PREGUNTA_TABLERO {
+                    return invalido(format!(
+                        "`pregunta` es demasiado larga (hasta {TOPE_PREGUNTA_TABLERO} caracteres): pon la pregunta corta y el detalle en `contexto`."
+                    ));
+                }
                 // Las rutas, con `/` como las del vault.
                 salida[campo] = if campo == "ruta" { json!(t.replace('\\', "/")) } else { json!(t) };
             }
         }
     }
+    if accion == "preguntar" {
+        validar_opciones(args, &mut salida)?;
+    }
     Ok(salida)
+}
+
+/// `opciones` (lista de textos) y `recomendacion` (índice o texto) de `preguntar`.
+fn validar_opciones(args: &Value, salida: &mut Value) -> Result<(), String> {
+    let invalido = |m: &str| Err(format!("{}: {m}", codigo::INVALIDO));
+    let mut cuantas = 0usize;
+    if let Some(v) = args.get("opciones").filter(|v| !v.is_null()) {
+        let Some(lista) = v.as_array() else { return invalido("`opciones` es una lista de textos.") };
+        let mut opciones = Vec::with_capacity(lista.len());
+        for o in lista {
+            let Some(t) = o.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                return invalido("cada opción de `opciones` es un texto no vacío.");
+            };
+            if t.chars().count() > TOPE_OPCION_TABLERO {
+                return Err(format!(
+                    "{}: cada opción va en una línea (hasta {TOPE_OPCION_TABLERO} caracteres); el detalle, en `contexto`.",
+                    codigo::INVALIDO
+                ));
+            }
+            opciones.push(t.to_string());
+        }
+        if opciones.len() > TOPE_OPCIONES_TABLERO {
+            return Err(format!("{}: demasiadas opciones (hasta {TOPE_OPCIONES_TABLERO}).", codigo::INVALIDO));
+        }
+        cuantas = opciones.len();
+        if !opciones.is_empty() {
+            salida["opciones"] = json!(opciones);
+        }
+    }
+    match args.get("recomendacion").filter(|v| !v.is_null()) {
+        None => {}
+        Some(v) if v.is_u64() => {
+            let i = v.as_u64().unwrap_or(u64::MAX);
+            if i >= cuantas as u64 {
+                return invalido("`recomendacion` como número es el índice (desde 0) de una de las `opciones`.");
+            }
+            salida["recomendacion"] = json!(i);
+        }
+        Some(v) => {
+            let Some(t) = v.as_str().map(str::trim) else {
+                return invalido("`recomendacion` es el índice de una opción o un texto.");
+            };
+            if t.chars().count() > TOPE_OPCION_TABLERO {
+                return invalido("`recomendacion` es demasiado larga.");
+            }
+            if !t.is_empty() {
+                salida["recomendacion"] = json!(t);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Una línea por elemento de una lista del tablero.
@@ -1454,7 +1536,10 @@ pub fn redactar_tablero(r: &Value) -> String {
     let lectura = r.get("tablero").is_some() || r.get("pendientes").is_some();
     if !lectura {
         let efecto = s(r, "efecto");
-        return if efecto.is_empty() { "Hecho.".to_string() } else { efecto.to_string() };
+        let efecto = if efecto.is_empty() { "Hecho." } else { efecto };
+        // El id hace falta para volver sobre el elemento (`resolver`, `proponer`).
+        let id = s(r, "id");
+        return if id.is_empty() { efecto.to_string() } else { format!("{efecto} (id {id})") };
     }
     let tb = r.get("tablero").unwrap_or(&Value::Null);
     let mut t = String::from("Tablero de la sesión");
@@ -1543,6 +1628,34 @@ mod tests_tablero {
     }
 
     #[test]
+    fn valida_por_decidir() {
+        let v = validar_tablero(
+            &json!({"accion": "preguntar", "pregunta": " ¿X o Y? ", "contexto": "importa", "opciones": ["X", " Y "], "recomendacion": 1}),
+            "s1",
+        )
+        .unwrap();
+        assert_eq!(
+            v,
+            json!({"sesion": "s1", "accion": "preguntar", "pregunta": "¿X o Y?", "contexto": "importa", "opciones": ["X", "Y"], "recomendacion": 1})
+        );
+        let v = validar_tablero(&json!({"accion": "preguntar", "pregunta": "¿A?", "recomendacion": "la A"}), "s1").unwrap();
+        assert_eq!(v["recomendacion"], "la A");
+        assert!(validar_tablero(&json!({"accion": "preguntar"}), "s1").unwrap_err().contains("pregunta"));
+        assert!(validar_tablero(&json!({"accion": "preguntar", "pregunta": "a".repeat(TOPE_PREGUNTA_TABLERO + 1)}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "preguntar", "pregunta": "¿A?", "opciones": "A"}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "preguntar", "pregunta": "¿A?", "opciones": ["A", ""]}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "preguntar", "pregunta": "¿A?", "opciones": ["A"], "recomendacion": 1}), "s1").is_err());
+        let muchas: Vec<String> = (0..=TOPE_OPCIONES_TABLERO).map(|i| format!("o{i}")).collect();
+        assert!(validar_tablero(&json!({"accion": "preguntar", "pregunta": "¿A?", "opciones": muchas}), "s1").is_err());
+        let v = validar_tablero(&json!({"accion": "resolver", "id": "p1", "respuesta": "la B"}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "resolver", "id": "p1", "respuesta": "la B"}));
+        assert!(validar_tablero(&json!({"accion": "resolver"}), "s1").is_err());
+        // No hay forma de que la IA responda por el usuario.
+        assert!(validar_tablero(&json!({"accion": "responder", "id": "p1", "respuesta": "B"}), "s1").is_err());
+        assert_eq!(redactar_tablero(&json!({"id": "p1", "efecto": "Queda en «Por decidir»."})), "Queda en «Por decidir». (id p1)");
+    }
+
+    #[test]
     fn redacta_la_lectura_y_el_efecto() {
         assert_eq!(redactar_tablero(&json!({"texto": "ya redactado"})), "ya redactado");
         assert_eq!(redactar_tablero(&json!({"efecto": "Anoté «x»."})), "Anoté «x».");
@@ -1568,7 +1681,7 @@ mod tests_tablero {
     fn esta_declarada() {
         let d = definiciones().into_iter().find(|d| d["name"] == "mycelium_tablero").unwrap();
         let acciones = d.pointer("/inputSchema/properties/accion/enum").unwrap().as_array().unwrap().len();
-        assert_eq!(acciones, 8);
+        assert_eq!(acciones, 10);
     }
 }
 
