@@ -9,6 +9,7 @@ import { registrarObjetivosVirtuales, type ObjetivoVirtual } from "@/lib/teclado
 import { ALPHA_CACHE, ALPHA_NUEVOS, sembrarFilotaxis } from "./cicloFisica";
 import { type EstadoFisica, constantesCumulo, crearEstado } from "./fisica";
 import { MIN_NODOS_WORKER, type MotorFisica, crearMotor } from "./motorFisica";
+import { densidadAristas, factorAristas, grosorAristas } from "./atenuacion";
 import { cambiosDeColor } from "./colores";
 import { BASE_NOMBRE, RejillaNombres, opacidadNombres } from "./nombres";
 import {
@@ -210,6 +211,11 @@ export function MiniGraph({
   edgeDirectionRef.current = edgeDirection;
   const hoverGlowRef = useRef(hoverGlow);
   hoverGlowRef.current = hoverGlow;
+  // Atenuar las aristas al alejar (`DEF-220`): también por ref, repinta sin
+  // reconstruir la simulación.
+  const atenuarLejos = usePreferencesStore((s) => s.prefs.graphAtenuarLejos);
+  const atenuarLejosRef = useRef(atenuarLejos);
+  atenuarLejosRef.current = atenuarLejos;
   // Cuántos nombres se dibujan (`FUN-M-21`). Va por ref y no por dependencia del
   // efecto: cambiarlo tiene que repintar, no reconstruir la simulación —eso
   // reacomodaría todos los nodos y perdería el zoom y el desplazamiento—.
@@ -231,7 +237,7 @@ export function MiniGraph({
   const wakeRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     wakeRef.current?.();
-  }, [edgeDirection, hoverGlow, revealCount, modoNombres]);
+  }, [edgeDirection, hoverGlow, revealCount, modoNombres, atenuarLejos]);
   // Los colores de los grupos (`DEF-217`): ni la simulación ni las aristas ni
   // los nombres dependen de ellos, así que no ensucian la capa entera; se
   // repintan los discos que cambiaron y nada más (y nada, si ninguno cambió).
@@ -1134,6 +1140,50 @@ export function MiniGraph({
       ctrlY = my + (ny / len) * len * bend;
     };
 
+    // ── Atenuación de las aristas comunes al alejar (`DEF-220`). De lejos, miles
+    //    de trazos de 1,1 px de pantalla se sumaban en un manto verde que tapaba
+    //    a los nodos. El factor (opacidad) y el grosor se calculan UNA vez por
+    //    pasada, con el zoom y la densidad de aristas en el lienzo
+    //    (`atenuacion.ts`); las resaltadas del nodo apuntado no se atenúan. ──
+    let fAristas = 1;
+    let grosorArista = 1.1;
+    const calcularAtenuacion = () => {
+      if (!atenuarLejosRef.current) {
+        fAristas = 1;
+        grosorArista = 1.1;
+        return;
+      }
+      // Solo el culling (aritmética), sin dibujar: cuántas caen en el lienzo y
+      // qué parte del lienzo ocupan. La densidad se mide sobre esa caja y no
+      // sobre el lienzo entero: un cúmulo chico en medio de mucho vacío está
+      // igual de cargado que si llenara la pantalla.
+      let enLienzo = 0;
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const e of simEdges) {
+        if (!revealed(e.s) || !revealed(e.t) || fueraDelLienzo(e)) continue;
+        enLienzo++;
+        if (e.s.x < x0) x0 = e.s.x;
+        if (e.s.x > x1) x1 = e.s.x;
+        if (e.s.y < y0) y0 = e.s.y;
+        if (e.s.y > y1) y1 = e.s.y;
+        if (e.t.x < x0) x0 = e.t.x;
+        if (e.t.x > x1) x1 = e.t.x;
+        if (e.t.y < y0) y0 = e.t.y;
+        if (e.t.y > y1) y1 = e.t.y;
+      }
+      const cw = canvas.width / dpr;
+      const ch = canvas.height / dpr;
+      // La caja, en px CSS, recortada al lienzo y con un mínimo de 120 px por
+      // lado (un puñado de aristas muy juntas no es «denso»).
+      const ancho = enLienzo ? Math.min(Math.max((Math.min(x1, vpR) - Math.max(x0, vpL)) * scale, 120), cw) : cw;
+      const alto = enLienzo ? Math.min(Math.max((Math.min(y1, vpB) - Math.max(y0, vpT)) * scale, 120), ch) : ch;
+      fAristas = factorAristas(scale, densidadAristas(enLienzo, ancho, alto));
+      grosorArista = grosorAristas(fAristas);
+    };
+
     /**
      * Pasada 1: aristas base. Además guarda la geometría de las visibles.
      * `flujo`: si lleva flujo animado encima; sin indicar, lo decide como
@@ -1141,6 +1191,7 @@ export function MiniGraph({
      */
     const pintarAristas = (c: CanvasRenderingContext2D, conMargen: boolean, flujo?: boolean) => {
       calcularVisible(conMargen);
+      calcularAtenuacion();
 
       // Aristas con curva bezier suave (CA4). Indicador de dirección (s→t):
       // flujo animado (dash en movimiento) y/o flecha al medio, según la opción.
@@ -1165,7 +1216,8 @@ export function MiniGraph({
         // Línea base. Al apuntar un nodo, sus enlaces brillan con intensidad
         // `glow` (ancho + halo); con glow=0 apenas se resaltan.
         c.strokeStyle = lit ? colEdgeLit : colEdge;
-        c.lineWidth = (lit ? 1.2 + 0.9 * glow : 1.1) / scale;
+        c.globalAlpha = lit ? 1 : fAristas;
+        c.lineWidth = (lit ? 1.2 + 0.9 * glow : grosorArista) / scale;
         if (lit && glow > 0) {
           c.shadowColor = colEdgeLit;
           c.shadowBlur = (8 * glow) / scale;
@@ -1189,6 +1241,7 @@ export function MiniGraph({
         enVistaAristas[nVisibles] = fueraDelLienzo(e) ? 0 : 1;
         nVisibles++;
       }
+      c.globalAlpha = 1;
       // Flujo acotado (`FUN-L-25` · B2): alejado o con demasiadas aristas a la
       // vista, solo queda el trazo base (y la flecha, si la opción la pide). La
       // opción no cambia de valor: el flujo vuelve en cuanto el zoom o el
@@ -1207,7 +1260,7 @@ export function MiniGraph({
         if (enVistaAristas[i] === 0) continue; // en el margen de la capa: no se ve
         const lit = litAristas[i] === 1;
         c.strokeStyle = lit ? colCenter : colEdgeLit;
-        c.globalAlpha = lit ? 0.95 : 0.5;
+        c.globalAlpha = lit ? 0.95 : 0.5 * fAristas;
         c.lineWidth = (lit ? 2.2 : 1.5) / scale;
         const o = i * 6;
         c.beginPath();
@@ -1236,7 +1289,9 @@ export function MiniGraph({
           const bx = 0.25 * sx + 0.5 * geoAristas[o + 2] + 0.25 * tx;
           const by = 0.25 * sy + 0.5 * geoAristas[o + 3] + 0.25 * ty;
           const a = Math.atan2(ty - sy, tx - sx);
-          c.fillStyle = litAristas[i] === 1 ? colEdgeLit : colEdge;
+          const litFlecha = litAristas[i] === 1;
+          c.fillStyle = litFlecha ? colEdgeLit : colEdge;
+          c.globalAlpha = litFlecha ? 1 : fAristas;
           c.beginPath();
           c.moveTo(bx + Math.cos(a) * size, by + Math.sin(a) * size);
           c.lineTo(bx + Math.cos(a + 2.6) * size, by + Math.sin(a + 2.6) * size);
@@ -1244,6 +1299,7 @@ export function MiniGraph({
           c.closePath();
           c.fill();
         }
+        c.globalAlpha = 1;
       }
 
       pintarDiscos(c);
@@ -1419,8 +1475,10 @@ export function MiniGraph({
       calcularVisible(false);
       conFlujo = false;
       nVisibles = 0;
+      calcularAtenuacion();
       c.strokeStyle = colEdge;
-      c.lineWidth = 1.1 / scale;
+      c.globalAlpha = fAristas;
+      c.lineWidth = grosorArista / scale;
       let hayLit = false;
       for (const e of simEdges) {
         if (!revealed(e.s) || !revealed(e.t)) continue;
@@ -1435,6 +1493,7 @@ export function MiniGraph({
         c.quadraticCurveTo(ctrlX, ctrlY, e.t.x, e.t.y);
         c.stroke();
       }
+      c.globalAlpha = 1;
       if (hayLit && hover) {
         // Resaltadas por color y ancho, sin el halo (`shadowBlur`) del reposo.
         c.strokeStyle = colEdgeLit;

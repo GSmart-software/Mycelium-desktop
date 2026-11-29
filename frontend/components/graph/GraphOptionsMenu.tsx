@@ -141,6 +141,7 @@ function CampoConsulta({
 export function GraphOptionsMenu() {
   const edgeDirection = usePreferencesStore((s) => s.prefs.graphEdgeDirection);
   const hoverGlow = usePreferencesStore((s) => s.prefs.graphHoverGlow);
+  const atenuarLejos = usePreferencesStore((s) => s.prefs.graphAtenuarLejos);
   const colorGroups = usePreferencesStore((s) => s.prefs.graphColorGroups);
   const excludeRules = usePreferencesStore((s) => s.prefs.graphExcludeRules);
   const setPref = usePreferencesStore((s) => s.setPref);
@@ -371,6 +372,23 @@ export function GraphOptionsMenu() {
               onChange={(e) => setPref("graphHoverGlow", Number(e.target.value))}
               aria-label="Intensidad del brillo de las conexiones al apuntar un nodo"
             />
+          </div>
+
+          <div className={styles.group}>
+            <label
+              className={styles.label}
+              title="De lejos, las conexiones se vuelven más tenues y finas para que dominen los nodos; de cerca se ven como siempre"
+            >
+              Atenuar las conexiones al alejar
+              <span className={styles.switch}>
+                <input
+                  type="checkbox"
+                  checked={atenuarLejos}
+                  onChange={(e) => setPref("graphAtenuarLejos", e.target.checked)}
+                />
+                <span className={styles.switchTrack} aria-hidden />
+              </span>
+            </label>
           </div>
 
           <div className={styles.group}>
