@@ -9,7 +9,7 @@
  * hay uno. «Que la escriba Claude» es otra cosa: una orden `/vault-recordar`
  * a la sesión (la manda el componente).
  */
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { refreshAllLiveViews } from "@/lib/editor/refrescoVivo";
 import { sustituirVariables } from "@/lib/esporas";
 import { asegurarCarpeta, leerEspora, listarEsporas } from "@/lib/esporasVault";
@@ -97,13 +97,37 @@ function esporaPara(tipo: Llevable["tipo"]) {
   return listarEsporas().find((e) => patron.test(e.titulo)) ?? null;
 }
 
-async function leerContenido(id: string): Promise<string> {
-  const r = await api<{ contenido: string }>(`/notas/${encodeURIComponent(id)}/contenido`, { token: token() });
-  return r.contenido ?? "";
-}
-
 async function escribirContenido(id: string, contenido: string): Promise<void> {
   await api(`/notas/${encodeURIComponent(id)}/contenido`, { method: "PUT", token: token(), body: { contenido } });
+}
+
+/**
+ * Agrega a una nota que ya existe sin pisar lo que haya en disco: lee el
+ * archivo tal como está ahora (no la copia del índice, que va detrás del
+ * watcher) y escribe con esa base como `esperado`, la huella con la que el
+ * resto de la app no pisa cambios de afuera. Si el archivo cambió en el medio
+ * (409), vuelve a leer e intenta una vez más; si vuelve a cambiar, falla con
+ * un mensaje para el usuario. `cambio` devuelve el texto nuevo, o `null` si no
+ * hay nada que agregar.
+ */
+async function agregarSinPisar(id: string, cambio: (previo: string) => string | null): Promise<void> {
+  for (let intento = 0; intento < 2; intento++) {
+    const r = await api<{ contenido: string | null }>(`/notas/${encodeURIComponent(id)}/contenido?origen=disco`, { token: token() });
+    if (r.contenido === null || r.contenido === undefined) throw new Error("La nota ya no está en el vault.");
+    const nuevo = cambio(r.contenido);
+    if (nuevo === null) return;
+    try {
+      await api(`/notas/${encodeURIComponent(id)}/contenido`, {
+        method: "PUT",
+        token: token(),
+        body: { contenido: nuevo, esperado: r.contenido },
+      });
+      return;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+    }
+  }
+  throw new Error("La nota cambió mientras se agregaba (alguien la está editando). Vuelve a intentarlo en un momento.");
 }
 
 /** Agrega `[[titulo]]` al mapa de la carpeta (una nota «Mapa…», «Índice…» o «… MOC»), si hay y no lo tiene. */
@@ -118,9 +142,9 @@ async function agregarAlMapa(carpeta: string, idNota: string, titulo: string): P
         (/^(mapa|índice|indice)\b/i.test(n.titulo) || /\bMOC$/i.test(n.titulo)),
     );
   if (!mapa) return null;
-  const texto = await leerContenido(mapa.id);
-  if (texto.includes(`[[${titulo}]]`) || texto.includes(`[[${titulo}|`)) return mapa.id;
-  await escribirContenido(mapa.id, `${texto.replace(/\s*$/, "")}\n- [[${titulo}]]\n`);
+  await agregarSinPisar(mapa.id, (texto) =>
+    texto.includes(`[[${titulo}]]`) || texto.includes(`[[${titulo}|`) ? null : `${texto.replace(/\s*$/, "")}\n- [[${titulo}]]\n`,
+  );
   return mapa.id;
 }
 
@@ -157,10 +181,9 @@ export async function escribirNotaNueva(
 
 /** «Escribirla tal cual» agregándola al final de una nota existente. */
 export async function agregarANota(item: Llevable, idNota: string, tituloSesion: string, tocadas: readonly string[]): Promise<string> {
-  const previo = await leerContenido(idNota);
   const encabezado = item.tipo === "decision" ? `## Decisión del ${fecha(item.creado)}` : `## Anotación del ${fecha(item.creado)}`;
-  const nuevo = `${previo.replace(/\s*$/, "")}\n\n${encabezado}\n\n${cuerpoDe(item, tituloSesion, tocadas).replace("## Relacionadas", "**Relacionadas:**")}\n`;
-  await escribirContenido(idNota, nuevo);
+  const agregado = `${encabezado}\n\n${cuerpoDe(item, tituloSesion, tocadas).replace("## Relacionadas", "**Relacionadas:**")}\n`;
+  await agregarSinPisar(idNota, (previo) => `${previo.replace(/\s*$/, "")}\n\n${agregado}`);
   despuesDeEscribir();
   return idNota;
 }

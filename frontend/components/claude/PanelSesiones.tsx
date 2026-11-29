@@ -19,10 +19,12 @@ import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import {
   abiertaEnOtra,
   abrirSesion,
+  borrarSesion,
   nuevaSesion,
   renombrarSesion,
   retomar,
   terminarSesion,
+  textoBorrarSesion,
   type ModoAbrir,
   type Navegar,
   type Origen,
@@ -242,6 +244,18 @@ export function PanelSesiones({
               .then((ok) => { if (ok) void terminarSesion(f.id); }),
         });
       }
+      items.push({
+        label: "Borrar sesión",
+        danger: true,
+        separadorAntes: !f.viva,
+        disabled: ventanaPropia,
+        title: ventanaPropia ? "Desde la ventana de Mycelium" : "Borra la conversación, su tablero y la sesión de Claude Code",
+        onClick: () =>
+          void useConfirmarStore
+            .getState()
+            .preguntar(textoBorrarSesion(f.titulo), "Borrar")
+            .then((ok) => { if (ok) void borrarSesion(f.id); }),
+      });
     }
     return items;
   };

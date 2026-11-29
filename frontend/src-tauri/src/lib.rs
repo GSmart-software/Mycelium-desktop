@@ -243,6 +243,7 @@ pub fn run() {
             panel_claude::claude_terminal_cruda,
             panel_claude::claude_escribir_crudo,
             panel_claude::claude_renombrar,
+            panel_claude::registro::claude_borrar_sesion,
             archivos::exportar_a_carpeta,
             archivos::conflictos_de_copia,
             archivos::copiar_arbol,

@@ -291,7 +291,8 @@ async function atender(pedido: Pedido, sesionId: string | null): Promise<Atendid
       // circuito que las demás escrituras.
       return conPermiso(pedido.op, await bandeja(args), sesionId);
     case "tablero":
-      return tablero(args);
+      // La sesión del panel la dice la conexión (sus datos de sesión), no los argumentos.
+      return tablero(args, sesionId ? (useSesionesIaStore.getState().sesiones[sesionId]?.panel ?? null) : null);
     case "buscar":
       return indice.buscar(args);
     case "enlaces":

@@ -258,6 +258,29 @@ test("el vídeo embebido conserva su reproductor", () => {
   assert.match(html, /<iframe[^>]+src="https:\/\//);
 });
 
+test("en el panel de Claude, las imágenes y los vídeos web quedan bajo pedido", () => {
+  const sin = { imagenesRemotas: false };
+  const img = renderMarkdown('![Logo|200](https://ejemplo.com/i.png "t")', sin);
+  assert.doesNotMatch(img, /<img/);
+  assert.match(img, /class="mic-externa" data-mic-externa="imagen" data-src="https:\/\/ejemplo\.com\/i\.png"/);
+  assert.match(img, /data-alt="Logo"/);
+  assert.match(img, /data-ancho="200"/);
+  assert.match(img, /Imagen externa · ejemplo\.com/);
+  assert.match(img, /<button type="button" class="mic-externa-cargar"[^>]*>Cargar<\/button>/);
+  const video = renderMarkdown("![](https://www.youtube.com/watch?v=dQw4w9WgXcQ)", sin);
+  assert.doesNotMatch(video, /<iframe/);
+  assert.match(video, /data-mic-externa="video" data-src="https:\/\//);
+  assert.match(video, /Vídeo externo · /);
+  // Lo que no va a la red no cambia: los datos en línea y las imágenes del vault.
+  assert.match(renderMarkdown("![x](data:image/png;base64,AAAA)", sin), /<img src="data:image\/png;base64,AAAA"/);
+  assert.match(renderMarkdown("![[foto.png]]", sin), /data-mic-img="foto\.png"/);
+  // Un enlace a la web muestra su destino; uno bloqueado sigue bloqueado.
+  assert.match(renderMarkdown("[aquí](https://ejemplo.com/x)", sin), /<a href="https:\/\/ejemplo\.com\/x" title="https:\/\/ejemplo\.com\/x">aquí<\/a>/);
+  assert.match(renderMarkdown("[a](javascript:alert(1))", sin), /Enlace bloqueado/);
+  // Las notas siguen igual: sin la opción, la imagen se muestra.
+  assert.match(renderMarkdown("![x](https://ejemplo.com/i.png)"), /<img src="https:\/\/ejemplo\.com\/i\.png"/);
+});
+
 test("las propiedades del frontmatter también se sanean", () => {
   const html = renderNota('---\nenlace: "[a](javascript:alert(1))"\ntags: [uno]\n---\ncuerpo');
   assert.doesNotMatch(html, /href="javascript/i);

@@ -46,9 +46,9 @@ pub fn carpeta_proyecto(ruta: &str) -> String {
 }
 
 /// La carpeta de `~/.claude/projects/` de un vault, si existe. Prueba el
-/// nombre exacto; si no, sin distinguir mayúsculas (Windows: la misma carpeta
-/// escrita `c:` o `C:`); y si el nombre es muy largo (Claude Code recorta a 200
-/// y agrega un hash), por prefijo.
+/// nombre exacto; si no, en Windows sin distinguir mayúsculas (la misma carpeta
+/// escrita `c:` o `C:`; en Linux y macOS son carpetas distintas); y si el
+/// nombre es muy largo (Claude Code recorta a 200 y agrega un hash), por prefijo.
 pub fn dir_proyecto(vault: &str) -> Option<PathBuf> {
     let proyectos = dir_claude()?.join("projects");
     buscar_proyecto(&proyectos, vault)
@@ -67,7 +67,12 @@ pub fn buscar_proyecto(proyectos: &Path, vault: &str) -> Option<PathBuf> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
-        .find(|(n, _)| n.eq_ignore_ascii_case(&nombre) || (nombre.len() > 200 && n.len() > 200 && n[..200].eq_ignore_ascii_case(&prefijo)))
+        .find(|(n, _)| {
+            // `nombre` es ASCII, pero `n` viene del disco: se corta con `get`
+            // (un corte en medio de un carácter da `None`, no un pánico).
+            let igual = |a: &str, b: &str| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b };
+            igual(n, &nombre) || (nombre.len() > 200 && n.get(..200).is_some_and(|p| igual(p, &prefijo)))
+        })
         .map(|(_, p)| p)
 }
 
@@ -151,8 +156,40 @@ pub struct Anterior {
     pub actualizada: i64,
 }
 
-/// Las sesiones (`<uuid>.jsonl`) de la carpeta de un proyecto.
-pub fn sesiones_de(dir: &Path) -> Vec<Anterior> {
+/// La misma carpeta, escrita con otras barras o (en Windows) otras mayúsculas.
+fn misma_carpeta(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let s = s.replace('\\', "/");
+        let s = s.trim_end_matches('/').to_string();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+/// Si la transcripción `ruta` es de una sesión que corrió en `vault`: el
+/// primer `cwd` que traen sus líneas (Claude Code lo escribe en cada mensaje).
+///
+/// Hace falta porque la carpeta del proyecto se nombra cambiando por `-` todo
+/// lo que no es letra o dígito ASCII: dos carpetas cuyas rutas solo difieren en
+/// esos caracteres (`Educación` y `Educaci-n`, `a b` y `a-b`) comparten la
+/// carpeta de `~/.claude/projects/`. Sin `cwd` legible, no se da por suya.
+pub fn es_del_vault(ruta: &Path, vault: &str) -> bool {
+    let Ok(f) = File::open(ruta) else { return false };
+    let mut cabeza = Vec::new();
+    if f.take(CABEZA).read_to_end(&mut cabeza).is_err() {
+        return false;
+    }
+    let marca = b"\"cwd\":";
+    cabeza
+        .split(|b| *b == b'\n')
+        .filter(|l| l.windows(marca.len()).any(|w| w == marca))
+        .find_map(|l| serde_json::from_slice::<Value>(l).ok()?.get("cwd")?.as_str().map(str::to_string))
+        .is_some_and(|cwd| misma_carpeta(&cwd, vault))
+}
+
+/// Las sesiones (`<uuid>.jsonl`) de la carpeta de un proyecto que corrieron en
+/// `vault` (ver [`es_del_vault`]).
+pub fn sesiones_de(dir: &Path, vault: &str) -> Vec<Anterior> {
     let Ok(entradas) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out = Vec::new();
     for e in entradas.flatten() {
@@ -160,7 +197,7 @@ pub fn sesiones_de(dir: &Path) -> Vec<Anterior> {
         let Some(id) = ruta.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")) else {
             continue;
         };
-        if !es_uuid(id) || !ruta.is_file() {
+        if !es_uuid(id) || !ruta.is_file() || !es_del_vault(&ruta, vault) {
             continue;
         }
         let meta = e.metadata().ok();
@@ -325,7 +362,7 @@ pub fn relativa(vault: &str, ruta: &str) -> String {
     let norm = |s: &str| s.replace('\\', "/");
     let r = norm(ruta);
     let v = norm(vault.trim_end_matches(['/', '\\']));
-    if r.len() > v.len() + 1 && r[..v.len()].eq_ignore_ascii_case(&v) && r.as_bytes()[v.len()] == b'/' {
+    if r.len() > v.len() + 1 && r.get(..v.len()).is_some_and(|p| p.eq_ignore_ascii_case(&v)) && r.as_bytes()[v.len()] == b'/' {
         return r[v.len() + 1..].to_string();
     }
     ruta.to_string()
@@ -529,6 +566,9 @@ pub fn traducir_agente<L: BufRead>(lector: L, vault: &str, sesion: &str, agente:
 pub fn leer_agente(dir_proyecto: &Path, vault: &str, sesion: &str, agente: &str) -> Result<Vec<Value>, String> {
     let dir = dir_proyecto.join(sesion).join("subagents");
     let ruta = dir.join(format!("agent-{agente}.jsonl"));
+    if !es_del_vault(&ruta, vault) {
+        return Err(format!("No se encontró la transcripción del subagente {agente}."));
+    }
     let f = File::open(&ruta).map_err(|_| format!("No se encontró la transcripción del subagente {agente}."))?;
     let terminado = std::fs::read_to_string(dir.join(format!("agent-{agente}.meta.json")))
         .ok()
@@ -547,8 +587,8 @@ mod tests {
         assert_eq!(carpeta_proyecto(r"C:\Trabajo\GSmart\Mycelium"), "C--Trabajo-GSmart-Mycelium");
         assert_eq!(carpeta_proyecto(r"c:\Trabajo\GSmart\Micelio"), "c--Trabajo-GSmart-Micelio");
         assert_eq!(
-            carpeta_proyecto(r"C:\Users\gabip\OneDrive\Desktop\Universidad, Cursos y Educación"),
-            "C--Users-gabip-OneDrive-Desktop-Universidad--Cursos-y-Educaci-n"
+            carpeta_proyecto(r"C:\Users\ana\Desktop\Cursos, y Educación"),
+            "C--Users-ana-Desktop-Cursos--y-Educaci-n"
         );
         assert_eq!(carpeta_proyecto("/home/x/mis notas"), "-home-x-mis-notas");
         // Un emoji son dos unidades UTF-16: dos guiones.
@@ -561,8 +601,8 @@ mod tests {
         let Some(dir) = dir_claude().map(|d| d.join("projects")) else { return };
         if dir.join("C--Trabajo-GSmart-Mycelium").is_dir() {
             assert_eq!(buscar_proyecto(&dir, r"C:\Trabajo\GSmart\Mycelium").unwrap(), dir.join("C--Trabajo-GSmart-Mycelium"));
-            // Sin distinguir mayúsculas y con barra al final.
-            assert!(buscar_proyecto(&dir, "c:/trabajo/gsmart/mycelium/").is_some());
+            // Sin distinguir mayúsculas (en Windows) y con barra al final.
+            assert!(!cfg!(windows) || buscar_proyecto(&dir, "c:/trabajo/gsmart/mycelium/").is_some());
         }
     }
 
@@ -594,6 +634,8 @@ mod tests {
         assert_eq!(relativa("C:/V/", r"c:\v\a.md"), "a.md");
         assert_eq!(relativa(r"C:\V", r"C:\Otra\a.md"), r"C:\Otra\a.md");
         assert_eq!(relativa(r"C:\V", r"C:\Vecino\a.md"), r"C:\Vecino\a.md");
+        // Un corte que cae en medio de un carácter no entra en pánico.
+        assert_eq!(relativa("C:/Vó", "C:/éV/a.md"), "C:/éV/a.md");
     }
 
     fn temporal(nombre: &str) -> PathBuf {
@@ -612,7 +654,7 @@ mod tests {
         std::fs::write(
             &ruta,
             concat!(
-                r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"meta"}}"#, "\n",
+                r#"{"type":"user","isMeta":true,"cwd":"C:\\V","message":{"role":"user","content":"meta"}}"#, "\n",
                 r#"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#, "\n",
                 r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"  Revisa   la bandeja  "}]}}"#, "\n",
             ),
@@ -630,7 +672,7 @@ mod tests {
         assert_eq!(titulo_de(&ruta).as_deref(), Some("Mío"), "la última línea sin salto también cuenta");
         // Archivo grande: el título está al final, después de la cabeza.
         let mut grande = String::new();
-        grande.push_str(r#"{"type":"user","message":{"role":"user","content":"primero"}}"#);
+        grande.push_str(r#"{"type":"user","cwd":"C:\\V","message":{"role":"user","content":"primero"}}"#);
         grande.push('\n');
         let relleno = format!("{{\"type\":\"assistant\",\"x\":\"{}\"}}\n", "z".repeat(1000));
         while grande.len() < (CABEZA + COLA * 2) as usize {
@@ -643,9 +685,26 @@ mod tests {
         // `custom-title.json` de la carpeta de la sesión manda.
         std::fs::create_dir_all(d.join(id)).unwrap();
         std::fs::write(d.join(id).join("custom-title.json"), r#"{"customTitle":"De la carpeta"}"#).unwrap();
-        let s = sesiones_de(&d);
+        let s = sesiones_de(&d, "C:/V/");
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].titulo.as_deref(), Some("De la carpeta"));
+        // La de otra carpeta que comparte el nombre del proyecto no se lista.
+        assert!(sesiones_de(&d, r"C:\V-").is_empty());
+        assert!(sesiones_de(&d, r"C:\W").is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn una_transcripcion_es_del_vault_por_su_cwd() {
+        let d = temporal("cwd");
+        let r = d.join("s.jsonl");
+        std::fs::write(&r, "{\"type\":\"summary\"}\n{\"type\":\"user\",\"cwd\":\"C:\\\\Notas\\\\Educación\"}\n").unwrap();
+        assert!(es_del_vault(&r, r"C:\Notas\Educación"));
+        assert!(es_del_vault(&r, "C:/Notas/Educación/"));
+        assert!(!es_del_vault(&r, r"C:\Notas\Educaci-n"), "misma carpeta de proyecto, otra ruta");
+        std::fs::write(&r, "{\"type\":\"summary\"}\n").unwrap();
+        assert!(!es_del_vault(&r, r"C:\Notas\Educación"), "sin cwd no se da por suya");
+        assert!(!es_del_vault(&d.join("no-existe.jsonl"), r"C:\Notas"));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -710,7 +769,7 @@ mod tests {
             for a in std::fs::read_dir(s.path().join("subagents")).unwrap().flatten().take(3) {
                 let nombre = a.file_name().to_string_lossy().to_string();
                 let Some(id) = nombre.strip_prefix("agent-").and_then(|n| n.strip_suffix(".jsonl")) else { continue };
-                let ev = leer_agente(&dir, r"C:\Trabajo\GSmart\Mycelium", &sesion, id).unwrap();
+                let Ok(ev) = leer_agente(&dir, r"C:\Trabajo\GSmart\Mycelium", &sesion, id) else { continue };
                 let inicios = ev.iter().filter(|e| e["tipo"] == "paso_inicio").count();
                 let fines = ev.iter().filter(|e| e["tipo"] == "paso_fin").count();
                 assert!(fines <= inicios + 1, "{nombre}: {inicios} inicios, {fines} fines");

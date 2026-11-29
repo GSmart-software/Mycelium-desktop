@@ -1848,6 +1848,46 @@
   font-size: 0.8125rem;
 }
 
+/* ── Imagen o vídeo con dirección web, bajo pedido (`FUN-XL-06`) ──
+   Solo en el panel de Claude (`renderMarkdown` con `imagenesRemotas: false`):
+   «Imagen externa · dominio · Cargar». Un `span` por la misma razón que
+   `.mic-video`: vive dentro del párrafo del `![](…)`. */
+.mic-preview .mic-externa {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.35rem 0.6rem;
+  border: 1px dashed var(--mic-border);
+  border-radius: var(--mic-radius-md);
+  color: var(--mic-text-muted);
+  font-size: 0.8125rem;
+}
+
+.mic-preview .mic-externa-texto {
+  overflow-wrap: anywhere;
+}
+
+.mic-preview .mic-externa-cargar {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--mic-border);
+  border-radius: var(--mic-radius-sm);
+  background: transparent;
+  color: var(--mic-enlace);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mic-preview .mic-externa-cargar:hover {
+  background: var(--mic-bg-hover);
+}
+
+.mic-preview .mic-externa-cargar:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 2px;
+}
+
 /* ── Notas al pie (HU-03 CA7) ────────────────────────────────────── */
 
 .mic-preview .footnotes {

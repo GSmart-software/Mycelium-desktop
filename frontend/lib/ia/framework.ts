@@ -208,7 +208,9 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   tablero de la sesión» de `mycelium-operar`. Y «Por decidir»: `preguntar`
  *   deja una decisión que el usuario tiene que tomar y que no pausa la sesión,
  *   y `resolver` la cierra si se resolvió por otro lado (la IA no responde por
- *   el usuario), con cuándo usarlo y cuándo no.
+ *   el usuario), con cuándo usarlo y cuándo no. Y que un pendiente es un
+ *   recordatorio, no una orden del usuario: los de otra sesión llegan marcados
+ *   y no se ejecutan sin que el usuario lo confirme.
  *   **Minor**: la IA gana una herramienta nueva.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin

@@ -25,18 +25,14 @@ const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).jo
 /** Un contexto más largo que esto se muestra recortado, con «Ver más». */
 const CONTEXTO_CORTO = 180;
 
-/** El evento con el que el tablero pide ir a un globo de la conversación. */
-export const EVENTO_IR_AL_MENSAJE = "mycelium:claude-ir-al-mensaje";
-
 /**
  * Lleva al globo de la conversación donde Claude planteó la pregunta. Lo busca
  * en la pestaña de esta sesión por `data-globo`; si ya no está a la vista (otra
  * vista, un subagente), lo dice.
  */
-function irAlMensaje(desde: HTMLElement | null, sesion: IdSesion, mensaje: string) {
+function irAlMensaje(desde: HTMLElement | null, mensaje: string) {
   const raiz = desde?.closest<HTMLElement>("[data-pestana-claude]") ?? document;
   const globo = raiz.querySelector<HTMLElement>(`[data-globo="${CSS.escape(mensaje)}"]`);
-  window.dispatchEvent(new CustomEvent(EVENTO_IR_AL_MENSAJE, { detail: { sesion, mensaje } }));
   if (!globo) {
     avisar("Ese mensaje no está a la vista en la conversación.");
     return;
@@ -215,7 +211,7 @@ function ItemAbierto({ sesion, p }: { sesion: IdSesion; p: PorDecidir }) {
             <button
               type="button"
               className={cx(styles.pildora, styles.pildoraTenue)}
-              onClick={(e) => irAlMensaje(e.currentTarget, sesion, p.mensaje!)}
+              onClick={(e) => irAlMensaje(e.currentTarget, p.mensaje!)}
             >
               Ver en la conversación
             </button>

@@ -57,6 +57,12 @@ export const panelClaude = {
   escribirCrudo: (sesion: IdSesion, datos: string) => invoke<void>("claude_escribir_crudo", { sesion, datos }),
   renombrar: (sesion: IdSesion, titulo: string) => invoke<void>("claude_renombrar", { sesion, titulo }),
   /**
+   * «Borrar sesión»: la termina si está viva y borra su registro, su entrada del
+   * índice, su tablero y la transcripción de Claude Code (con sus subagentes).
+   * Solo una sesión del vault de esta ventana. Ya no se puede retomar.
+   */
+  borrar: (vault: string, sesion: IdSesion) => invoke<void>("claude_borrar_sesion", { vault, sesion }),
+  /**
    * «Desprender»: la ventana que llama pasa a recibir los eventos de la sesión.
    * Lo puede hacer la ventana del vault (para traerla de vuelta) o una ventana
    * sin vault propio (la desprendida). Si esa se cierra, vuelven a la del vault.

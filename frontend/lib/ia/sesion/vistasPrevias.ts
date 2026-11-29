@@ -122,6 +122,14 @@ export type Mencion = { forma: "wiki" | "md" | "ruta"; ref: string };
 const EXT_RE = "(?:png|jpe?g|gif|webp|svg|bmp|avif|pdf)";
 
 /**
+ * Cuánto de un texto se mira para buscar menciones: las vistas previas son de
+ * lo que Claude nombra al escribir, no de un volcado entero. Con el tope (y el
+ * texto de un enlace acotado a 500 caracteres) la búsqueda tarda poco con
+ * cualquier texto, por largo o raro que sea.
+ */
+export const TOPE_ESCANEO = 20_000;
+
+/**
  * Las menciones a imágenes y PDF de un texto de Claude, en orden y sin
  * repetir: `![[x.png]]` y `[[x.pdf]]`, `![alt](ruta)` y `[texto](ruta)`, y las
  * rutas sueltas (también entre comillas invertidas, que admiten espacios).
@@ -138,7 +146,7 @@ export function mencionesEnTexto(texto: string): Mencion[] {
     salida.push({ forma, ref: limpio });
   };
   // Lo que ya se reconoció se tapa, para que la búsqueda de rutas sueltas no lo cuente dos veces.
-  let resto = texto;
+  let resto = texto.length > TOPE_ESCANEO ? texto.slice(0, TOPE_ESCANEO) : texto;
   const tapar = (re: RegExp, alHallar: (m: RegExpExecArray) => void) => {
     resto = resto.replace(re, (...args) => {
       const m = args.slice(0, -2) as unknown as RegExpExecArray;
@@ -149,7 +157,9 @@ export function mencionesEnTexto(texto: string): Mencion[] {
   // `![[x]]` y `[[x]]`: sin alias (`|…`) ni ancla (`#…`).
   tapar(/!?\[\[([^[\]\n]+)\]\]/g, (m) => sumar("wiki", m[1].split(/\\?\|/)[0].split("#")[0]));
   // `![alt](ruta)` y `[texto](ruta)`, con `<ruta con espacios>` y título opcional.
-  tapar(/!?\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)/g, (m) => {
+  // Las partes van acotadas y sin los caracteres que abren otro enlace: así un
+  // texto con miles de `[` o `[a](` se recorre una vez, no una por cada uno.
+  tapar(/!?\[[^[\]\n]{0,500}\]\((<[^<>\n]{1,1000}>|[^()[\]<\s]{1,1000})(?:\s+(?:"[^"]*"|'[^']*'))?\)/g, (m) => {
     const ref = m[1].startsWith("<") ? m[1].slice(1, -1) : m[1];
     sumar("md", ref);
   });
@@ -255,15 +265,45 @@ export function previasDePaso(p: PasoPrevia, vault: string, indice: IndiceImagen
  * Cuántas páginas tiene un PDF, leyendo su texto crudo (latin1): el mayor
  * `/Count` de un nodo `/Type /Pages` o, si no hay, cuántos `/Type /Page`.
  * `null` si no se puede saber (los objetos van comprimidos en un flujo).
+ *
+ * Un solo recorrido, en orden: cada `<<` abre un diccionario y cada `>>` lo
+ * cierra; un `/Type /Pages` y su `/Count` cuentan si están en el mismo. Tarda
+ * lo mismo con cualquier contenido (corre en el hilo de la ventana con hasta
+ * `MAX_BYTES_PDF` de texto), y solo mira los primeros `TOPE_PDF` caracteres.
  */
-export function paginasDePdf(crudo: string): number | null {
+export function paginasDePdf(crudoEntero: string): number | null {
+  const crudo = crudoEntero.length > TOPE_PDF ? crudoEntero.slice(0, TOPE_PDF) : crudoEntero;
   let max = 0;
-  const arbol = /\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g;
-  for (let m = arbol.exec(crudo); m !== null; m = arbol.exec(crudo)) {
-    const n = Number(m[1] ?? m[2]);
-    if (n > max) max = n;
+  let hojas = 0;
+  const pila: { pages: boolean; count: number }[] = [];
+  let hondos = 0; // los `<<` más allá del tope de la pila
+  const marca = /<<|>>|\/Type\s{0,16}\/Page(s?)(?![a-zA-Z])|\/Count\s{1,16}(\d{1,9})/g;
+  for (let m = marca.exec(crudo); m !== null; m = marca.exec(crudo)) {
+    const t = m[0];
+    if (t === "<<") {
+      // Un PDF roto (o un flujo binario) puede abrir sin cerrar: la pila no crece sin fin.
+      if (pila.length >= 256) hondos++;
+      else pila.push({ pages: false, count: 0 });
+    } else if (t === ">>") {
+      if (hondos > 0) {
+        hondos--;
+        continue;
+      }
+      const d = pila.pop();
+      if (d?.pages && d.count > max) max = d.count;
+    } else if (m[2] !== undefined) {
+      const tope = hondos ? undefined : pila[pila.length - 1];
+      if (tope) tope.count = Number(m[2]);
+    } else if (m[1] === "s") {
+      const tope = hondos ? undefined : pila[pila.length - 1];
+      if (tope) tope.pages = true;
+    } else {
+      hojas++;
+    }
   }
   if (max > 0) return max;
-  const hojas = crudo.match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length ?? 0;
   return hojas > 0 ? hojas : null;
 }
+
+/** Hasta dónde se lee el texto de un PDF para contar sus páginas. */
+export const TOPE_PDF = 4 * 1024 * 1024;

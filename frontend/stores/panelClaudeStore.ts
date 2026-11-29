@@ -47,6 +47,8 @@ type Estado = {
   aplicar: (sesion: IdSesion, eventos: EventoSesion[]) => void;
   /** Quita la vista de memoria (no termina el proceso). */
   olvidar: (sesion: IdSesion) => void;
+  /** «Borrar sesión»: quita su cola (en memoria). */
+  olvidarCola: (sesion: IdSesion) => void;
 
   // ── Agregado por la conversación ──
   borradores: Record<IdSesion, BorradorClaude>;
@@ -114,29 +116,43 @@ type Estado = {
   respuestas: (sesion: IdSesion, respuestas: RespuestaOrden[]) => void;
 };
 
-// ── Persistencia (localStorage: comodidad de esta máquina) ──────────────────
+// ── La cola, en memoria de esta ventana ─────────────────────────────────────
+//
+// La cola sale sola hacia Claude cuando termina el turno, así que solo puede
+// escribirla esta ventana. Vivía en `localStorage`, que comparten todas las
+// ventanas de la app (otro vault, la captura rápida): cualquiera de ellas podía
+// dejar ahí un mensaje que esta mandaba sola al retomar la sesión. Ahora vive
+// en memoria: sobrevive a cerrar la pestaña (spec § 4.9, «se guarda con ella»)
+// pero no a cerrar la ventana o reiniciar, cuando la sesión termina de todos
+// modos. Lo que haya quedado de antes en `localStorage` se borra sin leerlo.
 
-const CLAVE_COLA = (s: IdSesion) => `mycelium.panelClaude.cola.${s}`;
+const PREFIJO_COLA_VIEJA = "mycelium.panelClaude.cola.";
 const CLAVE_TAREAS = "mycelium.panelClaude.tareas";
+const colas = new Map<IdSesion, MensajeEnCola[]>();
 
 function leerCola(sesion: IdSesion): MensajeEnCola[] {
-  try {
-    const t = localStorage.getItem(CLAVE_COLA(sesion));
-    const v = t ? (JSON.parse(t) as unknown) : null;
-    return Array.isArray(v) ? (v as MensajeEnCola[]).filter((m) => m && typeof m.texto === "string") : [];
-  } catch {
-    return [];
-  }
+  return colas.get(sesion) ?? [];
 }
 
 function guardarCola(sesion: IdSesion, cola: MensajeEnCola[]) {
+  if (cola.length) colas.set(sesion, cola);
+  else colas.delete(sesion);
+}
+
+/** Borra las colas que se guardaban en `localStorage` (sin usarlas). */
+function borrarColasViejas() {
   try {
-    if (cola.length) localStorage.setItem(CLAVE_COLA(sesion), JSON.stringify(cola));
-    else localStorage.removeItem(CLAVE_COLA(sesion));
+    const viejas: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(PREFIJO_COLA_VIEJA)) viejas.push(k);
+    }
+    for (const k of viejas) localStorage.removeItem(k);
   } catch {
-    // sin almacenamiento la cola vive en memoria
+    // sin almacenamiento no hay nada que borrar
   }
 }
+if (typeof window !== "undefined") borrarColasViejas();
 
 function leerTareas(): boolean {
   try {
@@ -364,6 +380,7 @@ export const usePanelClaude = create<Estado>()((set, get) => {
       }
     },
     aplicarLocal: (sesion, eventos) => cambiarVista(sesion, (v) => reducirTodos(v, eventos)),
+    olvidarCola: (sesion) => guardarCola(sesion, []),
     olvidar: (sesion) => {
       saliendo.delete(sesion);
       set((s) => {

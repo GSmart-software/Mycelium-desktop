@@ -12,10 +12,12 @@ import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import SelectorModelo from "@/components/claude/conversacion/SelectorModelo";
 import MenuCambios from "@/components/claude/conversacion/MenuCambios";
 import {
+  borrarSesion,
   copiarIdSesion,
   exportarSesion,
   renombrarSesion,
   terminarSesion,
+  textoBorrarSesion,
   verTerminalCruda,
   type Navegar,
   type Origen,
@@ -87,6 +89,17 @@ export function CabeceraChat({ vista, tablero, ventanaPropia, onDesprender, onVo
             .getState()
             .preguntar(`¿Terminar la sesión «${vista.titulo}»? Claude Code se cierra; la conversación queda.`, "Terminar")
             .then((ok) => { if (ok) void terminarSesion(vista.id); }),
+      },
+      {
+        label: "Borrar sesión",
+        danger: true,
+        disabled: demo || ventanaPropia,
+        title: ventanaPropia ? "Desde la ventana de Mycelium" : "Borra la conversación, su tablero y la sesión de Claude Code",
+        onClick: () =>
+          void useConfirmarStore
+            .getState()
+            .preguntar(textoBorrarSesion(vista.titulo), "Borrar")
+            .then((ok) => { if (ok) void borrarSesion(vista.id); }),
       },
     ];
     setMenu({ x: r.right - 200, y: r.bottom + 4, items });
