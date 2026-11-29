@@ -7,10 +7,13 @@ import {
   NOMBRE_OP,
   estadoCanal,
   vistaActividad,
+  type Entrada,
   type EntradaVista,
   type EstadoCanal,
   type Objetivo,
 } from "@/lib/actividadIa";
+import { archivoDeEntrada, existe, partirEfecto, rutaVigente, textoDeEnlace } from "@/lib/actividadEnlaces";
+import { dondeAbrirClic, type DondeAbrir } from "@/lib/enlacesExternos";
 import { describir, esDelDiccionario, motivoSinDeshacer } from "@/lib/deshacerIa";
 import { agruparPorSesion, hace, venceEn, vigentes, type GrupoActividad } from "@/lib/sesionesIa";
 import { useSesionesIaStore } from "@/stores/sesionesIaStore";
@@ -44,6 +47,18 @@ export function ActividadPanel() {
   const sesiones = useSesionesIaStore((s) => s.sesiones);
   const vista = useMemo(() => vistaActividad(entradas), [entradas]);
   const grupos = useMemo(() => agruparPorSesion(vista, sesiones), [vista, sesiones]);
+  // Para los enlaces a los archivos (`DEF-219`): dónde está hoy cada uno y si
+  // sigue en el vault. Una vez por panel, no por fila.
+  const notas = useVaultStore((s) => s.notas);
+  const otros = useVaultStore((s) => s.otros);
+  const contexto = useMemo<ContextoEnlaces>(
+    () => ({
+      entradas,
+      notas: new Set(notas.map((n) => n.id)),
+      otros: new Set(otros.map((o) => o.ruta)),
+    }),
+    [entradas, notas, otros],
+  );
   // Para saber si lo borrado sigue en la papelera (el Deshacer de un borrar).
   useEffect(() => {
     void useVaultStore.getState().loadPapelera().catch(() => {});
@@ -68,7 +83,7 @@ export function ActividadPanel() {
           onKeyDown={(e) => navegarFilas(e, e.currentTarget, "li")}
         >
           {grupos.map((g) => (
-            <Grupo key={g.clave} grupo={g} />
+            <Grupo key={g.clave} grupo={g} contexto={contexto} />
           ))}
         </div>
       )}
@@ -154,7 +169,7 @@ function AvisoInstrucciones() {
 
 // ── Un grupo: lo que hizo una sesión ────────────────────────────────────────
 
-function Grupo({ grupo: g }: { grupo: GrupoActividad }) {
+function Grupo({ grupo: g, contexto }: { grupo: GrupoActividad; contexto: ContextoEnlaces }) {
   const titulo = g.sesion === null ? "Sin sesión identificada" : (g.tarea ?? "Sin tarea declarada");
   return (
     <section className={styles.grupo} aria-label={`${titulo}: lo que hizo, de lo más nuevo a lo más viejo`}>
@@ -171,7 +186,7 @@ function Grupo({ grupo: g }: { grupo: GrupoActividad }) {
       </header>
       <ul className={styles.lista}>
         {g.entradas.map((e) => (
-          <Fila key={e.id} entrada={e} />
+          <Fila key={e.id} entrada={e} contexto={contexto} />
         ))}
       </ul>
     </section>
@@ -355,9 +370,75 @@ function momentoCorto(iso: string): string {
 
 const ETIQUETA_RESULTADO = { fallo: "Falló", rechazado: "Rechazado" } as const;
 
-function Fila({ entrada: e }: { entrada: EntradaVista }) {
+/** Lo que necesita una fila para enlazar su archivo (`DEF-219`). */
+type ContextoEnlaces = {
+  /** El registro entero, en el orden del archivo: para seguir renombres y movimientos. */
+  entradas: readonly Entrada[];
+  /** Los ids de las notas del vault. */
+  notas: ReadonlySet<string>;
+  /** Las rutas de los archivos que no son notas (los del visor). */
+  otros: ReadonlySet<string>;
+};
+
+/**
+ * El nombre de una nota o un archivo del registro, como un `[[enlace]]`
+ * (`DEF-219`): clic lo abre en el panel activo, Ctrl+clic al lado, clic medio
+ * en segundo plano; con el teclado, Enter. Si ya no existe, atenuado, tachado
+ * y sin abrir.
+ */
+function EnlaceArchivo({
+  id,
+  texto,
+  vivo,
+  abrir,
+}: {
+  id: string;
+  texto: string;
+  vivo: boolean;
+  abrir: (id: string, donde: DondeAbrir) => void;
+}) {
+  if (!vivo) {
+    return (
+      <span className={styles.enlaceArchivo} data-falta title="Ya no existe">
+        {texto}
+      </span>
+    );
+  }
+  const ruta = id.startsWith("archivo:") ? id.slice("archivo:".length) : id;
+  return (
+    <a
+      className={styles.enlaceArchivo}
+      href={`#wikilink:${encodeURIComponent(id)}`}
+      title={`${ruta} · Ctrl+clic: al lado · clic medio: en segundo plano`}
+      onClick={(ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        abrir(id, dondeAbrirClic(ev));
+      }}
+      onAuxClick={(ev) => {
+        if (ev.button !== 1) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        abrir(id, "fondo");
+      }}
+    >
+      {texto}
+    </a>
+  );
+}
+
+function Fila({ entrada: e, contexto }: { entrada: EntradaVista; contexto: ContextoEnlaces }) {
   const router = useRouter();
   const deshecha = e.deshechaEn !== null;
+  // El archivo que nombra la entrada, donde está hoy y si sigue (`DEF-219`).
+  const archivo = useMemo(() => {
+    if (e.resultado !== "hecho") return null;
+    const original = archivoDeEntrada(e);
+    if (!original) return null;
+    const vigente = rutaVigente(original, contexto.entradas, e.id);
+    return { original, vigente, vivo: existe(vigente, contexto.notas, contexto.otros) };
+  }, [e, contexto]);
+  const partes = archivo ? (partirEfecto(e.efecto, archivo.original) ?? partirEfecto(e.efecto, archivo.vigente)) : null;
   const [deshaciendo, setDeshaciendo] = useState(false);
   // Se recalcula con el calendario y el vault: si lo que dejó la operación
   // cambió después, deshacer pisaría ese cambio, así que el botón queda
@@ -418,13 +499,27 @@ function Fila({ entrada: e }: { entrada: EntradaVista }) {
       }
       useRecordatoriosStore.getState().enfocar(o.fecha, o.id);
     }
+    // Una nota o un archivo, donde está hoy (`DEF-219`): si el registro la
+    // renombró o la movió después, la ruta nueva.
     const id =
-      o.tipo === "nota" ? o.ruta : o.tipo === "grafo" ? GRAPH_TAB_ID : CALENDAR_TAB_ID;
-    if (o.tipo === "nota" && !useVaultStore.getState().notas.some((n) => n.id === o.ruta)) {
+      o.tipo === "nota" ? (archivo?.vigente ?? o.ruta) : o.tipo === "grafo" ? GRAPH_TAB_ID : CALENDAR_TAB_ID;
+    if (o.tipo === "nota" && !(archivo?.vivo ?? useVaultStore.getState().notas.some((n) => n.id === o.ruta))) {
       avisar(`«${o.ruta}» ya no existe (puede haberse renombrado o borrado).`);
       return;
     }
     tabs.openNote(id);
+    router.replace(`/workspace?note=${encodeURIComponent(id)}`);
+  };
+
+  /** Abrir el archivo del enlace con el gesto del clic, como un `[[enlace]]`. */
+  const abrirArchivo = (id: string, donde: DondeAbrir) => {
+    const tabs = useTabsStore.getState();
+    if (donde === "fondo") {
+      tabs.openNoteBackground(id);
+      return;
+    }
+    if (donde === "pestana") tabs.splitPaneWithNota(id, tabs.activePaneId, "right");
+    else tabs.openNote(id);
     router.replace(`/workspace?note=${encodeURIComponent(id)}`);
   };
 
@@ -453,7 +548,27 @@ function Fila({ entrada: e }: { entrada: EntradaVista }) {
           {momentoCorto(e.momento)}
         </time>
       </p>
-      <p className={styles.efecto}>{e.efecto}</p>
+      {archivo && partes ? (
+        <p className={styles.efecto}>
+          {partes.antes}
+          <EnlaceArchivo id={archivo.vigente} texto={partes.nombre} vivo={archivo.vivo} abrir={abrirArchivo} />
+          {partes.despues}
+        </p>
+      ) : (
+        <>
+          <p className={styles.efecto}>{e.efecto}</p>
+          {archivo && (
+            <p className={styles.efecto}>
+              <EnlaceArchivo
+                id={archivo.vigente}
+                texto={textoDeEnlace(archivo.vigente)}
+                vivo={archivo.vivo}
+                abrir={abrirArchivo}
+              />
+            </p>
+          )}
+        </>
+      )}
       {deshecha && <p className={styles.deshecho}>Deshecho a las {horaLocal(new Date(e.deshechaEn!))}.</p>}
       {e.resultado === "hecho" && (e.objetivo || (e.deshacer && !deshecha)) && (
         <div className={styles.acciones}>
