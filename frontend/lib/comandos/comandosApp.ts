@@ -104,8 +104,8 @@ export async function alternarModoDev(activar?: boolean) {
   const store = useUpdaterStore.getState();
   const actual = (store.estado ?? (await store.cargarEstado()))?.dev ?? false;
   const destino = activar ?? !actual;
-  await store.setDev(destino);
-  avisar(avisoModoDev(destino));
+  // Encenderlo pide confirmación nativa: si se cancela, no hay nada que avisar.
+  if (await store.setDev(destino)) avisar(avisoModoDev(destino));
 }
 
 /** Pasa a la pestaña siguiente (o anterior) del pane activo, con vuelta. */

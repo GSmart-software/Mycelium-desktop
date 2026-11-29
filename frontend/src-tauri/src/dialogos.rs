@@ -64,6 +64,32 @@ pub async fn elegir_carpeta_nativa<R: tauri::Runtime>(
     }
 }
 
+/// Pide una confirmación en un diálogo **nativo** abierto desde Rust, como hijo
+/// de `ventana`. Es la única forma de que un cambio de configuración sensible
+/// dependa de un gesto que la webview no puede fabricar: un `invoke` no puede
+/// pulsar el botón por el usuario. `false` si cancela o cierra el diálogo.
+pub async fn confirmar_nativo<R: tauri::Runtime>(
+    ventana: &tauri::Window<R>,
+    titulo: &str,
+    mensaje: String,
+    aceptar: &str,
+) -> bool {
+    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    ventana
+        .app_handle()
+        .dialog()
+        .message(mensaje)
+        .title(titulo)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(aceptar.into(), "Cancelar".into()))
+        .parent(ventana)
+        .show(move |ok| {
+            let _ = tx.send(ok);
+        });
+    rx.await.unwrap_or(false)
+}
+
 /// Abre el selector, anota la carpeta para esta ventana y devuelve su ruta (o
 /// `null` si se canceló). Es lo único que habilita a `exportar_a_carpeta`,
 /// `carpeta_no_vacia` y a la importación de carpetas a usar una ruta de fuera

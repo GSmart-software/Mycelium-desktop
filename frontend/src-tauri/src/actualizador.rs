@@ -172,8 +172,8 @@ fn motivo_desactivado(clave: &str, endpoint: &str) -> Option<String> {
     }
     if endpoint.is_empty() || endpoint.contains(HOST_SIN_CONFIGURAR) {
         return Some(
-            "No hay servidor de actualizaciones configurado (el endpoint sigue siendo el \
-             de ejemplo). Puedes fijar uno aquí abajo sin recompilar."
+            "No hay servidor de actualizaciones configurado (el endpoint compilado sigue \
+             siendo el de ejemplo)."
                 .into(),
         );
     }
@@ -195,6 +195,9 @@ pub struct EstadoUpdater {
     /// El compilado, para poder volver a él.
     pub endpoint_defecto: String,
     pub endpoint_personalizado: bool,
+    /// `true` solo en la build de desarrollo: en producción el servidor es
+    /// siempre el compilado y Configuración no ofrece cambiarlo.
+    pub endpoint_editable: bool,
     pub auto: bool,
     pub ultima_comprobacion: Option<String>,
     pub version_omitida: Option<String>,
@@ -281,11 +284,27 @@ fn resolver(base: &str, referencia: &str) -> String {
     }
 }
 
+/// ¿Se puede cambiar el servidor de actualizaciones? Solo en la build de
+/// desarrollo: en producción el servidor es siempre el compilado, así que un
+/// script en la webview no tiene cómo redirigir la comprobación diaria ni las
+/// notas que muestra el diálogo de actualización.
+const ENDPOINT_EDITABLE: bool = cfg!(debug_assertions);
+
+/// El endpoint que se usa: el guardado solo si la build lo permite; si no, el
+/// compilado (un valor guardado por una build de desarrollo, o por una versión
+/// anterior, se ignora). Pura, testeable.
+fn endpoint_elegido(guardado: Option<&str>, compilado: &str, editable: bool) -> String {
+    match guardado {
+        Some(g) if editable => g.to_string(),
+        _ => compilado.to_string(),
+    }
+}
+
 /// Endpoint efectivo + comprobación de que el updater está utilizable.
 fn endpoint_efectivo(app: &tauri::AppHandle) -> Result<String, String> {
     let (clave, compilado) = config_compilada(app);
     let cfg = leer_config(&ruta_config(app)?);
-    let endpoint = cfg.endpoint.clone().unwrap_or(compilado);
+    let endpoint = endpoint_elegido(cfg.endpoint.as_deref(), &compilado, ENDPOINT_EDITABLE);
     if let Some(motivo) = motivo_desactivado(&clave, &endpoint) {
         return Err(motivo);
     }
@@ -300,7 +319,7 @@ fn endpoint_efectivo(app: &tauri::AppHandle) -> Result<String, String> {
 pub fn updater_estado(app: tauri::AppHandle) -> Result<EstadoUpdater, String> {
     let (clave, compilado) = config_compilada(&app);
     let cfg = leer_config(&ruta_config(&app)?);
-    let endpoint = cfg.endpoint.clone().unwrap_or_else(|| compilado.clone());
+    let endpoint = endpoint_elegido(cfg.endpoint.as_deref(), &compilado, ENDPOINT_EDITABLE);
     let motivo = motivo_desactivado(&clave, &endpoint);
     Ok(EstadoUpdater {
         habilitado: motivo.is_none(),
@@ -308,7 +327,8 @@ pub fn updater_estado(app: tauri::AppHandle) -> Result<EstadoUpdater, String> {
         version_actual: app.package_info().version.to_string(),
         endpoint,
         endpoint_defecto: compilado,
-        endpoint_personalizado: cfg.endpoint.is_some(),
+        endpoint_personalizado: ENDPOINT_EDITABLE && cfg.endpoint.is_some(),
+        endpoint_editable: ENDPOINT_EDITABLE,
         auto: cfg.auto,
         ultima_comprobacion: cfg.ultima_comprobacion,
         version_omitida: cfg.version_omitida,
@@ -323,28 +343,90 @@ pub fn updater_set_auto(app: tauri::AppHandle, valor: bool) -> Result<(), String
     mutar(&app, |c| c.auto = valor)
 }
 
-/// Activa/desactiva el modo desarrollador (comando oculto `>dev`, `FUN-S-36`).
-#[tauri::command]
-pub fn updater_set_dev(app: tauri::AppHandle, valor: bool) -> Result<(), String> {
-    mutar(&app, |c| c.dev = valor)
+/// ¿Está encendido el modo desarrollador? Lo consultan otros módulos que solo
+/// permiten algo con él encendido (`devtools::alternar_devtools` con `forzar`).
+pub fn modo_dev_activo<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    app.path()
+        .app_config_dir()
+        .map(|d| leer_config(&d.join(ARCHIVO)).dev)
+        .unwrap_or(false)
 }
 
-/// Fija un endpoint propio (o `null` para volver al compilado). Se valida acá
-/// para que un pegado con un espacio no se descubra recién al comprobar.
+// ── Cambios sensibles ───────────────────────────────────────────────────────
+//
+// Encender el modo desarrollador (habilita bajar de versión) y fijar una
+// versión (apaga la comprobación diaria) son configuración de seguridad: si
+// bastara un `invoke`, cualquier script en la webview los cambiaría de forma
+// persistente. Por eso pasan por un diálogo nativo que abre Rust y que la
+// webview no puede contestar. Volver al valor seguro (apagar, soltar la
+// fijación) no pide nada. Esos comandos devuelven `true` si el cambio se
+// aplicó y `false` si el usuario lo canceló. El servidor de actualizaciones
+// no se puede cambiar en producción (`ENDPOINT_EDITABLE`).
+
+/// Normaliza y valida un endpoint pedido. `None` = el compilado. Solo `https`
+/// con host: ni `http`, ni `file:`, ni una ruta local. Pura, testeable.
+fn validar_endpoint(valor: Option<&str>, compilado: &str) -> Result<Option<String>, String> {
+    let Some(v) = valor.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let url = tauri::Url::parse(v).map_err(|_| format!("«{v}» no es una URL válida."))?;
+    if url.scheme() != "https" || url.host_str().map_or(true, str::is_empty) {
+        return Err("El servidor de actualizaciones tiene que ser una URL https:// (el updater \
+                    rechaza el transporte inseguro y las rutas locales)."
+            .into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("La URL del servidor no puede llevar usuario ni contraseña.".into());
+    }
+    // El oficial se guarda como «sin endpoint propio»: es volver al valor seguro.
+    Ok(if v == compilado { None } else { Some(v.to_string()) })
+}
+
+/// ¿Este cambio necesita la confirmación nativa? Solo lo que se aleja del
+/// valor seguro y no es lo que ya está guardado. Pura, testeable.
+fn pide_confirmacion_dev(actual: bool, pedido: bool) -> bool {
+    pedido && !actual
+}
+
+fn pide_confirmacion_fijar(actual: Option<&str>, pedida: Option<&str>) -> bool {
+    pedida.is_some() && pedida != actual
+}
+
+/// Activa/desactiva el modo desarrollador (comando oculto `>dev`, `FUN-S-36`).
+/// Encenderlo pide confirmación nativa.
+#[tauri::command]
+pub async fn updater_set_dev(ventana: tauri::Window, valor: bool) -> Result<bool, String> {
+    let app = ventana.app_handle().clone();
+    let actual = leer_config(&ruta_config(&app)?).dev;
+    if pide_confirmacion_dev(actual, valor) {
+        let ok = crate::dialogos::confirmar_nativo(
+            &ventana,
+            "¿Encender el modo desarrollador?",
+            "Permite instalar versiones anteriores de Mycelium y abrir las herramientas \
+             de desarrollo en cualquier vault.\n\n\
+             Enciéndelo solo si lo pediste tú."
+                .into(),
+            "Encender",
+        )
+        .await;
+        if !ok {
+            return Ok(false);
+        }
+    }
+    mutar(&app, |c| c.dev = valor)?;
+    Ok(true)
+}
+
+/// Fija un endpoint propio (o `null` para volver al compilado). Solo en la
+/// build de desarrollo (ver `ENDPOINT_EDITABLE`). Se valida acá para que un
+/// pegado con un espacio no se descubra recién al comprobar.
 #[tauri::command]
 pub fn updater_set_endpoint(app: tauri::AppHandle, valor: Option<String>) -> Result<(), String> {
-    let limpio = match valor {
-        Some(v) if !v.trim().is_empty() => {
-            let v = v.trim().to_string();
-            if !v.starts_with("https://") {
-                return Err("El endpoint tiene que empezar por https:// (el updater rechaza \
-                            el transporte inseguro en las builds de producción)."
-                    .into());
-            }
-            Some(v)
-        }
-        _ => None,
-    };
+    if !ENDPOINT_EDITABLE {
+        return Err("Solo en la versión de desarrollo.".into());
+    }
+    let (_, compilado) = config_compilada(&app);
+    let limpio = validar_endpoint(valor.as_deref(), &compilado)?;
     mutar(&app, |c| c.endpoint = limpio)
 }
 
@@ -358,13 +440,38 @@ pub fn updater_omitir_version(
 }
 
 /// Fija (o suelta, con `null`) la versión elegida a mano. Con una versión
-/// fijada NO se comprueba nada al arrancar.
+/// fijada NO se comprueba nada al arrancar, así que fijarla pide confirmación
+/// nativa; soltarla, no.
 #[tauri::command]
-pub fn updater_fijar_version(
-    app: tauri::AppHandle,
+pub async fn updater_fijar_version(
+    ventana: tauri::Window,
     version: Option<String>,
-) -> Result<(), String> {
-    mutar(&app, |c| c.version_fijada = version)
+) -> Result<bool, String> {
+    let app = ventana.app_handle().clone();
+    let version = version.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    if let Some(v) = &version {
+        semver::Version::parse(v).map_err(|_| format!("«{v}» no es un número de versión."))?;
+    }
+    let actual = leer_config(&ruta_config(&app)?).version_fijada;
+    if pide_confirmacion_fijar(actual.as_deref(), version.as_deref()) {
+        let v = version.clone().unwrap_or_default();
+        let ok = crate::dialogos::confirmar_nativo(
+            &ventana,
+            "¿Quedarte en esta versión?",
+            format!(
+                "Mycelium quedará fijo en la versión {v} y dejará de buscar actualizaciones \
+                 al arrancar, incluidas las de seguridad, hasta que la sueltes en \
+                 Configuración."
+            ),
+            "Fijar",
+        )
+        .await;
+        if !ok {
+            return Ok(false);
+        }
+    }
+    mutar(&app, |c| c.version_fijada = version)?;
+    Ok(true)
 }
 
 /// Anota que hoy ya se comprobó. La fecha (`AAAA-MM-DD`) la calcula el frontend
@@ -659,6 +766,55 @@ mod tests {
         // Siempre tiene que ser la pedida: un manifiesto que anuncia otra no vale.
         assert!(!version_aceptable(&actual, &v("2.6.0"), Some("2.7.0"), true));
         assert!(!version_aceptable(&actual, &v("2.3.0"), Some("2.4.0"), true));
+    }
+
+    #[test]
+    fn el_endpoint_solo_admite_https_con_host() {
+        let oficial = "https://oficial.example/latest.json";
+        // Vacío o el oficial: sin endpoint propio.
+        assert_eq!(validar_endpoint(None, oficial).unwrap(), None);
+        assert_eq!(validar_endpoint(Some("   "), oficial).unwrap(), None);
+        assert_eq!(validar_endpoint(Some(oficial), oficial).unwrap(), None);
+        assert_eq!(
+            validar_endpoint(Some(" https://pruebas.example/latest.json "), oficial).unwrap(),
+            Some("https://pruebas.example/latest.json".into())
+        );
+        for mal in [
+            "http://pruebas.example/latest.json",
+            "file:///C:/x/latest.json",
+            "C:\\x\\latest.json",
+            "/tmp/latest.json",
+            "https://",
+            "https://usuario:clave@pruebas.example/latest.json",
+            "javascript:alert(1)",
+        ] {
+            assert!(validar_endpoint(Some(mal), oficial).is_err(), "{mal}");
+        }
+    }
+
+    #[test]
+    fn en_produccion_el_endpoint_es_siempre_el_compilado() {
+        let compilado = "https://oficial.example/latest.json";
+        let guardado = Some("https://ajeno.example/latest.json");
+        assert_eq!(endpoint_elegido(guardado, compilado, false), compilado);
+        assert_eq!(endpoint_elegido(None, compilado, false), compilado);
+        // En desarrollo, el guardado gana.
+        assert_eq!(endpoint_elegido(guardado, compilado, true), "https://ajeno.example/latest.json");
+        assert_eq!(endpoint_elegido(None, compilado, true), compilado);
+    }
+
+    #[test]
+    fn solo_alejarse_del_valor_seguro_pide_confirmacion() {
+        // Modo dev: encender sí; apagar o dejarlo como está, no.
+        assert!(pide_confirmacion_dev(false, true));
+        assert!(!pide_confirmacion_dev(true, true));
+        assert!(!pide_confirmacion_dev(true, false));
+        assert!(!pide_confirmacion_dev(false, false));
+        // Fijar: una versión nueva sí; soltar o repetir, no.
+        assert!(pide_confirmacion_fijar(None, Some("2.4.0")));
+        assert!(pide_confirmacion_fijar(Some("2.3.0"), Some("2.4.0")));
+        assert!(!pide_confirmacion_fijar(Some("2.4.0"), Some("2.4.0")));
+        assert!(!pide_confirmacion_fijar(Some("2.4.0"), None));
     }
 
     #[test]

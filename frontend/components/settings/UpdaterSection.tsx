@@ -25,7 +25,8 @@ const texto = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * 2. **Si el updater no está configurado**: el motivo, en vez de botones que no
  *    harían nada. Es el estado en el que está hasta que existan las claves.
  * 3. **Solo en modo desarrollador** (`FUN-S-36`, el comando oculto `>dev` de
- *    la paleta): el endpoint propio y la lista de versiones publicadas.
+ *    la paleta): la lista de versiones publicadas y, solo en la build de
+ *    desarrollo (`endpointEditable`), el endpoint propio.
  */
 export function UpdaterSection() {
   const estado = useUpdaterStore((s) => s.estado);
@@ -184,6 +185,7 @@ export function UpdaterSection() {
       {/* ── Modo desarrollador (FUN-M-16, FUN-S-36) ───────────────────── */}
       {estado.dev && (
         <>
+          {estado.endpointEditable && (
           <div className={styles.field}>
             <label className={styles.label} htmlFor="mic-updater-endpoint">
               Servidor de actualizaciones
@@ -221,6 +223,7 @@ export function UpdaterSection() {
               </p>
             )}
           </div>
+          )}
 
           <div className={styles.field}>
             <span className={styles.label}>Versiones publicadas</span>
