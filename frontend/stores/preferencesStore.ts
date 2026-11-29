@@ -164,6 +164,12 @@ export type Preferencias = {
    */
   graphHoverGlow: number;
   /**
+   * Grafo: atenuar las conexiones al alejar la vista (`DEF-220`). De lejos, con
+   * muchos cúmulos, las aristas tapaban a los nodos; encendida (por defecto),
+   * las comunes bajan de opacidad y de grosor según el zoom y su densidad.
+   */
+  graphAtenuarLejos: boolean;
+  /**
    * Grafo del vault: grupos de color. Cada nodo que cumple una regla (su ruta
    * contiene `value`, tiene la etiqueta `value`, o su nombre contiene `value`)
    * se dibuja con el color del grupo. Gana el primer grupo que coincide.
@@ -230,6 +236,7 @@ const DEFAULT_PREFS: Preferencias = {
   tabWidth: 4,
   graphEdgeDirection: "animated",
   graphHoverGlow: 1,
+  graphAtenuarLejos: true,
   graphColorGroups: [],
   graphExcludeRules: [],
   carpetaEsporas: CARPETA_ESPORAS_DEFECTO,
