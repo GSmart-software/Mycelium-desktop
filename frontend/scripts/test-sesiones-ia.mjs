@@ -53,7 +53,10 @@ const reserva = (sesionId, objetivo, extra = {}) => ({
 
 test("un anuncio de sesión se lee con su cliente; uno sin id usable no sirve", () => {
   const d = s.leerDatosSesion({ id: "4f28-a1b3", pid: 20264, inicio: T0, cliente: { nombre: "claude-code", version: "2.1" } });
-  assert.deepEqual(d, { id: "4f28-a1b3", pid: 20264, inicio: T0, cliente: { nombre: "claude-code", version: "2.1" } });
+  assert.deepEqual(d, { id: "4f28-a1b3", pid: 20264, inicio: T0, cliente: { nombre: "claude-code", version: "2.1" }, panel: null });
+  // La sesión del panel de Claude, si es de una: solo un id simple.
+  assert.equal(s.leerDatosSesion({ id: "4f28-a1b3", panel: "86a374ba-7ad8-4841-98c8-827c90671dac" }).panel, "86a374ba-7ad8-4841-98c8-827c90671dac");
+  assert.equal(s.leerDatosSesion({ id: "4f28-a1b3", panel: "../x" }).panel, null);
   assert.equal(s.leerDatosSesion({ id: "4f28-a1b3", cliente: null }).cliente, null);
   assert.equal(s.leerDatosSesion(null), null);
   assert.equal(s.leerDatosSesion({ id: "con espacio" }), null);
