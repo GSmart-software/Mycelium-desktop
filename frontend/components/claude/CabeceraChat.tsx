@@ -23,6 +23,7 @@ import {
 import { estadoEnPalabras } from "@/lib/claude/estado";
 import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { useConfirmarStore } from "@/stores/confirmarStore";
+import { useVistasPreviasStore } from "@/stores/vistasPreviasStore";
 import styles from "./PestanaClaude.module.css";
 
 type Props = {
@@ -64,6 +65,12 @@ export function CabeceraChat({ vista, tablero, ventanaPropia, onDesprender, onVo
         onClick: () => void exportarSesion(vista.id, navegar),
       },
       { label: "Copiar el id de la sesión", onClick: () => void copiarIdSesion(vista.id) },
+      {
+        // Las miniaturas de las imágenes y los PDF en la conversación (FUN-XL-06): vale para todas las sesiones.
+        label: useVistasPreviasStore.getState().activas ? "Ocultar las vistas previas" : "Mostrar las vistas previas",
+        title: "Las miniaturas de las imágenes y los PDF que Claude crea, lee o menciona",
+        onClick: () => useVistasPreviasStore.getState().alternar(),
+      },
       {
         label: "Terminar sesión",
         danger: true,
