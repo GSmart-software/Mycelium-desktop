@@ -1,16 +1,37 @@
-/* Avisos flotantes (`FUN-M-33`): abajo a la izquierda, encima de la barra de
-   estado y por debajo de la paleta. No tapan la nota, que vive al centro. */
-.pila {
+/* La esquina de abajo a la derecha (`DEF-218`), encima de la barra de estado:
+   la comparten los avisos (`FUN-M-33`), las exportaciones (`FUN-M-22`) y los
+   recordatorios (`FUN-L-22`), una pila sobre la otra para que no se encimen.
+   Antes los avisos iban a la izquierda y tapaban Configuración, el pie del
+   explorador y el rail. */
+.esquina {
   position: fixed;
-  left: 1rem;
+  right: 1rem;
   bottom: calc(var(--mic-statusbar-height) + 0.75rem);
-  /* Por encima de la ventana de Configuración (z-70): los avisos que produce
-     —«se escribieron 843 archivos»— tienen que verse mientras está abierta. */
+  /* Por encima de la ventana de Configuración (z-70) y del modal del
+     calendario (z-75): los avisos que producen —«se escribieron 843
+     archivos»— tienen que verse mientras están abiertos. */
   z-index: 90;
   display: flex;
   flex-direction: column-reverse;
+  align-items: flex-end;
+  /* En una ventana angosta no se sale por la izquierda. */
+  max-width: calc(100vw - 2rem);
+  pointer-events: none;
+}
+
+/* Los avisos, abajo de todo (los más efímeros, junto a la barra de estado).
+   La región está siempre, para que el lector de pantalla anuncie lo que
+   entra; vacía no ocupa lugar, y con avisos se separa de lo que va encima. */
+.pila {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
   gap: 0.5rem;
   pointer-events: none;
+}
+
+.pila:not(:empty) {
+  margin-top: 0.5rem;
 }
 
 .aviso {
@@ -18,7 +39,7 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  max-width: 460px;
+  max-width: min(460px, calc(100vw - 2rem));
   padding: 0.55rem 0.5rem 0.55rem 0.85rem;
   border-radius: var(--mic-radius-md);
   background: var(--mic-bg-surface);
@@ -45,6 +66,7 @@
 .texto {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* La acción es lo vivo del aviso: va en Brote y con rótulo, no en un ícono. */

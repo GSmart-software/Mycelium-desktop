@@ -6,11 +6,22 @@ import { useAvisosStore, type Aviso } from "@/stores/avisosStore";
 import styles from "./Avisos.module.css";
 
 /**
- * Los avisos flotantes de la app (`FUN-M-33`): abajo a la izquierda, sobre la
- * barra de estado. Cuentan algo que acaba de pasar y, cuando hay forma de
- * deshacerlo, la ofrecen ahí mismo.
+ * Los avisos flotantes de la app (`FUN-M-33`): abajo a la derecha, sobre la
+ * barra de estado (`DEF-218`; antes iban a la izquierda y tapaban
+ * Configuración y el pie del explorador). Cuentan algo que acaba de pasar y,
+ * cuando hay forma de deshacerlo, la ofrecen ahí mismo. Van dentro de
+ * `EsquinaDerecha`, abajo de todo.
  */
 const DURACION_MS = 9000;
+
+/**
+ * La esquina de abajo a la derecha, que comparten los avisos (abajo, junto a
+ * la barra de estado), las exportaciones (`Exportaciones`) y los recordatorios
+ * (`TarjetasRecordatorio`). Una sola caja fija para que no se encimen.
+ */
+export function EsquinaDerecha({ children }: { children: React.ReactNode }) {
+  return <div className={styles.esquina}>{children}</div>;
+}
 
 export function Avisos() {
   const avisos = useAvisosStore((s) => s.avisos);
