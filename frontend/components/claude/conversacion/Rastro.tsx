@@ -342,6 +342,8 @@ export function HojaDiferencias({ dif }: { dif: Diferencia }) {
   const [todo, setTodo] = useState(false);
   const sinGuardar = useSyncStore((x) => SIN_GUARDAR.has(x.byNota[dif.ruta] ?? ""));
   const largo = dif.lineas.length > MAX_LINEAS;
+  // El adaptador recorta la hoja (400 líneas): se dice cuántas faltan.
+  const recortada = dif.total !== undefined && dif.total > dif.lineas.length;
   return (
     <div className={s.hojadif}>
       <pre className={largo && !todo ? s.recortada : undefined} aria-label={`Cambios en ${dif.ruta}: ${dif.agregadas} líneas agregadas y ${dif.quitadas} quitadas`}>
@@ -353,9 +355,10 @@ export function HojaDiferencias({ dif }: { dif: Diferencia }) {
           </span>
         ))}
       </pre>
-      {largo && (
+      {(largo || recortada) && (
         <div className={s.pieDif}>
-          <button onClick={() => setTodo(!todo)}>{todo ? "Ver menos" : `Ver las ${dif.lineas.length} líneas`}</button>
+          {largo && <button onClick={() => setTodo(!todo)}>{todo ? "Ver menos" : `Ver las ${dif.lineas.length} líneas`}</button>}
+          {recortada && <span>{`Se muestran ${dif.lineas.length} de ${dif.total} líneas`}</span>}
         </div>
       )}
       {sinGuardar && (

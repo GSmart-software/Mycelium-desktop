@@ -46,7 +46,7 @@ export function sesionDemo(sesion = "demo", t0 = Date.UTC(2026, 10, 28, 17, 20, 
       ] } },
     { tipo: "texto", sesion, ts: s(800), turno, bloque: "b2", delta: "Listo. Pasé el defecto al catálogo como **DEF-189**. Ahora hago el commit.", fin: true },
     { tipo: "paso_inicio", sesion, ts: s(300), turno, paso: "p5", herramienta: "Bash", clase: "ejecutar", objeto: "git commit -m \"docs: DEF-189\"" },
-    { tipo: "permiso_pedido", sesion, ts: s(50), turno, permiso: "perm1", paso: "p5", pedido: { herramienta: "Bash", clase: "ejecutar", resumen: "git commit -m \"docs: DEF-189\"" } },
+    { tipo: "permiso_pedido", sesion, ts: s(50), turno, permiso: "perm1", paso: "p5", pedido: { herramienta: "Bash", clase: "ejecutar", resumen: "git commit -m \"docs: DEF-189\"", entrada: { command: "git commit -m \"docs: DEF-189\"" }, siempre: { etiqueta: "Permitir este comando, tal cual, en esta sesión" } } },
     { tipo: "consumo", sesion, ts: s(10), consumo: { contexto: 38, tokens: 41200, costo_usd: 0.62, limites: [
       { ventana: "cinco_horas", usado: 42, reinicia: "2026-11-28T20:00:00Z" },
       { ventana: "semana", usado: 63, reinicia: "2026-12-03T12:00:00Z" },

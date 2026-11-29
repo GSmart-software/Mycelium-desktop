@@ -73,6 +73,8 @@ export type Diferencia = {
   lineas: { tipo: "+" | "-" | " "; texto: string; numero?: number }[];
   agregadas: number;
   quitadas: number;
+  /** Si `lineas` se recortó: cuántas tendría entera (para «se muestran 400 de N»). */
+  total?: number;
 };
 
 export type ItemPlan = { texto: string; estado: "pendiente" | "en_curso" | "hecho"; forma_activa?: string };
@@ -111,10 +113,22 @@ export type ModeloDisponible = { id: string; nombre: string; descripcion?: strin
 export type PedidoPermiso = {
   herramienta: string;
   clase: ClasePaso;
-  /** Una línea legible: el comando, la ruta, la URL. */
+  /** Lo que se aprueba, entero: el comando, la ruta, la URL (de un MCP, «servidor · herramienta»). */
   resumen: string;
   /** Si es una edición, la diferencia propuesta. */
   diferencia?: Diferencia;
+  /** Una edición de la que no se pudo armar la diferencia: se dice «sin vista previa del cambio». */
+  sin_vista_previa?: boolean;
+  /**
+   * El archivo que toca, siempre visible en la compuerta: relativo si está en el
+   * vault, absoluto si no; `avisos` para lo de fuera del vault o de configuración.
+   */
+  ruta?: { texto: string; en_vault: boolean; avisos?: string[] };
+  /**
+   * Si se ofrece «Permitir siempre en esta sesión» y qué cubre (lo decide el
+   * adaptador, que conoce el vault). Sin él, el botón no aparece.
+   */
+  siempre?: { etiqueta: string };
   entrada?: unknown;
 };
 
