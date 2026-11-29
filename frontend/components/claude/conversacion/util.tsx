@@ -11,6 +11,7 @@ import { resolverReferencia } from "@/lib/wikilinks";
 import { atenderClicEnEnlace, dondeAbrirClic, type DondeAbrir } from "@/lib/enlacesExternos";
 import { esNotaDelVault, esRutaDelVault, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { tabIdDeArchivo } from "@/lib/otrosArchivos";
+import { ALLOW_VIDEO, SANDBOX_VIDEO } from "@/lib/video";
 import { allLeaves, useTabsStore } from "@/stores/tabsStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import s from "./Conversacion.module.css";
@@ -117,9 +118,51 @@ export function Objeto({ objeto, abrir, codigo }: { objeto?: string; abrir: Abri
 }
 
 /**
+ * Las direcciones web que el usuario pidió cargar en esta ventana: siguen
+ * cargadas cuando el globo se vuelve a dibujar (mientras Claude escribe).
+ */
+const externasCargadas = new Set<string>();
+
+/**
+ * Cambia el marcador «Imagen externa · dominio · Cargar» (`renderMarkdown` con
+ * `imagenesRemotas: false`) por la imagen o el reproductor. Solo direcciones web.
+ */
+function cargarExterna(marcador: HTMLElement) {
+  const src = marcador.dataset.src ?? "";
+  if (!/^https?:\/\//i.test(src)) return;
+  if (marcador.dataset.micExterna === "video") {
+    if (!/^https:\/\//i.test(src)) return;
+    const marco = document.createElement("iframe");
+    marco.src = src;
+    marco.title = marcador.dataset.titulo ?? "Vídeo";
+    // Igual que el reproductor de las notas: en un origen opaco, sin tocar la app.
+    marco.setAttribute("sandbox", SANDBOX_VIDEO);
+    marco.setAttribute("allow", ALLOW_VIDEO);
+    marco.loading = "lazy";
+    marco.referrerPolicy = "strict-origin-when-cross-origin";
+    const caja = document.createElement("span");
+    caja.className = "mic-video";
+    caja.append(marco);
+    marcador.replaceWith(caja);
+    return;
+  }
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = marcador.dataset.alt ?? "";
+  img.referrerPolicy = "no-referrer";
+  const ancho = Number(marcador.dataset.ancho);
+  const alto = Number(marcador.dataset.alto);
+  if (ancho > 0) img.width = ancho;
+  if (alto > 0) img.height = alto;
+  marcador.replaceWith(img);
+}
+
+/**
  * Markdown de un globo con el renderizador de lectura de Mycelium (`renderMarkdown`:
  * `[[enlaces]]`, callouts, código; saneado, `DEF-160`). Los enlaces abren la nota
  * (Ctrl+clic: al lado) y los que no existen se marcan como en la vista de lectura.
+ * Las imágenes y los vídeos con dirección web no se cargan solos: quedan como
+ * «Imagen externa · dominio · Cargar», y los enlaces a la web muestran su destino.
  */
 export const Markdown = memo(function Markdown({
   texto,
@@ -131,14 +174,31 @@ export const Markdown = memo(function Markdown({
   escribiendo?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => renderMarkdown(texto), [texto]);
+  const html = useMemo(() => renderMarkdown(texto, { imagenesRemotas: false }), [texto]);
   const notas = useVaultStore((x) => x.notas);
   const carpetas = useVaultStore((x) => x.carpetas);
   useEffect(() => {
     if (ref.current) markMissingWikilinks(ref.current, notas, carpetas);
   }, [html, notas, carpetas]);
-  const alClic = (e: React.MouseEvent) =>
+  useEffect(() => {
+    if (!externasCargadas.size) return;
+    ref.current?.querySelectorAll<HTMLElement>(".mic-externa").forEach((m) => {
+      if (externasCargadas.has(m.dataset.src ?? "")) cargarExterna(m);
+    });
+  }, [html]);
+  const alClic = (e: React.MouseEvent) => {
+    const boton = (e.target as HTMLElement).closest?.(".mic-externa-cargar");
+    const marcador = boton?.closest<HTMLElement>(".mic-externa");
+    if (marcador) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type !== "click") return;
+      externasCargadas.add(marcador.dataset.src ?? "");
+      cargarExterna(marcador);
+      return;
+    }
     atenderClicEnEnlace(e, { abrirNota: (destino, donde) => abrir({ titulo: destino }, donde) });
+  };
   return (
     <>
       <div

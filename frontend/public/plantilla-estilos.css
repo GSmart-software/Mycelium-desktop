@@ -1203,6 +1203,9 @@
      --mic-claude-error-texto  el texto rojo (falló, límite alcanzado)
      --mic-claude-luz          cuánta luz de la atmósfera lleva el fondo (un %)
      --mic-claude-red          cuánto se ve la red de micelio del fondo (0 a 1)
+   Una imagen o un vídeo con dirección web en una respuesta no se carga solo:
+   es .mic-externa («Imagen externa · dominio»), con su texto en
+   .mic-externa-texto y el botón «Cargar» en .mic-externa-cargar.
    ========================================================================== */
 
 /* Sin la red de micelio ni las luces del fondo:
@@ -1215,6 +1218,12 @@
 /* La hifa en el color de acento, sin mezclarla con el brillo:
 .mic-claude {
   --mic-claude-hifa: var(--mic-accent);
+}
+*/
+
+/* El marcador de una imagen externa, sin el borde punteado:
+.mic-claude .mic-externa {
+  border-style: solid;
 }
 */
 
