@@ -24,7 +24,8 @@
  *
  * El token de `--token` (o uno al azar) es el **de arranque**, como en Mycelium:
  * solo vale para un `POST /canje`, que devuelve el de la sesión; las demás rutas
- * solo aceptan ese. Cada 401 se anota con el token que trajo, para ver si algo
+ * solo aceptan ese. Cada 401 se anota con qué token trajo (de arranque, de sesión, otro o
+ * ninguno; nunca la cabecera tal cual), para ver si algo
  * que no es el adaptador intentó entrar.
  *
  * `--permisos permitir|negar` responde solo cada `permiso_pedido` (tras 300 ms);
@@ -32,7 +33,7 @@
  * Es una herramienta de prueba: no forma parte del bundle de la app.
  */
 import { createServer } from "node:http";
-import { appendFileSync, existsSync, readFileSync, watchFile, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, watchFile, writeFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
@@ -56,6 +57,17 @@ const SILENCIO = bandera("silencio");
 const ESPERA_MAX_MS = 25_000;
 
 const ordenes = [];
+/**
+ * Qué token trajo un pedido rechazado, para el registro: nunca la cabecera tal
+ * cual (lo que llega por la red no se escribe a disco).
+ */
+function queToken(cabecera) {
+  if (!cabecera) return "ninguno";
+  if (cabecera === `Bearer ${ARRANQUE}`) return "arranque";
+  if (token !== null && cabecera === `Bearer ${token}`) return "sesion";
+  return "otro";
+}
+
 /** Long-polls esperando órdenes. */
 let esperando = [];
 /** Permisos pedidos sin responder, en orden. */
@@ -104,13 +116,13 @@ const servidor = createServer(async (req, res) => {
     }
     res.writeHead(401).end();
     log("✗ 401 canje", req.method, JSON.stringify(traido.slice(0, 80)));
-    if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), rechazo: url.pathname, traido })}\n`);
+    if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), rechazo: url.pathname, traido: queToken(traido) })}\n`);
     return;
   }
   if (token === null || traido !== `Bearer ${token}`) {
     res.writeHead(401).end();
     log("✗ 401", req.method, url.pathname, JSON.stringify(traido.slice(0, 80)));
-    if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), rechazo: url.pathname, traido })}\n`);
+    if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), rechazo: url.pathname, traido: queToken(traido) })}\n`);
     return;
   }
   try {
@@ -139,7 +151,9 @@ const servidor = createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && url.pathname === "/ordenes") {
-      const espera = Math.min(Number(url.searchParams.get("espera") ?? 0) || 0, ESPERA_MAX_MS);
+      let espera = Number(url.searchParams.get("espera") ?? 0);
+      if (!(espera > 0)) espera = 0;
+      if (espera > ESPERA_MAX_MS) espera = ESPERA_MAX_MS;
       const entregar = () => {
         const lote = ordenes.splice(0);
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(lote));
@@ -234,7 +248,8 @@ servidor.listen(PUERTO, "127.0.0.1", () => {
   for (const [k, v] of Object.entries(entorno)) log(`  ${k}=${v}`);
   if (REGISTRO) {
     writeFileSync(`${REGISTRO}.env`, JSON.stringify(entorno, null, 2));
-    if (!existsSync(REGISTRO)) writeFileSync(REGISTRO, "");
+    // Crearlo si no existe, sin comprobar antes (`a` no trunca lo que ya hubiera).
+    writeFileSync(REGISTRO, "", { flag: "a" });
   }
 });
 
@@ -243,7 +258,7 @@ if (process.stdin.isTTY || !process.stdin.closed) {
 }
 
 if (ARCHIVO_ORDENES) {
-  if (!existsSync(ARCHIVO_ORDENES)) writeFileSync(ARCHIVO_ORDENES, "");
+  writeFileSync(ARCHIVO_ORDENES, "", { flag: "a" });
   let leidas = readFileSync(ARCHIVO_ORDENES, "utf8").split("\n").length - 1;
   watchFile(ARCHIVO_ORDENES, { interval: 200 }, () => {
     const lineas = readFileSync(ARCHIVO_ORDENES, "utf8").split("\n");
