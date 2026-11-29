@@ -53,6 +53,12 @@ export const panelClaude = {
     invoke<EventoSesion[]>("claude_agente", { vault, sesion, agente }),
   /** El id del PTY oculto, para «Ver la terminal cruda» (se abre como una consola). */
   terminalCruda: (sesion: IdSesion) => invoke<string>("claude_terminal_cruda", { sesion }),
+  /**
+   * Agregado: la clave con que llegan a esta ventana los eventos del panel
+   * (`clave` en el cuerpo de `EVENTO_TAURI*` y del aviso de «Desprender»). Un
+   * evento sin ella no lo mandó Rust: se descarta (ver `canal.ts`).
+   */
+  claveEventos: () => invoke<string>("claude_clave_eventos"),
   renombrar: (sesion: IdSesion, titulo: string) => invoke<void>("claude_renombrar", { sesion, titulo }),
   /**
    * «Desprender»: la ventana que llama pasa a recibir los eventos de la sesión.

@@ -17,7 +17,7 @@ import { ControlesVentana } from "@/components/ventana/ControlesVentana";
 import { Avisos } from "@/components/workspace/Avisos";
 import { DialogoConfirmar } from "@/components/workspace/DialogoConfirmar";
 import { fijarVaultDeVentanaPropia, refrescarSesiones } from "@/lib/claude/acciones";
-import { escucharVolver, volverAMycelium } from "@/lib/claude/desprender";
+import { volverAMycelium } from "@/lib/claude/desprender";
 import { IconoClaude } from "@/lib/claude/icono";
 import { useTituloClaude } from "@/lib/claude/useNombresClaude";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
@@ -59,7 +59,6 @@ export function VentanaClaude() {
         // recibiría lo que pasa en la sesión.
         if (!/ya no está abierta/.test(String(e))) avisarFallo("mostrar la sesión en esta ventana")(e);
       }
-      void escucharVolver();
       void refrescarSesiones();
       setSesion(s);
     })();

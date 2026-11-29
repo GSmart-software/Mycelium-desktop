@@ -110,6 +110,46 @@ struct Interior {
     /// Las sesiones retomadas que se están lanzando (dos pedidos a la vez con
     /// el mismo `retomar` lanzarían dos procesos).
     creando: Mutex<HashSet<String>>,
+    /// La clave de los eventos de cada ventana (ver [`emitir_a`]): etiqueta → clave.
+    claves: Mutex<HashMap<String, String>>,
+}
+
+// ── Los eventos del panel, solo de Rust ─────────────────────────────────────
+
+/// La clave de los eventos del panel de la ventana `etiqueta`, creándola la
+/// primera vez. La ventana la pide con `claude_clave_eventos` (Rust sabe quién
+/// llama) y descarta los eventos del panel que no la traen.
+fn clave_de(state: &PanelState, etiqueta: &str) -> Option<String> {
+    let mut claves = bloquear(&state.0.claves);
+    if let Some(c) = claves.get(etiqueta) {
+        return Some(c.clone());
+    }
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).ok()?;
+    let c: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    claves.insert(etiqueta.to_string(), c.clone());
+    Some(c)
+}
+
+/// Emite un evento del panel **solo** a la ventana `etiqueta`, con su clave.
+///
+/// Un `emit` desde el JavaScript de cualquier ventana llega también a los
+/// oyentes de otra (los permisos de eventos de Tauri no dicen quién emitió):
+/// con la clave, que solo Rust y esa ventana conocen, la ventana distingue lo
+/// que viene de Rust. Sin clave (no se pudo generar), no se emite.
+pub fn emitir_a(app: &AppHandle, etiqueta: &str, evento: &str, mut cuerpo: Value) {
+    let Some(clave) = clave_de(&app.state::<PanelState>(), etiqueta) else { return };
+    if let Value::Object(m) = &mut cuerpo {
+        m.insert("clave".into(), json!(clave));
+    }
+    let _ = app.emit_to(etiqueta, evento, cuerpo);
+}
+
+/// Agregado al contrato: la clave con que llegan a esta ventana los eventos
+/// del panel (`clave` en su cuerpo). Los que no la traen no son de Rust.
+#[tauri::command]
+pub fn claude_clave_eventos(ventana: tauri::Window, state: tauri::State<'_, PanelState>) -> Result<String, String> {
+    clave_de(&state, ventana.label()).ok_or_else(|| "No se pudo generar la clave de los eventos del panel.".into())
 }
 
 // ── Lo que Rust teclea en la terminal oculta ────────────────────────────────
@@ -378,7 +418,7 @@ impl Emisor for EmisorTauri {
             });
         }
         if let Some(r) = self.receptor(sesion) {
-            let _ = self.app.emit_to(r.as_str(), EVENTO_EVENTOS, json!({ "sesion": sesion, "eventos": eventos }));
+            emitir_a(&self.app, &r, EVENTO_EVENTOS, json!({ "sesion": sesion, "eventos": eventos }));
         }
     }
 
@@ -393,7 +433,7 @@ impl Emisor for EmisorTauri {
             }
         }
         if let Some(r) = self.receptor(sesion) {
-            let _ = self.app.emit_to(r.as_str(), EVENTO_RESPUESTAS, json!({ "sesion": sesion, "respuestas": respuestas }));
+            emitir_a(&self.app, &r, EVENTO_RESPUESTAS, json!({ "sesion": sesion, "respuestas": respuestas }));
         }
     }
 }
@@ -782,7 +822,7 @@ fn terminada(app: &AppHandle, estado: &PanelState, id: &str, codigo: i64, compar
         let c = bloquear(compartido);
         (c.receptor.clone(), c.cruda.clone())
     };
-    let _ = app.emit_to(receptor.as_str(), EVENTO_FIN, json!({ "sesion": id, "codigo": codigo }));
+    emitir_a(app, &receptor, EVENTO_FIN, json!({ "sesion": id, "codigo": codigo }));
     if let Some(v) = cruda {
         let _ = app.emit_to(v.as_str(), "terminal-salida", json!({ "id": format!("{PREFIJO_TERMINAL}{id}") }));
     }
@@ -1171,6 +1211,8 @@ pub fn cerrar_de_ventana(state: &PanelState, etiqueta: &str) {
     for id in muertas {
         teclado.remove(&id);
     }
+    drop(teclado);
+    bloquear(&state.0.claves).remove(etiqueta);
 }
 
 #[cfg(test)]
@@ -1247,6 +1289,17 @@ mod tests {
         }
         assert_eq!(h.ver().len(), TOPE_HISTORIAL);
         assert!(h.ver().chars().all(|c| c == 'x'));
+    }
+
+    #[test]
+    fn cada_ventana_tiene_su_clave_de_eventos() {
+        let estado = PanelState::default();
+        let a = clave_de(&estado, "vault-1").unwrap();
+        assert_eq!(a.len(), 64);
+        assert_eq!(clave_de(&estado, "vault-1").unwrap(), a, "la misma mientras viva la ventana");
+        assert_ne!(clave_de(&estado, "vault-2").unwrap(), a);
+        cerrar_de_ventana(&estado, "vault-1");
+        assert_ne!(clave_de(&estado, "vault-1").unwrap(), a, "al cerrarla se olvida");
     }
 
     #[test]

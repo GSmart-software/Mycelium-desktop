@@ -55,6 +55,15 @@ export const RUTAS = { eventos: "/eventos", ordenes: "/ordenes", respuestas: "/r
 export const ESPERA_MAX_MS = 25_000;
 export const TOPE_CUERPO = 4 * 1024 * 1024;
 
+/**
+ * Agregado: todos los eventos Tauri del panel (`EVENTO_TAURI*`) los emite Rust
+ * solo a la ventana que corresponde y llevan `clave`, la de esa ventana
+ * (`panelClaude.claveEventos()`). El JavaScript de cualquier ventana puede
+ * emitir un evento con el mismo nombre, así que los oyentes descartan el que
+ * no trae la clave.
+ */
+export type ConClave = { clave?: string };
+
 /** Evento Tauri con el que llegan los eventos a la ventana: `{ sesion, eventos: EventoSesion[] }`. */
 export const EVENTO_TAURI = "panel-claude-eventos";
 /** Evento Tauri cuando el proceso de una sesión termina: `{ sesion, codigo }`. */

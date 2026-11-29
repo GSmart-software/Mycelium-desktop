@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/reductor";
-import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS } from "@/lib/ia/sesion/canal";
+import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS, type ConClave } from "@/lib/ia/sesion/canal";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
@@ -575,17 +575,19 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
   escuchando ??= (async () => {
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
     const ventana = getCurrentWebviewWindow();
-    await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] }>(EVENTO_TAURI, ({ payload }) => {
-      if (!payload?.sesion || !Array.isArray(payload.eventos)) return;
+    // Solo lo que emite Rust para esta ventana trae su clave (ver `canal.ts`).
+    const clave = await panelClaude.claveEventos();
+    await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] } & ConClave>(EVENTO_TAURI, ({ payload }) => {
+      if (payload?.clave !== clave || !payload.sesion || !Array.isArray(payload.eventos)) return;
       usePanelClaude.getState().aplicar(payload.sesion, payload.eventos);
     });
     // Las respuestas a las órdenes (las de los botones de los mods las sigue también `pulsarModsStore`).
-    await ventana.listen<{ sesion: IdSesion; respuestas: RespuestaOrden[] }>(EVENTO_TAURI_RESPUESTAS, ({ payload }) => {
-      if (!payload?.sesion || !Array.isArray(payload.respuestas) || vigiladas.size === 0) return;
+    await ventana.listen<{ sesion: IdSesion; respuestas: RespuestaOrden[] } & ConClave>(EVENTO_TAURI_RESPUESTAS, ({ payload }) => {
+      if (payload?.clave !== clave || !payload.sesion || !Array.isArray(payload.respuestas) || vigiladas.size === 0) return;
       usePanelClaude.getState().respuestas(payload.sesion, payload.respuestas);
     });
-    await ventana.listen<{ sesion: IdSesion; codigo?: number | null }>(EVENTO_TAURI_FIN, ({ payload }) => {
-      if (!payload?.sesion) return;
+    await ventana.listen<{ sesion: IdSesion; codigo?: number | null } & ConClave>(EVENTO_TAURI_FIN, ({ payload }) => {
+      if (payload?.clave !== clave || !payload.sesion) return;
       const v = usePanelClaude.getState().sesiones[payload.sesion];
       if (v?.estado === "terminada") return;
       const motivo = payload.codigo === undefined || payload.codigo === null ? undefined : `Claude Code se cerró (código ${payload.codigo}).`;

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { EventoSesion, IdSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
-import { EVENTO_TAURI, EVENTO_TAURI_RESPUESTAS } from "@/lib/ia/sesion/canal";
+import { EVENTO_TAURI, EVENTO_TAURI_RESPUESTAS, type ConClave } from "@/lib/ia/sesion/canal";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { debeReintentar, mensajePulsar, type ResultadoPulsar } from "@/components/claude/mods/pulsar";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
@@ -135,14 +135,16 @@ export function iniciarEscuchaPulsar(): Promise<void> {
   escuchando ??= (async () => {
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
     const ventana = getCurrentWebviewWindow();
-    await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] }>(EVENTO_TAURI, ({ payload }) => {
-      if (!esperas.size || !Array.isArray(payload?.eventos)) return;
+    // Solo lo que emite Rust para esta ventana trae su clave (ver `canal.ts`).
+    const clave = await panelClaude.claveEventos();
+    await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] } & ConClave>(EVENTO_TAURI, ({ payload }) => {
+      if (payload?.clave !== clave || !esperas.size || !Array.isArray(payload.eventos)) return;
       for (const e of payload.eventos) {
         if (e.tipo === "mods_pulsar_fin") esperas.get(e.pulsar)?.({ ok: e.ok, ...(e.error ? { error: e.error } : {}) });
       }
     });
-    await ventana.listen<{ sesion: IdSesion; respuestas: RespuestaOrden[] }>(EVENTO_TAURI_RESPUESTAS, ({ payload }) => {
-      if (!esperas.size || !Array.isArray(payload?.respuestas)) return;
+    await ventana.listen<{ sesion: IdSesion; respuestas: RespuestaOrden[] } & ConClave>(EVENTO_TAURI_RESPUESTAS, ({ payload }) => {
+      if (payload?.clave !== clave || !esperas.size || !Array.isArray(payload.respuestas)) return;
       // Solo las que no se armaron: las armadas terminan en `mods_pulsar_fin`.
       for (const r of payload.respuestas) if (r && !r.ok) esperas.get(r.orden_id)?.({ ok: false, error: r.error });
     });
