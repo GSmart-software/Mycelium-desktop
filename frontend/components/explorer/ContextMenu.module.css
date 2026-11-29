@@ -131,3 +131,17 @@
   font-weight: 600;
   background-color: color-mix(in srgb, var(--mic-glow) 8%, transparent);
 }
+
+/* Título de un grupo de entradas (`FUN-XL-06`: «Claude · <sesión>»): sin
+   acción, en tinta tenue mezclada con la principal para quedar en ≥ 4,5:1. */
+.encabezado {
+  padding: 0.35rem 0.6rem 0.15rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}

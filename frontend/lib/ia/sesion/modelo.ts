@@ -1,0 +1,331 @@
+/**
+ * El modelo de vista de una sesión de IA (`FUN-XL-06`): lo que la pestaña de
+ * conversación dibuja, derivado de los eventos del protocolo (`protocolo.ts`) por
+ * el reductor (`reductor.ts`). Solo tipos.
+ *
+ * Quién usa qué:
+ * - La pestaña y el panel izquierdo (estado, actividad, subagentes, consumo,
+ *   permisos pendientes) leen `VistaSesion` de `stores/panelClaudeStore.ts`.
+ * - La conversación dibuja `elementos` y `actividad`.
+ * - El reductor es el único que escribe una `VistaSesion`.
+ */
+import type {
+  ArbolMod,
+  Capacidad,
+  ClasePaso,
+  ComandoDisponible,
+  Consumo,
+  Diferencia,
+  IdAgente,
+  IdPaso,
+  IdPermiso,
+  IdSesion,
+  IdTurno,
+  ItemPlan,
+  ModeloDisponible,
+  PedidoPermiso,
+} from "./protocolo";
+
+/** Estado de la sesión, dicho con palabras en la interfaz (spec § 7). */
+export type EstadoSesion =
+  | "sin_conexion" // todavía no llegó `hola`, o el adaptador se fue
+  | "arrancando"
+  | "quieta"
+  | "pensando"
+  | "escribiendo"
+  | "ejecutando" // hay un paso en curso
+  | "esperando_agentes"
+  | "esperando_permiso"
+  | "esperando_terminal"
+  | "reintentando"
+  | "error"
+  | "limite"
+  | "terminada";
+
+/** Un paso del rastro (spec § 4.2). Los agrupados son varios pasos de la misma clase seguidos. */
+export type Paso = {
+  id: IdPaso;
+  turno: IdTurno;
+  herramienta: string;
+  clase: ClasePaso;
+  objeto?: string;
+  entrada?: unknown;
+  inicio: number;
+  fin?: number;
+  estado: "en_curso" | "ok" | "error" | "negado";
+  resumen?: string;
+  salida?: string;
+  diferencia?: Diferencia;
+  /** Subagentes lanzados por este paso. */
+  agentes?: IdAgente[];
+  agente?: IdAgente;
+  /**
+   * Un paso que no es una herramienta, sino algo que Mycelium arma con los
+   * eventos: el razonamiento («Pensó · 4 s»), un reintento, el plan
+   * («Armó el plan · 3 pasos») o un aviso de la cola («Le avisaste…»).
+   */
+  especial?: EspecialPaso;
+  /** El texto de un paso especial: el motivo de un reintento, lo que se avisó. */
+  texto?: string;
+  /** Para el paso del plan: su tamaño y en qué ítem va (el en curso, o los hechos). */
+  plan?: { total: number; posicion: number; primero: boolean };
+  /** Se cortó por una interrupción (el turno terminó con el paso en curso). */
+  cortado?: boolean;
+  /** Para «Enviar ahora»: se cortó para atender el mensaje del usuario (§ 4.9). */
+  paraEnviar?: boolean;
+  /** Un aviso sin interrumpir: si Claude ya lo vio, o si terminó antes de verlo. */
+  aviso?: { id: string; estado: "pendiente" | "visto" | "no_visto" };
+};
+
+/** Lo que no es una herramienta pero va en el rastro (ver `Paso.especial`). */
+export type EspecialPaso = "pensar" | "reintento" | "plan" | "aviso";
+
+/** De qué es una marca centrada: decide cómo la arma la interfaz (con la hora local). */
+export type ClaseMarca =
+  | "dia" // «Hoy · 14:20»: `texto` es la fecha local `AAAA-MM-DD`
+  | "fin" // «Turno terminado · 48 s»
+  | "interrumpido" // «Interrumpido por ti · 14:23»
+  | "interrumpido_enviar" // «Interrumpido para enviar tu mensaje · 14:22:40»
+  | "modelo" // «Modelo cambiado a Sonnet 4.5 · /model»
+  | "encargo" // «Subagente · encargado a las 14:22:14»
+  | "devolvio"; // «Devolvió el resultado a la sesión · 14:20:52 · 4 pasos · 9 s»
+
+/** De qué es un mensaje del sistema (§ 7). */
+export type ClaseSistema = "error" | "limite" | "terminal" | "terminada" | "info";
+
+/** Lo que aparece en la conversación, en orden. */
+export type Elemento =
+  | { tipo: "marca"; id: string; texto: string; ts: number; clase?: ClaseMarca } // «Hoy · 14:20», «Turno terminado · 48 s», «Interrumpido por ti»
+  | { tipo: "usuario"; id: string; turno: IdTurno; texto: string; adjuntos: string[]; ts: number }
+  | { tipo: "ia"; id: string; turno: IdTurno; texto: string; completo: boolean; ts: number; agente?: IdAgente }
+  | { tipo: "pasos"; id: string; turno: IdTurno; pasos: IdPaso[] } // un rastro: pasos seguidos entre dos globos
+  | {
+      tipo: "permiso";
+      id: IdPermiso;
+      turno: IdTurno;
+      pedido: PedidoPermiso;
+      estado: "pendiente" | "permitido" | "negado";
+      ts: number;
+      /** El paso que espera el permiso, si el adaptador lo dice. */
+      paso?: IdPaso;
+      /** El subagente que lo pidió (la compuerta va igual en la conversación de la sesión). */
+      agente?: IdAgente;
+      /** Quién lo resolvió y cuándo. */
+      por?: "usuario" | "regla" | "terminal";
+      resuelto?: number;
+    }
+  /**
+   * Un comando `/` que corrió la pestaña: se dibuja como lo que escribió la
+   * persona (en mono) y, debajo, su salida.
+   */
+  | {
+      tipo: "comando";
+      id: string;
+      nombre: string;
+      argumentos?: string;
+      ts: number;
+      estado: "corriendo" | "ok" | "error";
+      salida?: string;
+      error?: string;
+      fin?: number;
+      /** La orden que lo pidió (para no repetir su error como mensaje del sistema). */
+      orden?: string;
+      /** Un comando de la consola corrido con `!` (`nombre` es el comando entero). */
+      bash?: boolean;
+    }
+  | {
+      tipo: "sistema";
+      id: string;
+      nivel: "info" | "aviso" | "error";
+      texto: string;
+      ts: number;
+      clase?: ClaseSistema;
+      /** El detalle técnico (plegado): el código de un error. */
+      detalle?: string;
+      /** Hora de vuelta de un límite (ISO 8601). */
+      vuelve?: string;
+      /** Ya no pide nada (la espera en la terminal se resolvió). */
+      resuelto?: boolean;
+    };
+
+/** La línea de actividad (spec § 4.3): el presente, armado con eventos. */
+export type Actividad = {
+  /** Verbo y objeto ya listos para mostrar: «Leyendo», «docs/Bandeja de entrada.md». */
+  verbo: string;
+  objeto?: string;
+  /** Detalle extra: «Explore está leyendo …», «la API está sobrecargada». */
+  detalle?: string;
+  desde: number;
+  tono: "normal" | "aviso" | "error" | "quieta";
+  /** A qué lleva un clic: un paso, la compuerta o la mitad de subagentes. */
+  destino?: { tipo: "paso"; id: IdPaso } | { tipo: "permiso"; id: IdPermiso } | { tipo: "agentes" };
+  /** Qué situación es (decide cómo se dibuja el objeto y la hora). */
+  clase?: ClaseActividad;
+  /** La clase del paso en curso: el objeto es un `[[enlace]]`, un comando… */
+  clasePaso?: ClasePaso;
+  /** Una hora que no es «desde»: la del próximo reintento, la de vuelta de un límite. */
+  hora?: number;
+  /** Con subagentes: el que se movió último y qué hace («Explore está leyendo …»). */
+  agente?: { tipo: string; verbo: string; objeto?: string; clasePaso?: ClasePaso };
+  /** En la vista de un subagente: cuántos pasos lleva. */
+  pasos?: number;
+};
+
+export type ClaseActividad =
+  | "conectando"
+  | "quieta"
+  | "interrumpido"
+  | "pensando"
+  | "escribiendo"
+  | "paso"
+  | "agentes"
+  | "permiso"
+  | "terminal"
+  | "reintento"
+  | "error"
+  | "limite"
+  | "terminada"
+  | "terminado"; // un subagente que ya devolvió su resultado
+
+export type VistaAgente = {
+  id: IdAgente;
+  tipoAgente: string;
+  tarea: string;
+  estado: "trabajando" | "esperando_permiso" | "terminado" | "error";
+  inicio: number;
+  fin?: number;
+  pasos: number;
+  /** La línea de actividad del agente. */
+  actividad?: Actividad;
+  padrePaso?: IdPaso;
+  transcripcion?: string;
+  /** Su conversación en vivo (los eventos con `agente`), para verlo sin transcripción. */
+  elementos?: Elemento[];
+  duracionMs?: number;
+  /** El turno en que lo lanzaron (para «recientes son los de los dos últimos turnos»). */
+  turno?: IdTurno;
+};
+
+export type MensajeEnCola = {
+  id: string;
+  texto: string;
+  adjuntos: string[];
+  creado: number;
+  /** La sesión terminó o falló con el mensaje todavía en cola (§ 4.9). */
+  noEnviado?: boolean;
+};
+
+export type VistaSesion = {
+  id: IdSesion;
+  titulo: string;
+  servicio?: string;
+  versionAdaptador?: string;
+  capacidades: Capacidad[];
+  estado: EstadoSesion;
+  modelo?: string;
+  modelos: ModeloDisponible[];
+  comandos: ComandoDisponible[];
+  elementos: Elemento[];
+  pasos: Record<IdPaso, Paso>;
+  agentes: Record<IdAgente, VistaAgente>;
+  /** Orden de los agentes para la mitad de abajo del panel. */
+  ordenAgentes: IdAgente[];
+  plan: ItemPlan[];
+  permisosPendientes: IdPermiso[];
+  actividad: Actividad;
+  consumo: Consumo;
+  cola: MensajeEnCola[];
+  turnoActual?: IdTurno;
+  ultimoTurnoMs?: number;
+  creada: number;
+  actualizada: number;
+
+  // ── Agregados por la conversación (opcionales; los escribe el reductor) ──
+  /** Llegó `hola`: hay adaptador. */
+  conectada?: boolean;
+  turnoInicio?: number;
+  ultimoTurnoFin?: number;
+  /** Última vez que algo avanzó dentro del turno: el «desde» de «Pensando». */
+  ultimoAvance?: number;
+  /** La fecha local (`AAAA-MM-DD`) de la última marca de día. */
+  ultimoDia?: string;
+  /** El turno terminó interrumpido (hasta el próximo mensaje). */
+  interrumpido?: number;
+  esperaTerminal?: { desde: number; detalle?: string };
+  reintento?: { intento: number; maximo?: number; aLas?: number; motivo?: string; desde: number; paso: IdPaso };
+  error?: { mensaje: string; codigo?: string; ts: number };
+  limite?: { ventana: string; vuelve?: string; ts: number };
+  terminada?: number;
+  /** «Enviar ahora» pidió cortar el turno: la marca dice por qué (§ 4.9). */
+  paraEnviar?: boolean;
+  /** Turnos en orden de llegada (para los subagentes recientes). */
+  turnos?: IdTurno[];
+};
+
+/** Una `VistaSesion` nueva, antes de cualquier evento. */
+export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
+  return {
+    id,
+    titulo: "Nueva sesión",
+    capacidades: [],
+    estado: "sin_conexion",
+    modelos: [],
+    comandos: [],
+    elementos: [],
+    pasos: {},
+    agentes: {},
+    ordenAgentes: [],
+    plan: [],
+    permisosPendientes: [],
+    actividad: { verbo: "Conectando", desde: ahora, tono: "quieta" },
+    consumo: { limites: [] },
+    cola: [],
+    creada: ahora,
+    actualizada: ahora,
+  };
+}
+
+// ── La interfaz de los otros mods (capacidad `mods`, spec § 10.1) ───────────
+
+/** Una fila de la franja de los mods: la de un mod, con su último dibujo. */
+export type FilaMod = { mod: string; arbol: ArbolMod };
+
+/** El panel de un mod (`$.ui.open`), con su último dibujo. */
+export type PanelMod = {
+  /** El id con el que el mod lo abrió. */
+  id: string;
+  mod: string;
+  titulo?: string;
+  /** El último dibujo (sigue aunque el panel ya no esté a la vista). */
+  arbol?: ArbolMod;
+  /** El ancho, en columnas de terminal, con el que dibujó. */
+  columnas?: number;
+  /** Si la terminal oculta lo dibuja ahora (solo uno a la vez). */
+  aLaVista: boolean;
+  /** Se cerró: no vuelve a dibujarse sin su comando. */
+  cerrado?: boolean;
+  /** El comando que lo abrió, si el adaptador lo vio. */
+  comando?: { nombre: string; argumentos?: string };
+  /** Cuándo llegó su último dibujo. */
+  actualizado: number;
+};
+
+/**
+ * Lo que dibujan los otros mods en la terminal oculta de una sesión. No es
+ * parte de `VistaSesion` a propósito: cambia cada pocos segundos (los relojes
+ * de los mods) y, metido ahí, haría volver a dibujar la conversación entera.
+ * El store lo guarda aparte (`panelClaudeStore.mods`) y lo arma `reducirMods`.
+ */
+export type VistaMods = {
+  /** La franja, una fila por mod, en el orden de la terminal. */
+  banda: FilaMod[];
+  /** El ancho de la franja en columnas de terminal. */
+  columnasBanda?: number;
+  /** Los paneles, en el orden en que aparecieron. */
+  paneles: PanelMod[];
+  actualizada: number;
+};
+
+export function modsVacios(ahora: number): VistaMods {
+  return { banda: [], paneles: [], actualizada: ahora };
+}

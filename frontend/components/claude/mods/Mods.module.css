@@ -1,0 +1,505 @@
+/* La interfaz de los otros mods en la pestaña de Claude (`FUN-XL-06`, spec
+   § 10.1): el dibujo de un mod, la franja sobre la línea de actividad y la vista
+   «Mods» del panel derecho. Solo tokens `--mic-*`; los colores de los mods salen
+   de `colores.ts` (mezclados con la tinta, ≥ 4,5:1). Nada animado: ni en bucle
+   ni al entrar, porque un mod vuelve a dibujar cada pocos segundos. */
+
+/* ── El dibujo de un mod ── */
+
+.dibujo {
+  --mods-linea: 1.45em;
+  font-family: var(--mic-font-mono);
+  font-size: 12px;
+  line-height: var(--mods-linea);
+  color: var(--mic-text-primary);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Una `Box`: flex en fila, como en la terminal. */
+.caja {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+/* Un `Text`: corta donde la terminal cortaría y respeta los espacios. */
+.letra {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.corta {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.letra .letra {
+  display: inline;
+}
+
+/* En un panel, la disposición de la terminal: el dibujo ocupa el panel y al
+   menos las columnas con las que dibujó el mod (`min-width` en línea, desde
+   `DibujoMod`); las cajas y los textos no se encogen por debajo de su palabra
+   más larga, así que nunca cortan una palabra por la mitad. Lo que no entra
+   desborda y el `.lienzo` lo desplaza a lo ancho. */
+.terminal .caja,
+.terminal .letra {
+  min-width: auto;
+}
+
+.terminal .letra {
+  overflow-wrap: normal;
+}
+
+.terminal .boton {
+  max-width: none;
+  flex-shrink: 0;
+}
+
+/* Un `Button`: se pulsa desde aquí si la sesión sabe hacerlo (`mods_pulsar`). */
+.boton {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 0.5ch;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--mic-border);
+  border-radius: var(--mic-radius-sm);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plano {
+  padding: 0;
+  border-color: transparent;
+}
+
+.boton:disabled {
+  cursor: default;
+}
+
+.boton:not(:disabled):not([aria-disabled='true']):hover {
+  background: var(--mic-bg-hover);
+}
+
+.boton:not(:disabled) {
+  cursor: pointer;
+}
+
+.boton[aria-disabled='true'] {
+  cursor: default;
+}
+
+/* El que se está pulsando: marcado y quieto (nada animado), hasta que el mod responde. */
+.boton[data-pulsando] {
+  background: var(--mic-bg-hover);
+  border-color: var(--mic-accent);
+  border-style: dashed;
+}
+
+.boton:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
+}
+
+.enlace {
+  color: var(--mic-enlace);
+  text-decoration: underline;
+}
+
+.codigo {
+  white-space: pre-wrap;
+  font: inherit;
+  background: var(--mic-bg-code);
+  border-radius: var(--mic-radius-sm);
+  padding: 0 0.5ch;
+}
+
+.raro {
+  margin: 4px 0 0;
+  font-family: var(--mic-font-sans);
+  font-size: 11.5px;
+  font-style: italic;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+/* ── La franja, sobre la línea de actividad ── */
+
+.franja {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: 34%;
+  background: var(--mic-bg-surface);
+  border-top: 1px solid var(--mic-border);
+}
+
+.franjaCab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px 0 6px;
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  min-width: 0;
+}
+
+.plegar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--mic-radius-sm);
+  color: var(--mic-text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.plegar:hover {
+  background: var(--mic-bg-hover);
+}
+
+.plegar:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
+}
+
+.chv {
+  width: 12px;
+  height: 12px;
+}
+
+.plegar[aria-expanded='false'] .chv {
+  transform: rotate(-90deg);
+}
+
+.nombres {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.franjaCuerpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fila {
+  min-width: 0;
+}
+
+/* El nombre del mod, discreto, sobre su fila. */
+.nombreMod {
+  display: block;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+/* ── La vista «Mods» del panel derecho (misma forma que el tablero) ── */
+
+.vista {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--mic-bg-surface);
+  border-left: 1px solid var(--mic-border);
+  color: var(--mic-text-primary);
+  font-size: 12.5px;
+}
+
+.cajon {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--mic-raw-base-deep) 22%, transparent);
+}
+
+.cab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--mic-border);
+}
+
+.icbtn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--mic-radius-sm);
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+.icbtn:hover {
+  background: var(--mic-bg-hover);
+  color: var(--mic-text-primary);
+}
+
+.empuja {
+  margin-left: auto;
+}
+
+.memo {
+  flex: none;
+  margin: 0;
+  padding: 7px 14px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  border-bottom: 1px solid var(--mic-border);
+}
+
+.cuerpo {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vacio {
+  margin: 0;
+  padding: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+.vacio code,
+.explica code {
+  font-size: 11.5px;
+}
+
+.panel {
+  border: 1px solid var(--mic-border);
+  border-radius: var(--mic-radius-md);
+  background: var(--mic-bg-surface);
+  min-width: 0;
+}
+
+.panelCab {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--mic-border);
+  background: color-mix(in srgb, var(--mic-text-primary) 4%, var(--mic-bg-surface));
+  border-radius: var(--mic-radius-md) var(--mic-radius-md) 0 0;
+}
+
+.panelCab h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelId {
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+.estado {
+  margin-left: auto;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  white-space: nowrap;
+}
+
+.estado[data-vista] {
+  color: color-mix(in srgb, var(--mic-callout-success-border) var(--mic-callout-tinta), var(--mic-text-primary));
+}
+
+.abrir {
+  flex: none;
+  height: 24px;
+  padding: 0 10px !important;
+  border-radius: var(--mic-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--mic-enlace) 40%, var(--mic-border));
+  color: var(--mic-enlace);
+  font-size: 12px;
+}
+
+.abrir:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mic-enlace) 10%, transparent);
+}
+
+.abrir:disabled {
+  cursor: default;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+.abrir:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
+}
+
+/* La caja del dibujo de un panel: se desplaza a lo ancho (y a lo alto) si el
+   dibujo de terminal no entra. */
+.lienzo {
+  padding: 6px 8px 8px;
+  overflow: auto;
+  max-height: 60vh;
+  overscroll-behavior-x: contain;
+}
+
+/* Con el foco en el dibujo (o en uno de sus botones), las teclas van al mod:
+   el anillo lo dice, con o sin teclado. */
+.lienzo:focus {
+  outline: none;
+}
+
+.lienzo[data-teclas] {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: -2px;
+  border-radius: 0 0 var(--mic-radius-md) var(--mic-radius-md);
+}
+
+.pistaTeclas {
+  margin: 0;
+  padding: 4px 10px 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  border-top: 1px solid var(--mic-border);
+}
+
+.pistaTeclas[hidden] {
+  display: none;
+}
+
+.explica {
+  margin: 0;
+  padding: 0 10px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+/* ── El selector Tablero · Mods (en la cabecera del panel derecho) ── */
+
+.selector {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--mic-border);
+  border-radius: 999px;
+  min-width: 0;
+}
+
+.selector button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px !important;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+  white-space: nowrap;
+}
+
+.selector button:hover {
+  color: var(--mic-text-primary);
+}
+
+.selector button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--mic-accent) 16%, transparent);
+  color: var(--mic-text-primary);
+  font-weight: 600;
+}
+
+.selector button:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
+}
+
+.cuenta {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mic-text-primary) 8%, transparent);
+}
+
+/* ── El aviso de una pulsación que no llegó (se va solo, o con la ×) ── */
+
+.avisoPulsar {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 10px 4px 12px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--mic-text-primary);
+  background: var(--mic-bg-hover);
+  border-left: 2px solid var(--mic-accent);
+}
+
+.avisoPulsar > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.avisoCerrar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--mic-radius-sm);
+  color: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
+}
+
+.avisoCerrar:hover {
+  background: var(--mic-bg-surface);
+  color: var(--mic-text-primary);
+}
+
+.avisoCerrar:focus-visible {
+  outline: 2px solid var(--mic-focus);
+  outline-offset: 1px;
+}
+
+/* «Por decidir» en el botón Tablero del selector. */
+.cuentaDecidir {
+  margin-left: 4px;
+  color: var(--mic-claude-aviso-texto);
+  background: color-mix(in srgb, var(--mic-callout-warning-border) 14%, transparent);
+}

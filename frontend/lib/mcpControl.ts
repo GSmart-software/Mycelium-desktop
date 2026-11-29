@@ -40,12 +40,15 @@
  *     vez del número (`FUN-S-44`, `lib/posicionPaneles.ts`).
  * 12. **Las bandejas** (`FUN-S-40`): leer la del vault y la personal, y quitar
  *     entradas por el camino de la app (`lib/mcpBandeja.ts`).
+ * 13. **El tablero del panel de Claude** (`FUN-XL-06`): `mycelium_tablero`,
+ *     la memoria de trabajo de la sesión que llama (`lib/mcpTablero.ts`).
  */
 import { invoke } from "@tauri-apps/api/core";
 import { seRegistra, type Atendido, type Objetivo, type Resultado } from "@/lib/actividadIa";
 import { confirmarIa, retirarConfirmacion } from "@/lib/confirmar";
 import * as archivos from "@/lib/mcpArchivos";
 import { bandeja, FalloBandeja } from "@/lib/mcpBandeja";
+import { tablero, FalloTablero } from "@/lib/mcpTablero";
 import { FalloArchivos, mensajeRechazo, type Atendible } from "@/lib/mcpArchivos";
 import * as calendario from "@/lib/mcpCalendario";
 import { FalloCalendario } from "@/lib/mcpCalendario";
@@ -84,6 +87,9 @@ import { useSyncStore } from "@/stores/syncStore";
 import { useActividadIaStore } from "@/stores/actividadIaStore";
 import { allLeaves, findLeaf, useTabsStore, type LeafPane, type SplitEdge } from "@/stores/tabsStore";
 import { useTerminalStore } from "@/stores/terminalStore";
+import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { nombreDePestana } from "@/lib/claude/estado";
+import { esBorrador } from "@/lib/claude/pestana";
 import { ETIQUETA_ETAPA, useVaultSessionStore } from "@/stores/vaultSessionStore";
 import { useVaultStore } from "@/stores/vaultStore";
 
@@ -127,30 +133,58 @@ const fallo = (codigo: string, mensaje: string, datos: unknown = null) => new Fa
  */
 let navegar: ((notaId: string) => void) | null = null;
 
+/** El nombre de una pestaña de Claude para la IA (`FUN-XL-06`): «Claude · <título>», como en la barra. */
+function tituloClaudeMcp(sesion: string): string {
+  if (esBorrador(sesion)) return nombreDePestana("Nueva sesión");
+  return nombreDePestana(usePanelClaude.getState().sesiones[sesion]?.titulo ?? "Nueva sesión");
+}
+
 export function registrarNavegadorMcp(fn: ((notaId: string) => void) | null): void {
   navegar = fn;
 }
 
 // ── La escucha ──────────────────────────────────────────────────────────────
 
-let escuchando: Promise<void> | null = null;
+let escuchando: Promise<() => void> | null = null;
+
+/**
+ * Si el canal de ESTA ventana está abierto: lo pone `abrirCanal` cuando Rust
+ * lo abrió y lo quita `cerrarCanal` antes de cerrarlo. Un pedido que llega con
+ * el canal cerrado no se atiende.
+ */
+let canalAbierto = false;
 
 /**
  * Instala, una vez por webview, el oyente de `mcp-pedido`. Escucha solo los
  * eventos dirigidos a ESTA ventana (Rust los emite con `emit_to` a su
  * etiqueta) y además comprueba el vault: con varias ventanas abiertas, cada
- * una atiende únicamente lo suyo (`FUN-L-16`).
+ * una atiende únicamente lo suyo (`FUN-L-16`). Se quita al cerrar el canal
+ * (`soltarEscucha`).
+ *
+ * Que el evento venga de Rust lo garantiza la capability de la ventana: las
+ * webviews pueden escuchar eventos pero no emitirlos (`capabilities/default.json`).
  */
-function asegurarEscucha(): Promise<void> {
+function asegurarEscucha(): Promise<() => void> {
   escuchando ??= (async () => {
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-    await getCurrentWebviewWindow().listen<Pedido>("mcp-pedido", (evento) => {
+    const ventana = getCurrentWebviewWindow();
+    const dejarPedidos = await ventana.listen<Pedido>("mcp-pedido", (evento) => {
       void contestar(evento.payload);
     });
     // Las sesiones conectadas (`FUN-L-31`): la lista entera cada vez que cambia.
-    await getCurrentWebviewWindow().listen<{ sesiones: unknown[] }>("mcp-sesiones", (evento) => {
-      useSesionesIaStore.getState().fijarConectadas(evento.payload?.sesiones ?? []);
-    });
+    const dejarSesiones = await ventana
+      .listen<{ sesiones: unknown[] }>("mcp-sesiones", (evento) => {
+        if (!controlVigente()) return;
+        useSesionesIaStore.getState().fijarConectadas(evento.payload?.sesiones ?? []);
+      })
+      .catch((e) => {
+        dejarPedidos();
+        throw e;
+      });
+    return () => {
+      dejarPedidos();
+      dejarSesiones();
+    };
   })().catch((e) => {
     escuchando = null;
     throw e;
@@ -158,7 +192,34 @@ function asegurarEscucha(): Promise<void> {
   return escuchando;
 }
 
+/** Quita los oyentes de `asegurarEscucha`, si estaban. */
+async function soltarEscucha(): Promise<void> {
+  const pendiente = escuchando;
+  escuchando = null;
+  if (pendiente === null) return;
+  try {
+    (await pendiente)();
+  } catch {
+    // Si no se llegó a instalar, no hay nada que quitar.
+  }
+}
+
+/**
+ * Si esta ventana puede atender al MCP ahora: el canal abierto y la decisión
+ * de esta máquina (`DEF-169`, `configLocalStore`) encendida para el vault
+ * abierto. Defensa en profundidad: Rust ya no le entrega pedidos a un canal
+ * cerrado, pero el oyente no confía solo en eso.
+ */
+function controlVigente(): boolean {
+  if (!canalAbierto) return false;
+  const local = useConfigLocalStore.getState();
+  const sesion = useVaultSessionStore.getState();
+  const propia = sesion.rutaActual ?? sesion.rutaAbriendo;
+  return local.config.controlIa && local.ruta !== null && propia !== null && mismaRuta(local.ruta, propia);
+}
+
 async function contestar(pedido: Pedido): Promise<void> {
+  if (!controlVigente()) return;
   const sesion = useVaultSessionStore.getState();
   const propia = sesion.rutaActual ?? sesion.rutaAbriendo;
   if (propia === null || !mismaRuta(pedido.vault, propia)) return;
@@ -179,7 +240,8 @@ async function contestar(pedido: Pedido): Promise<void> {
       e instanceof FalloDiccionario ||
       e instanceof FalloIndice ||
       e instanceof FalloSesiones ||
-      e instanceof FalloBandeja
+      e instanceof FalloBandeja ||
+      e instanceof FalloTablero
         ? { ok: false, error: { codigo: e.codigo, mensaje: e.message, datos: e.datos } }
         : { ok: false, error: { codigo: "INVALIDO", mensaje: `Falló en Mycelium: ${String(e)}`, datos: null } };
   }
@@ -277,6 +339,9 @@ async function atender(pedido: Pedido, sesionId: string | null): Promise<Atendid
       // Quitar es reversible (Deshacer): no pregunta, pero pasa por el mismo
       // circuito que las demás escrituras.
       return conPermiso(pedido.op, await bandeja(args), sesionId);
+    case "tablero":
+      // La sesión del panel la dice la conexión (sus datos de sesión), no los argumentos.
+      return tablero(args, sesionId ? (useSesionesIaStore.getState().sesiones[sesionId]?.panel ?? null) : null);
     case "buscar":
       return indice.buscar(args);
     case "enlaces":
@@ -421,7 +486,7 @@ function paneles(): PanelIa[] {
       const clase = tipoDePestana(t.notaId);
       const nota = clase === "nota" ? notas.find((n) => n.id === t.notaId) : undefined;
       return {
-        titulo: tituloDePestana(t.notaId, notas, sesiones),
+        titulo: tituloDePestana(t.notaId, notas, sesiones, tituloClaudeMcp),
         ruta: clase === "nota" ? t.notaId : clase === "archivo" ? rutaDeTabArchivo(t.notaId) : null,
         tipo: clase === "nota" ? tipoParaIa(nota?.tipo ?? "markdown") : clase === "enlaces" ? "referencias" : clase,
         activa: t.id === hoja.activeTabId,
@@ -763,7 +828,7 @@ async function dividir(args: Record<string, unknown>): Promise<Atendido> {
     const duplicar = seDuplicaAlDividir(tab.notaId, tipo);
     if (!duplicar && hoja.tabs.length > 1) {
       avisos.push(
-        `La pestaña «${tituloDePestana(tab.notaId, useVaultStore.getState().notas, useTerminalStore.getState().sesiones)}» ` +
+        `La pestaña «${tituloDePestana(tab.notaId, useVaultStore.getState().notas, useTerminalStore.getState().sesiones, tituloClaudeMcp)}» ` +
           `pasó del panel ${numero} al nuevo: los lienzos, dibujos, diagramas, visores, consolas y vistas globales ` +
           "no se duplican al dividir (igual que cuando divide el usuario).",
       );
@@ -916,6 +981,7 @@ async function abrirCanal(vault: string): Promise<void> {
   try {
     await asegurarEscucha();
     await invoke<string>("mcp_control_encender", { ruta: vault });
+    canalAbierto = true;
     actividad.fijarCanal(true);
     // Reencender corta las sesiones del canal anterior; las que sigan vivas se
     // vuelven a anunciar en segundos (`mcp-sesiones`). Se parte de lo que haya.
@@ -923,13 +989,18 @@ async function abrirCanal(vault: string): Promise<void> {
     sesiones.vaciar();
     sesiones.fijarConectadas(await invoke<unknown[]>("mcp_sesiones").catch(() => []));
   } catch (e) {
+    canalAbierto = false;
+    await soltarEscucha();
     actividad.fijarCanal(false, String((e as Error)?.message ?? e));
     throw e;
   }
 }
 
-/** Cierra el canal de esta ventana. */
+/** Cierra el canal de esta ventana y deja de escuchar sus pedidos. */
 async function cerrarCanal(): Promise<void> {
+  // Primero el oyente: si apagar falla en Rust, la ventana igual deja de atender.
+  canalAbierto = false;
+  await soltarEscucha();
   await invoke("mcp_control_apagar");
   useActividadIaStore.getState().fijarCanal(false);
   useSesionesIaStore.getState().vaciar();

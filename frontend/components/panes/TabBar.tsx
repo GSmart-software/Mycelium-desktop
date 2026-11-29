@@ -12,6 +12,8 @@ import { useMenuEmergente } from "@/lib/useMenuEmergente";
 import { rutaDeTabArchivo } from "@/lib/otrosArchivos";
 import { iconoDePestana, seDuplicaAlDividir, tipoDePestana, tituloDePestana } from "@/lib/pestanas";
 import { esTabTerminal, termIdDe } from "@/lib/terminalBase";
+import { esTabClaude, sesionDeTab } from "@/lib/claude/pestana";
+import { useEstadoClaude, useTituloClaude } from "@/lib/claude/useNombresClaude";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { useSyncStore } from "@/stores/syncStore";
 import { useTerminalStore, varColorConsola } from "@/stores/terminalStore";
@@ -37,6 +39,9 @@ export function TabBar({ pane }: { pane: LeafPane }) {
   const notas = useVaultStore((s) => s.notas);
   const carpetas = useVaultStore((s) => s.carpetas);
   const sesionesTerminal = useTerminalStore((s) => s.sesiones);
+  // El nombre y el estado de las pestañas de Claude (`FUN-XL-06`).
+  const tituloClaude = useTituloClaude();
+  const estadoClaude = useEstadoClaude();
   // Solo el estado de las notas de ESTE pane, comparado elemento a elemento:
   // guardar o editar una nota que no está acá no dibuja esta barra.
   const syncPorPestana = useSyncStore(
@@ -104,7 +109,7 @@ export function TabBar({ pane }: { pane: LeafPane }) {
 
   // Título e ícono por tipo de pestaña (`FUN-S-11`): la misma respuesta que en
   // el dock lateral, porque sale de la misma tabla (`lib/pestanas.ts`).
-  const tituloDeNotaId = (notaId: string) => tituloDePestana(notaId, notas, sesionesTerminal);
+  const tituloDeNotaId = (notaId: string) => tituloDePestana(notaId, notas, sesionesTerminal, tituloClaude);
 
   function titleOf(tab: Tab) {
     return tituloDeNotaId(tab.notaId);
@@ -151,6 +156,12 @@ export function TabBar({ pane }: { pane: LeafPane }) {
   /** Tooltip: nombre completo + ruta de carpetas (HU-25 comportamiento). */
   function tooltipOf(tab: Tab) {
     const tipo = tipoDePestana(tab.notaId);
+    // Claude: el título completo y el estado («Claude · Spec del calendario ·
+    // Esperando tu permiso», spec § 3.1). Es también su nombre accesible.
+    if (tipo === "claude") {
+      const estado = estadoClaude(sesionDeTab(tab.notaId));
+      return estado ? `${titleOf(tab)} · ${estado.texto}` : titleOf(tab);
+    }
     // La ruta relativa completa: es lo único que ubica al archivo, porque no
     // está en el árbol de carpetas del índice.
     if (tipo === "archivo") return rutaDeTabArchivo(tab.notaId);
@@ -205,6 +216,16 @@ export function TabBar({ pane }: { pane: LeafPane }) {
       },
     ];
     if (tab.preview) items.push({ label: "Fijar la pestaña", onClick: () => store.pinTab(pane.id, tab.id) });
+    // Una pestaña de Claude se lleva a su propia ventana (`FUN-XL-06`).
+    if (esTabClaude(tab.notaId)) {
+      items.push({
+        label: "Desprender a una ventana propia",
+        onClick: () =>
+          void import("@/lib/claude/desprender").then(({ desprender }) =>
+            desprender(sesionDeTab(tab.notaId), { paneId: pane.id, tabId: tab.id }),
+          ),
+      });
+    }
     items.push(
       { label: "Dividir a la derecha", separadorAntes: true, onClick: () => dividir("right") },
       { label: "Dividir hacia abajo", onClick: () => dividir("bottom") },
@@ -270,6 +291,7 @@ export function TabBar({ pane }: { pane: LeafPane }) {
         const isActiveTab = tab.id === pane.activeTabId;
         const Icono = iconoDeTab(tab.notaId);
         const color = colorDeTab(tab.notaId, isActiveTab);
+        const tonoClaude = esTabClaude(tab.notaId) ? estadoClaude(sesionDeTab(tab.notaId))?.tono ?? "quieta" : null;
         return (
           <div
             key={tab.id}
@@ -318,6 +340,7 @@ export function TabBar({ pane }: { pane: LeafPane }) {
             }}
             draggable
             title={tooltipOf(tab)}
+            aria-label={tonoClaude ? tooltipOf(tab) : undefined}
             // El color de la consola entra como variable y no como clase: son
             // seis, y seis clases que solo cambian un valor es exactamente lo
             // que las variables existen para no tener que escribir.
@@ -364,6 +387,9 @@ export function TabBar({ pane }: { pane: LeafPane }) {
               store.setDragging(null);
             }}
           >
+            {/* El punto de estado de una sesión de Claude, delante (spec § 3.1):
+                anillo en glow si trabaja, ámbar si espera, rojo si falló. */}
+            {tonoClaude && <span className={styles.tabPuntoClaude} data-tono={tonoClaude} aria-hidden />}
             {iconosEnPestanas && (
               <Icono size={13} className={styles.tabIcono} aria-hidden />
             )}

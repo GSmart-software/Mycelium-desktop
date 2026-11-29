@@ -55,8 +55,11 @@ type UpdaterState = {
   omitir: () => Promise<void>;
   setProgreso: (p: ProgresoDescarga) => void;
   setAuto: (valor: boolean) => Promise<void>;
-  /** Enciende o apaga el modo desarrollador (`FUN-S-36`). */
-  setDev: (valor: boolean) => Promise<void>;
+  /**
+   * Enciende o apaga el modo desarrollador (`FUN-S-36`). `false` si el usuario
+   * canceló la confirmación nativa de encenderlo.
+   */
+  setDev: (valor: boolean) => Promise<boolean>;
   guardarEndpoint: (valor: string | null) => Promise<void>;
   soltarFijacion: () => Promise<void>;
 };
@@ -199,7 +202,14 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       const oferta = get().oferta;
       // Instalar una versión elegida a mano la deja FIJADA (criterio 17). Se
       // anota ANTES de instalar porque instalar no vuelve: el proceso termina.
-      if (oferta && manifiestoElegido !== null) await fijarVersion(oferta.version);
+      if (oferta && manifiestoElegido !== null) {
+        // Fijarla pide confirmación nativa: si el usuario la cancela, no se
+        // instala (sin fijar, mañana se ofrecería subir otra vez).
+        if (!(await fijarVersion(oferta.version))) {
+          set({ fase: "descargado" });
+          return;
+        }
+      }
       await instalarActualizacion();
     } catch (e) {
       set({ fase: "error", error: texto(e) });
@@ -235,8 +245,9 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   },
 
   async setDev(valor) {
-    await setModoDev(valor);
+    const aplicado = await setModoDev(valor);
     await get().cargarEstado();
+    return aplicado;
   },
 
   async guardarEndpoint(valor) {

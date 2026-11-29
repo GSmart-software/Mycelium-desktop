@@ -19,6 +19,8 @@ export type EstadoUpdater = {
   endpoint: string;
   endpointDefecto: string;
   endpointPersonalizado: boolean;
+  /** Solo en la build de desarrollo: en producción el servidor es el compilado. */
+  endpointEditable: boolean;
   auto: boolean;
   /** `AAAA-MM-DD` local de la última comprobación. */
   ultimaComprobacion: string | null;
@@ -62,8 +64,13 @@ export const estadoUpdater = () => invoke<EstadoUpdater>("updater_estado");
 export const setComprobacionAutomatica = (valor: boolean) =>
   invoke<void>("updater_set_auto", { valor });
 
+/**
+ * Encender el modo desarrollador y fijar una versión cambian configuración
+ * sensible: abren una confirmación nativa (la abre Rust). Devuelven `true` si
+ * el cambio se aplicó y `false` si el usuario lo canceló.
+ */
 export const setModoDev = (valor: boolean) =>
-  invoke<void>("updater_set_dev", { valor });
+  invoke<boolean>("updater_set_dev", { valor });
 
 export const setEndpoint = (valor: string | null) =>
   invoke<void>("updater_set_endpoint", { valor });
@@ -72,7 +79,7 @@ export const omitirVersion = (version: string | null) =>
   invoke<void>("updater_omitir_version", { version });
 
 export const fijarVersion = (version: string | null) =>
-  invoke<void>("updater_fijar_version", { version });
+  invoke<boolean>("updater_fijar_version", { version });
 
 export const marcarComprobacion = (fecha: string) =>
   invoke<void>("updater_marcar_comprobacion", { fecha });

@@ -1,0 +1,986 @@
+{
+ "sesion": "s1",
+ "ts": 1795892803744,
+ "tipo": "ui_mod",
+ "sitio": "panel",
+ "superficie": "terminal",
+ "vista": {
+  "columns": 66,
+  "rows": 40,
+  "isFullscreen": true
+ },
+ "panel": "mods-config",
+ "mod": "mods-config",
+ "arbol": {
+  "type": "Box",
+  "props": {
+   "flexDirection": "column"
+  },
+  "children": [
+   {
+    "type": "Box",
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true
+      },
+      "children": [
+       "Editando "
+      ]
+     },
+     {
+      "type": "Button",
+      "props": {
+       "key": "editando",
+       "label": "[la franja] el tablero ",
+       "hotkey": "m",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "children": [
+         {
+          "type": "Text",
+          "props": {
+           "bold": true,
+           "color": "claude",
+           "dimColor": false
+          },
+          "children": [
+           "[la franja]"
+          ]
+         },
+         {
+          "type": "Text",
+          "props": {
+           "bold": false,
+           "dimColor": true
+          },
+          "children": [
+           " el tablero "
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       " (m cambia)"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true
+      },
+      "children": [
+       "Elementos "
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "(1-9 y 0 eligen uno; después, las teclas de abajo lo mueven)"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-modelo"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-modelo",
+       "label": "  Modelo",
+       "hotkey": "1",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Modelo"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 1 · izquierda · 2º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-limite-5h"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-limite-5h",
+       "label": "  Límite de 5 h",
+       "hotkey": "2",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Límite de 5 h"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 1 · derecha · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-contexto"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-contexto",
+       "label": "  Contexto",
+       "hotkey": "3",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Contexto"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 2 · izquierda · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-limite-7d"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-limite-7d",
+       "label": "  Límite de 7 d",
+       "hotkey": "4",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Límite de 7 d"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 2 · derecha · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-config"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-config",
+       "label": "▸ ⚙ Configuración",
+       "hotkey": "5",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": true,
+         "color": "claude"
+        },
+        "children": [
+         "▸ ",
+         "⚙ Configuración"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 1 · izquierda · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-ram"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-ram",
+       "label": "  Memoria RAM",
+       "hotkey": "6",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Memoria RAM"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 3 · derecha · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-sesion"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-sesion",
+       "label": "  Memoria de la sesión",
+       "hotkey": "7",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Memoria de la sesión"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 1 · centro · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-mcp"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-mcp",
+       "label": "  Servidores MCP",
+       "hotkey": "8",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Servidores MCP"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 4 · derecha · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-voz"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-voz",
+       "label": "  Voz (mientras habla)",
+       "hotkey": "9",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Voz (mientras habla)"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 5 · izquierda · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "elemento-git"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "elegir-git",
+       "label": "  Git (rama y cambios)",
+       "hotkey": "0",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": false
+        },
+        "children": [
+         "  ",
+         "Git (rama y cambios)"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "   ",
+       "línea 3 · izquierda · 1º",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "flexDirection": "column",
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true
+      },
+      "children": [
+       "Mover «",
+       "⚙ Configuración",
+       "» en ",
+       "la franja",
+       " ",
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "(",
+         "línea 1 · izquierda · 1º",
+         ")"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "flexWrap": "wrap",
+       "columnGap": 2
+      },
+      "children": [
+       {
+        "type": "Button",
+        "props": {
+         "key": "subir",
+         "label": "subir de línea",
+         "hotkey": "s",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "subir de línea"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "bajar",
+         "label": "bajar de línea",
+         "hotkey": "b",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "bajar de línea"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "izquierda",
+         "label": "izquierda",
+         "hotkey": "i",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "izquierda"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "centro",
+         "label": "centro",
+         "hotkey": "c",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "centro"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "derecha",
+         "label": "derecha",
+         "hotkey": "d",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "derecha"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "antes",
+         "label": "antes",
+         "hotkey": "a",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "antes"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "luego",
+         "label": "después",
+         "hotkey": "l",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "después"
+          ]
+         }
+        ]
+       },
+       {
+        "type": "Button",
+        "props": {
+         "key": "tablero",
+         "label": "al tablero",
+         "hotkey": "t",
+         "plain": true
+        },
+        "press": {
+         "mod": "mods-config"
+        },
+        "children": [
+         {
+          "type": "Text",
+          "children": [
+           "al tablero"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true
+      },
+      "children": [
+       "Servidores MCP "
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "(los marcados se muestran en el elemento «Servidores MCP»)"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "actualizar-mcp",
+       "label": "consultando claude mcp list…",
+       "hotkey": "r",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "consultando claude mcp list…"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "fila-claude_ai_Claude_Docs"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "opt-mcp-claude_ai_Claude_Docs",
+       "label": "[ ] claude.ai Claude Docs",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "children": [
+         "[ ]",
+         " ",
+         "claude.ai Claude Docs"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "success"
+      },
+      "children": [
+       "  ",
+       "●",
+       " ",
+       "conectado"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "fila-github"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "opt-mcp-github",
+       "label": "[x] github",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "children": [
+         "[x]",
+         " ",
+         "github"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "inactive"
+      },
+      "children": [
+       "  ",
+       "○",
+       " ",
+       "sin datos"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "fila-mycelium"
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "opt-mcp-mycelium",
+       "label": "[x] mycelium",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "children": [
+         "[x]",
+         " ",
+         "mycelium"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "inactive"
+      },
+      "children": [
+       "  ",
+       "○",
+       " ",
+       "sin datos"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "cerrar",
+       "label": "Cerrar",
+       "hotkey": "x",
+       "role": "dismiss"
+      },
+      "press": {
+       "mod": "mods-config"
+      }
+     },
+     {
+      "type": "Text",
+      "children": [
+       "  "
+      ]
+     },
+     {
+      "type": "Button",
+      "props": {
+       "key": "abrir-tablero",
+       "label": "Abrir el tablero",
+       "hotkey": "p",
+       "plain": true
+      },
+      "press": {
+       "mod": "mods-config"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "children": [
+         "Abrir el tablero"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "Se guarda por usuario · m franja o tablero · 1-9 y 0 eligen · s/b línea · i/c/d alineación · a/l orden · v franja · t tablero · p abre o cierra el tablero · r actualiza MCP · Tab y Enter para los MCP · x o Esc cierra"
+      ]
+     }
+    ]
+   }
+  ],
+  "part": {
+   "plugin": "mods-config"
+  }
+ },
+ "columnas": 53,
+ "ubicacion": "dock"
+}

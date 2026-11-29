@@ -2,7 +2,7 @@
 titulo: Control de la IA (MCP)
 tema: IA
 solo: desktop
-sinonimos: [mcp, claude code, servidor, actividad de la ia, deshacer, robot, operar la app, sesiones, reservas, reservar, varias sesiones, paneles, dividir la pantalla, bandeja, procesar la bandeja]
+sinonimos: [mcp, claude code, servidor, actividad de la ia, deshacer, robot, operar la app, sesiones, reservas, reservar, varias sesiones, paneles, dividir la pantalla, bandeja, procesar la bandeja, tablero, pendientes, fijados]
 ---
 
 El **control de la IA** deja que Claude Code **opere Mycelium**, no solo sus archivos: que te
@@ -53,6 +53,13 @@ herramienta: genéralas, o actualízalas si Configuración te ofrece una versió
   [corrector](ayuda:herramientas/corrector).
 - **Bandejas**: leer la [Bandeja](ayuda:herramientas/bandeja-y-captura-rapida) del vault y la
   personal, y quitar los apuntes que ya llevó a sus notas, sin pisar una captura nueva.
+- **Tablero del panel de Claude**: en una sesión del panel de Claude, anotar decisiones y
+  anotaciones en el tablero de esa sesión, fijar notas «para mirar» (solo quita lo que fijó
+  ella; lo que fijaste tú no lo toca), dejar pendientes para después y **proponerte** llevar
+  algo al vault. Nunca escribe sola en el vault desde el tablero: la propuesta espera a que la
+  aceptes. También puede dejarte **decisiones por decidir** (las preguntas que no detienen la
+  sesión), que respondes en el tablero; las cierra ella si se resolvieron por otro lado, pero
+  nunca responde por ti. Fuera del panel, no hay tablero.
 - **Consultar la memoria**, sin cambiar nada:
   - **buscar** con la misma [búsqueda](ayuda:enlazar-y-organizar/busqueda) de la app
     (nombre, contenido, frases, `clave:valor` y `tag:x`), solo en las notas que Mycelium

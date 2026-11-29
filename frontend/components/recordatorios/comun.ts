@@ -85,7 +85,11 @@ export function marcarEnlaces(
 
 /** Dónde se anotan las notas a abrir en otra ventana: compartido entre ventanas. */
 const CLAVE_PENDIENTE = "mycelium:recordatorio-nota-pendiente";
-/** El evento que avisa a las demás ventanas que hay una nota pendiente. */
+/**
+ * El evento que avisa a la ventana del vault que hay una nota pendiente. Lo
+ * emite Rust (`abrir_vault_en_ventana`, `src-tauri/src/ventanas.rs`) al levantar
+ * una ventana ya abierta: las webviews no pueden emitir eventos.
+ */
 const EVENTO_PENDIENTE = "recordatorio-nota-pendiente";
 /** Un pedido viejo no se atiende: el usuario ya no lo espera. */
 const VIGENCIA_PENDIENTE_MS = 2 * 60_000;
@@ -143,11 +147,9 @@ async function abrirEnVaultDeOrigen(origen: string, titulo: string): Promise<boo
   if (!ok) return false;
   escribirPendientes([...leerPendientes(), { vault: origen, titulo, cuando: Date.now() }]);
   try {
+    // Si el vault ya estaba abierto, Rust le avisa a su ventana con
+    // `EVENTO_PENDIENTE`; una ventana nueva la toma al terminar de cargar.
     await abrirVaultEnVentana(origen);
-    // Si el vault ya estaba abierto, su ventana se entera por el evento; una
-    // ventana nueva la toma al terminar de cargar.
-    const { emit } = await import("@tauri-apps/api/event");
-    await emit(EVENTO_PENDIENTE);
   } catch (e) {
     console.error("[Mycelium] recordatorios · no se pudo abrir el vault de origen", e);
   }
@@ -232,8 +234,9 @@ export function useNotaPendienteDeOtroVault(): void {
     intentar();
     let dejar: (() => void) | null = null;
     let vivo = true;
-    import("@tauri-apps/api/event")
-      .then(({ listen }) => listen(EVENTO_PENDIENTE, () => intentar()))
+    // En esta ventana: Rust lo dirige con `emit_to` a la del vault (`DEF-158`).
+    import("@tauri-apps/api/webviewWindow")
+      .then(({ getCurrentWebviewWindow }) => getCurrentWebviewWindow().listen(EVENTO_PENDIENTE, () => intentar()))
       .then((fn) => {
         if (vivo) dejar = fn;
         else fn();

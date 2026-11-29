@@ -38,6 +38,11 @@ export type SesionTerminal = {
   scrollback?: string;
   /** Color con el que se marca su pestaña (`FUN-S-12`); ausente = sin color. */
   color?: ColorConsola | null;
+  /**
+   * La consola es el PTY de otro (la terminal cruda de una sesión de Claude,
+   * `FUN-XL-06`): Mycelium no lanza su shell ni la mata al finalizarla.
+   */
+  externa?: boolean;
 };
 
 type TerminalPrefs = {

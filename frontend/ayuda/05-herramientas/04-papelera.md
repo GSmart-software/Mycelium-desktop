@@ -23,6 +23,10 @@ un clic, en la misma carpeta donde estaban.
    devuelve a su carpeta (o a la raíz del vault, si la carpeta ya no existe); **Eliminar
    ahora** (el tacho) lo borra para siempre, después de confirmar.
 
+Recuperar nunca reemplaza lo que ya está: si en ese lugar hay otro archivo con el mismo
+nombre (una nota que creaste después, o una homónima de la raíz), lo recuperado vuelve a su
+lado con un número, como **Plan 1**.
+
 Para actuar sobre varios a la vez, marca sus casillas (o **Seleccionar todo**) y usa
 **Recuperar** o **Eliminar** de arriba. **Ctrl+clic** suma uno a la selección y
 **Shift+clic** marca un rango.

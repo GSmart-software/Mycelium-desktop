@@ -176,6 +176,13 @@ type TabsState = {
   /** Fija una pestaña de preview como permanente (al editar o doble-clic). */
   pinTab: (paneId: string, tabId: string) => void;
   /**
+   * Cambia lo que muestra una pestaña sin crear otra ni tocar su historial
+   * (`FUN-XL-06`): la pestaña de Claude que pasa a otra sesión («Abrir aquí»,
+   * spec § 3.1) o que deja de ser un borrador cuando nace su sesión. Conserva
+   * el id de la pestaña, su lugar y si estaba activa.
+   */
+  cambiarNotaDePestana: (paneId: string, tabId: string, notaId: string) => void;
+  /**
    * Navega el historial PROPIO de la pestaña activa del pane (DEF-040):
    * `-1` atrás, `+1` adelante. Reemplaza el documento de esa pestaña; nunca
    * abre una pestaña nueva ni cambia de pane.
@@ -505,6 +512,23 @@ export const useTabsStore = create<TabsState>()(
       root: mapTree(get().root, (l) =>
         l.id === paneId
           ? { ...l, tabs: l.tabs.map((t) => (t.id === tabId ? { ...t, preview: false } : t)) }
+          : l,
+      ),
+    });
+  },
+
+  cambiarNotaDePestana(paneId, tabId, notaId) {
+    const leaf = findLeaf(get().root, paneId);
+    if (!leaf?.tabs.some((t) => t.id === tabId)) return;
+    set({
+      root: mapTree(get().root, (l) =>
+        l.id === paneId
+          ? {
+              ...l,
+              tabs: l.tabs.map((t) =>
+                t.id === tabId ? { ...t, notaId, preview: false, historial: [notaId], indice: 0 } : t,
+              ),
+            }
           : l,
       ),
     });

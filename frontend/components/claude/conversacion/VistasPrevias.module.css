@@ -1,0 +1,43 @@
+/* Las vistas previas de la conversación (`FUN-XL-06`). Solo tokens --mic-*
+   (y los --cv-* que la conversación deriva de ellos). Sin animaciones. */
+
+.tira { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 2px; min-width: 0; }
+.tiraPaso { margin: 4px 0 6px 22px; }
+
+.previa {
+  display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px;
+  max-width: 100%; min-width: 0; padding: 4px; margin: 0;
+  border: 1px solid var(--mic-border); border-radius: 8px;
+  background: var(--mic-bg-surface); color: var(--mic-text-primary);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.previa:hover { border-color: color-mix(in srgb, var(--mic-accent) 55%, var(--mic-border)); }
+
+.lienzo {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 96px; min-height: 64px; max-width: 100%; max-height: 180px;
+  border-radius: 5px; overflow: hidden;
+  background: var(--mic-bg-canvas);
+}
+.lienzo canvas { display: block; max-width: 100%; max-height: 180px; width: auto; height: auto; }
+
+.espera {
+  width: 160px; height: 100px; padding: 8px;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 11.5px; color: var(--mic-text-muted);
+}
+
+.error { composes: espera; width: 200px; color: var(--mic-text-primary); }
+.error b { color: var(--mic-enlace); font-weight: 500; }
+
+.pdf {
+  width: 160px; height: 100px; padding: 8px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  color: var(--mic-text-muted); font-size: 11.5px;
+}
+.pdf svg { width: 28px; height: 28px; color: var(--mic-callout-error-border); }
+
+.nombre {
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; color: var(--mic-text-muted); padding: 0 2px;
+}

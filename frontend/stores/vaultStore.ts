@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api } from "@/lib/api";
+import { avisarCambioDeRuta } from "@/lib/seguirRutas";
 import { EVENTO_ALIAS, avisarRecarga } from "@/lib/eventos";
 import {
   SIN_REPARACION,
@@ -171,7 +172,8 @@ type VaultState = {
   deleteNota: (id: string) => Promise<void>;
   duplicateNota: (id: string) => Promise<void>;
   moveNota: (id: string, destinoId: string | null) => Promise<ResultadoMover>;
-  restoreNota: (id: string) => Promise<void>;
+  /** Devuelve la ruta donde quedó: otra, si el destino estaba ocupado en el disco. */
+  restoreNota: (id: string) => Promise<string>;
   deleteNotaForever: (id: string) => Promise<void>;
   /**
    * Recupera varias de la papelera de una vez (`FUN-S-04`). Sigue con las demás si
@@ -236,6 +238,8 @@ function seguirCarpetaDeBandeja(de: string, a: string): void {
  */
 function seguirLienzosBloqueados(tipo: "nota" | "carpeta", de: string, a: string): void {
   if (de === a) return;
+  // Los demás que guardan rutas (los fijados del tablero de Claude, `FUN-XL-06`).
+  avisarCambioDeRuta(tipo, de, a);
   const prefs = usePrefsVaultStore.getState();
   const lista = prefs.prefs.lienzosBloqueados;
   const nueva = tipo === "nota" ? seguirRenombre(lista, de, a) : seguirCarpeta(lista, de, a);
@@ -723,9 +727,10 @@ export const useVaultStore = create<VaultState>()(
       },
 
       async restoreNota(id) {
-        await api(`/notas/${encodeURIComponent(id)}/recuperar`, { method: "POST", token: token() });
+        const r = await api<{ id?: string }>(`/notas/${encodeURIComponent(id)}/recuperar`, { method: "POST", token: token() });
         await Promise.all([get().loadPapelera(), get().loadTree(get().vaultId!)]);
         markGraphStale();
+        return r?.id ?? id;
       },
 
       async deleteNotaForever(id) {

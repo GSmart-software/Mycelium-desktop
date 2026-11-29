@@ -87,6 +87,19 @@ export async function escribirNota(vault: string, rutaRel: string, contenido: st
   return mtime;
 }
 
+/**
+ * Crea una nota **nueva y vacía** en `rutaRel` sin reemplazar nada: si el disco
+ * ya tiene un archivo con ese nombre (también con otras mayúsculas, en Windows
+ * y macOS), Rust no lo toca y esto falla con `ArchivoYaExiste`. Devuelve el
+ * `mtime`, como `escribirNota`.
+ */
+export async function crearNotaVacia(vault: string, rutaRel: string): Promise<number> {
+  const invoke = await getInvoke();
+  const mtime = await invoke<number>("crear_nota", { vaultRuta: vault, rutaRel });
+  anotarEscrituraPropia(rutaRel, mtime);
+  return mtime;
+}
+
 /** Lo que devuelve `guardarNota`. */
 export type NotaGuardada = {
   /** `mtime` con que quedó el archivo; 0 si no se escribió. */
@@ -177,14 +190,20 @@ export async function borrarAPapelera(vault: string, rutaRel: string): Promise<s
   return invoke<string>("borrar_a_papelera", { vaultRuta: vault, rutaRel });
 }
 
-/** Restaura de la papelera a `destinoRel`. */
+/**
+ * Restaura de la papelera a `destinoRel` y devuelve la ruta donde **quedó**: si
+ * en el disco ya hay algo ahí (una nota recreada por otro programa, la homónima
+ * de la raíz), Rust no lo pisa y restaura con el primer nombre libre
+ * (`nota 1.md`).
+ */
 export async function restaurarDePapelera(
   vault: string,
   rutaPapeleraRel: string,
   destinoRel: string,
-): Promise<void> {
+): Promise<string> {
   const invoke = await getInvoke();
-  await invoke("restaurar_de_papelera", { vaultRuta: vault, rutaPapeleraRel, destinoRel });
+  const quedo = await invoke<string | null>("restaurar_de_papelera", { vaultRuta: vault, rutaPapeleraRel, destinoRel });
+  return quedo ?? destinoRel;
 }
 
 /** Borra definitivamente un elemento de la papelera. */
@@ -238,7 +257,7 @@ export const conNombreReservado = crearCola();
 
 /**
  * Basenames (nombre de archivo con extensión + nombres de carpeta) ya ocupados
- * dentro de `carpetaId` (o la raíz si es `null`) según el ÍNDICE. Sirve para
+ * dentro de `carpetaId` (o la raíz si es `null`) según el ÍNDICE, en minúsculas. Sirve para
  * desambiguar al crear/duplicar sin pisar un archivo real (dos entradas con el
  * mismo basename son imposibles en disco). Excluye notas ya en la papelera.
  */
@@ -257,9 +276,13 @@ async function basenamesOcupados(carpetaId: string | null): Promise<Set<string>>
       ? await select<{ id: string }>("SELECT id FROM carpetas WHERE padre_id IS NULL")
       : await select<{ id: string }>("SELECT id FROM carpetas WHERE padre_id = ?", [carpetaId]);
 
+  // En minúsculas: Windows y macOS no distinguen mayúsculas en los nombres, así
+  // que «sin título.md» y «Sin título.md» son el MISMO archivo, y elegir uno
+  // porque el otro «no está» escribía encima. Se compara siempre así (también
+  // en Linux): numerar de más nunca pierde nada.
   const set = new Set<string>();
-  for (const n of notas) set.add(basenameDe(n.id));
-  for (const c of carpetas) set.add(basenameDe(c.id));
+  for (const n of notas) set.add(basenameDe(n.id).toLowerCase());
+  for (const c of carpetas) set.add(basenameDe(c.id).toLowerCase());
   return set;
 }
 
@@ -277,7 +300,10 @@ export async function nombreNotaLibre(
 ): Promise<{ id: string; titulo: string }> {
   const ocupados = await basenamesOcupados(carpetaId);
   const base = sanearNombre(baseTitulo);
-  const stem = desambiguar(base, (cand) => ocupados.has(cand + ext) || ocupados.has(cand));
+  const stem = desambiguar(
+    base,
+    (cand) => ocupados.has((cand + ext).toLowerCase()) || ocupados.has(cand.toLowerCase()),
+  );
   return { id: unir(carpetaId, stem + ext), titulo: stem };
 }
 
@@ -291,7 +317,7 @@ export async function nombreCarpetaLibre(
 ): Promise<{ id: string; nombre: string }> {
   const ocupados = await basenamesOcupados(padreId);
   const base = sanearNombre(baseNombre, "Sin nombre");
-  const nombre = desambiguar(base, (cand) => ocupados.has(cand));
+  const nombre = desambiguar(base, (cand) => ocupados.has(cand.toLowerCase()));
   return { id: unir(padreId, nombre), nombre };
 }
 

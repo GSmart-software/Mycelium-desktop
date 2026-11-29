@@ -27,6 +27,7 @@ const EVENTOS = {
   "terminal-salida": ["src-tauri/src/terminal.rs", "lib/terminal.ts"],
   "marco://hover-maximizar": ["src-tauri/src/marco.rs", "components/ventana/ControlesVentana.tsx"],
   "mcp-pedido": ["src-tauri/src/control.rs", "lib/mcpControl.ts"],
+  "recordatorio-nota-pendiente": ["src-tauri/src/ventanas.rs", "components/recordatorios/comun.ts"],
 };
 
 test("Rust emite los eventos de una ventana con `emit_to`, nunca con `emit`", async () => {

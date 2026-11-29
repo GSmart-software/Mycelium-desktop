@@ -97,7 +97,9 @@ fn atajo() -> Shortcut {
 
 /// ¿Es una ventana de Mycelium (no la flotante)?
 pub fn es_ventana_de_app(label: &str) -> bool {
-    label == "main" || label.starts_with("vault-")
+    // Una pestaña de Claude desprendida (`FUN-XL-06`) no es una ventana de
+    // vault: no anota capturas ni importa archivos.
+    (label == "main" || label.starts_with("vault-")) && !label.starts_with(crate::ventanas::PREFIJO_DESPRENDIDA)
 }
 
 /// Un pedido de anotar esperando la respuesta de la ventana del vault.
@@ -506,6 +508,7 @@ mod tests {
     fn solo_main_y_vault_son_ventanas_de_la_app() {
         assert!(es_ventana_de_app("main"));
         assert!(es_ventana_de_app("vault-123"));
+        assert!(!es_ventana_de_app(&format!("{}123", crate::ventanas::PREFIJO_DESPRENDIDA)));
         assert!(!es_ventana_de_app(ETIQUETA));
         assert!(!es_ventana_de_app("otra"));
     }

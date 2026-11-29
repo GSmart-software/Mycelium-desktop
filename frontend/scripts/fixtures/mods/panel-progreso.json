@@ -1,0 +1,1678 @@
+{
+ "sesion": "s1",
+ "ts": 1795892803744,
+ "tipo": "ui_mod",
+ "sitio": "panel",
+ "superficie": "terminal",
+ "vista": {
+  "columns": 66,
+  "rows": 40,
+  "isFullscreen": true
+ },
+ "panel": "progreso",
+ "mod": "progreso",
+ "arbol": {
+  "type": "Box",
+  "props": {
+   "flexDirection": "column",
+   "paddingX": 1
+  },
+  "children": [
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-cabeza",
+     "width": 51,
+     "flexDirection": "column"
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "Turnos de la veterinaria (ilustrativo)"
+      ]
+     },
+     {
+      "type": "Box",
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": true
+        },
+        "children": [
+         "Planificación"
+        ]
+       },
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         " · v8",
+         " · ",
+         "en curso",
+         " desde 01-10",
+         "",
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "cyan"
+      },
+      "children": [
+       "[",
+       "█████████████████░░░░░░░░░░░░░░░░░░░░░░",
+       "] ",
+       "43",
+       "%",
+       ""
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true,
+       "wrap": "truncate-end"
+      },
+      "children": [
+       "P3 Arquitectura · hace 49 d"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fases-titulo",
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true,
+       "dimColor": true
+      },
+      "children": [
+       "FASES"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P0",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "✔"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": false
+        },
+        "children": [
+         "P0 ",
+         "Visión"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "01-10 → 02-10"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "green",
+       "dimColor": false
+      },
+      "children": [
+       "C0",
+       " ",
+       "✔"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P1",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "✔"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": false
+        },
+        "children": [
+         "P1 ",
+         "Requisitos"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "03-10 → 06-10"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "green",
+       "dimColor": false
+      },
+      "children": [
+       "C1",
+       " ",
+       "✔"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P2",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "✔"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": false
+        },
+        "children": [
+         "P2 ",
+         "Análisis"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "07-10 → 09-10"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "color": "green",
+       "dimColor": false
+      },
+      "children": [
+       "C2",
+       " ",
+       "✔"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P3",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         "◐"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": false
+        },
+        "children": [
+         "P3 ",
+         "Arquitectura"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "10-10 → "
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "C3",
+       " ",
+       "·"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P4",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "·"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": true
+        },
+        "children": [
+         "P4 ",
+         "Diseño detallado"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "C4",
+       " ",
+       "·"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P5",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "·"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": true
+        },
+        "children": [
+         "P5 ",
+         "Plan de construcción"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "C5",
+       " ",
+       "·"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-fase-P6",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 3
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "·"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 21
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end",
+         "dimColor": true
+        },
+        "children": [
+         "P6 ",
+         "Contrato y traspaso"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 16
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "C6",
+       " ",
+       "·"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-esperas-titulo",
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true,
+       "dimColor": true
+      },
+      "children": [
+       "ESPERAN TU RESPUESTA"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-espera-RFC-02",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "color": "red",
+       "wrap": "truncate-end"
+      },
+      "children": [
+       "⛔",
+       " ",
+       "RFC-02 espera tu ok: los recordatorios salen por WhatsApp y no por mail"
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "  hace 49 d"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-espera-FTE-14",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "color": "red",
+       "wrap": "truncate-end"
+      },
+      "children": [
+       "⛔",
+       " ",
+       "La ronda FTE-14 espera tus respuestas: cuánto podés gastar por mes en el servidor"
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true
+      },
+      "children": [
+       "  hace 49 d"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-piezas-titulo",
+     "marginTop": 1,
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "bold": true,
+         "dimColor": true
+        },
+        "children": [
+         "PIEZAS"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "✔"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         "◐"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         "⛔"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "·"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-pieza-FTE",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Fuentes"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "2"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-pieza-RF",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Requisitos funcionales"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "31"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-pieza-RNF",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Requisitos no funcionales"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "5"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-pieza-CU",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Casos de uso"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "8"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-pieza-RFC",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Pedidos de cambio"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "1"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         "1"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-pieza-MRC",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 27
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Aprendizajes sobre el marco"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "green",
+         "dimColor": false
+        },
+        "children": [
+         "1"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "yellow",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "red",
+         "dimColor": false
+        },
+        "children": [
+         ""
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Box",
+      "props": {
+       "width": 6,
+       "justifyContent": "flex-end"
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true
+        },
+        "children": [
+         "2"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-controles-titulo",
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true,
+       "dimColor": true
+      },
+      "children": [
+       "CONTROLES"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-control-plan-revisor",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "color": "green"
+      },
+      "children": [
+       "✔",
+       " "
+      ]
+     },
+     {
+      "type": "Text",
+      "children": [
+       "plan-revisor"
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true,
+       "wrap": "truncate-end"
+      },
+      "children": [
+       " · pasa: 0 bloquea",
+       " · ",
+       "06-10"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-control-validar.cjs",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "color": "red"
+      },
+      "children": [
+       "✗",
+       " "
+      ]
+     },
+     {
+      "type": "Text",
+      "children": [
+       "validar.cjs"
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true,
+       "wrap": "truncate-end"
+      },
+      "children": [
+       " · 3 hueco(s) hasta C3",
+       " · ",
+       "10-10"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-metricas-titulo",
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "bold": true,
+       "dimColor": true
+      },
+      "children": [
+       "MÉTRICAS"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-metrica-huecos",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 43
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true,
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Huecos sin aceptar (validador)"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "bold": true
+      },
+      "children": [
+       "3"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-metrica-delegados",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Box",
+      "props": {
+       "width": 43
+      },
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "dimColor": true,
+         "wrap": "truncate-end"
+        },
+        "children": [
+         "Valores delegados sin evaluar"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Text",
+      "props": {
+       "bold": true
+      },
+      "children": [
+       "41"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-siguiente",
+     "width": 51,
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Text",
+      "children": [
+       {
+        "type": "Text",
+        "props": {
+         "color": "cyan"
+        },
+        "children": [
+         "→ "
+        ]
+       },
+       "Con tus respuestas a la FTE-14 y el ok del RFC-02, sigue la POC del envío por WhatsApp"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "tablero-ultimo",
+     "width": 51
+    },
+    "children": [
+     {
+      "type": "Text",
+      "props": {
+       "dimColor": true,
+       "wrap": "truncate-end"
+      },
+      "children": [
+       "último hecho: ",
+       "siguiente.definido",
+       " («Con tus respuestas a la FTE-14 y el ok del RFC-02, sigue la POC del envío por WhatsApp»)",
+       " · ",
+       "hace 49 d",
+       " · ",
+       "orquestador"
+      ]
+     }
+    ]
+   },
+   {
+    "type": "Box",
+    "props": {
+     "key": "progreso-t-pie",
+     "marginTop": 1
+    },
+    "children": [
+     {
+      "type": "Button",
+      "props": {
+       "key": "progreso-t-cerrar",
+       "label": "cerrar",
+       "role": "dismiss"
+      },
+      "press": {
+       "mod": "progreso"
+      }
+     }
+    ]
+   }
+  ],
+  "part": {
+   "plugin": "progreso"
+  }
+ },
+ "columnas": 53,
+ "ubicacion": "dock"
+}
