@@ -231,13 +231,15 @@
   border-bottom: 1px solid color-mix(in srgb, var(--sec) 28%, var(--mic-border));
 }
 
-/* La cabecera entera es el botón que pliega y despliega la sección. */
+/* La cabecera entera es el botón que pliega y despliega la sección. Llega hasta
+   los bordes de la caja (margen negativo del h3): el relleno lateral deja la
+   flecha y el número fuera de la curva de las esquinas (9 px). */
 .secBtn {
   width: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 7px 14px;
   border-radius: inherit;
   font: inherit;
   letter-spacing: inherit;
@@ -257,7 +259,6 @@
 
 .chev {
   flex: none;
-  margin-left: -2px;
 }
 
 .chevPlegado {
