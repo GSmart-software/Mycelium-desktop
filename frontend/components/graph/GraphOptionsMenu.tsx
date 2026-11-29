@@ -9,6 +9,7 @@ import {
   usePrefsVaultStore,
   type ModoNombresGrafo,
 } from "@/stores/prefsVaultStore";
+import { ESPERA_CONSULTA_MS, crearDiferido } from "./colores";
 import styles from "./GraphOptionsMenu.module.css";
 
 /**
@@ -64,6 +65,79 @@ function mover<T>(lista: T[], from: number, to: number): T[] {
 /** Qué lista se está reordenando y desde qué posición (drag nativo). */
 type Arrastre = { lista: "color" | "exclude"; index: number };
 
+/**
+ * Campo de la consulta de una regla (`DEF-217`). El texto cambia al instante,
+ * pero el valor llega a las preferencias —y de ahí al recálculo de colores o
+ * de lo oculto y al repintado del grafo— recién `ESPERA_CONSULTA_MS` después
+ * de la última tecla; Enter o salir del campo lo aplican ya. Antes cada letra
+ * guardaba la preferencia y repintaba todos los nodos: con muchos, escribir se
+ * trababa.
+ *
+ * Mientras se escribe, un campo vacío no se aplica (se mantiene la última
+ * consulta: borrar para reescribir no apaga el color de todo el grupo); con
+ * Enter o al salir del campo, sí.
+ */
+function CampoConsulta({
+  valor,
+  placeholder,
+  ariaLabel,
+  aplicar,
+}: {
+  valor: string;
+  placeholder: string;
+  ariaLabel: string;
+  aplicar: (v: string) => void;
+}) {
+  const [texto, setTexto] = useState(valor);
+  const editando = useRef(false);
+  // `aplicar` cambia en cada render (cierra sobre la lista de reglas de ese
+  // render); el diferido llama siempre a la última.
+  const aplicarRef = useRef(aplicar);
+  aplicarRef.current = aplicar;
+  const valorRef = useRef(valor);
+  valorRef.current = valor;
+  const [diferido] = useState(() =>
+    crearDiferido<string>((v) => {
+      if (v !== valorRef.current) aplicarRef.current(v);
+    }, ESPERA_CONSULTA_MS),
+  );
+  // Lo que cambie desde fuera (otra ventana, deshacer) se refleja si no se
+  // está escribiendo.
+  useEffect(() => {
+    if (!editando.current) setTexto(valor);
+  }, [valor]);
+  // Al cerrar el panel (o quitar la regla) lo pendiente se aplica.
+  useEffect(() => () => diferido.ya(), [diferido]);
+
+  return (
+    <input
+      className={styles.groupValue}
+      value={texto}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      onFocus={() => {
+        editando.current = true;
+      }}
+      onChange={(e) => {
+        const v = e.target.value;
+        setTexto(v);
+        if (v.trim()) diferido.programar(v);
+        else diferido.cancelar();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter") return;
+        diferido.cancelar();
+        if (texto !== valorRef.current) aplicarRef.current(texto);
+      }}
+      onBlur={() => {
+        editando.current = false;
+        diferido.cancelar();
+        if (texto !== valorRef.current) aplicarRef.current(texto);
+      }}
+    />
+  );
+}
+
 export function GraphOptionsMenu() {
   const edgeDirection = usePreferencesStore((s) => s.prefs.graphEdgeDirection);
   const hoverGlow = usePreferencesStore((s) => s.prefs.graphHoverGlow);
@@ -88,15 +162,24 @@ export function GraphOptionsMenu() {
   const setGroups = (next: ColorGroup[]) => setPref("graphColorGroups", next);
   const addGroup = () =>
     setGroups([...colorGroups, { id: crypto.randomUUID(), type: "tag", value: "", color: "#7c9cff", enabled: true }]);
-  const updateGroup = (id: string, patch: Partial<ColorGroup>) =>
-    setGroups(colorGroups.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+  // Se lee la lista del store y no la de este render: el campo de la consulta
+  // aplica diferido (`DEF-217`), incluso al desmontarse, y con la lista vieja
+  // podría resucitar una regla recién quitada o deshacer otro cambio.
+  const updateGroup = (id: string, patch: Partial<ColorGroup>) => {
+    const actuales = usePreferencesStore.getState().prefs.graphColorGroups;
+    if (!actuales.some((g) => g.id === id)) return;
+    setGroups(actuales.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+  };
   const removeGroup = (id: string) => setGroups(colorGroups.filter((g) => g.id !== id));
 
   const setRules = (next: ExcludeRule[]) => setPref("graphExcludeRules", next);
   const addRule = () =>
     setRules([...excludeRules, { id: crypto.randomUUID(), type: "name", value: "", enabled: true }]);
-  const updateRule = (id: string, patch: Partial<ExcludeRule>) =>
-    setRules(excludeRules.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const updateRule = (id: string, patch: Partial<ExcludeRule>) => {
+    const actuales = usePreferencesStore.getState().prefs.graphExcludeRules;
+    if (!actuales.some((r) => r.id === id)) return;
+    setRules(actuales.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
   const removeRule = (id: string) => setRules(excludeRules.filter((r) => r.id !== id));
 
   /** Reubica una regla dentro de su lista (drag del asa o teclado). */
@@ -339,12 +422,11 @@ export function GraphOptionsMenu() {
                   <option value="tag">Etiqueta</option>
                   <option value="name">Nombre</option>
                 </select>
-                <input
-                  className={styles.groupValue}
-                  value={g.value}
+                <CampoConsulta
+                  valor={g.value}
                   placeholder={PLACEHOLDER[g.type]}
-                  onChange={(e) => updateGroup(g.id, { value: e.target.value })}
-                  aria-label="Valor de la regla"
+                  aplicar={(v) => updateGroup(g.id, { value: v })}
+                  ariaLabel="Valor de la regla"
                 />
                 <input
                   className={styles.colorInput}
@@ -415,12 +497,11 @@ export function GraphOptionsMenu() {
                   <option value="path">Ruta</option>
                   <option value="tag">Etiqueta</option>
                 </select>
-                <input
-                  className={styles.groupValue}
-                  value={r.value}
+                <CampoConsulta
+                  valor={r.value}
                   placeholder={EXCLUDE_PLACEHOLDER[r.type]}
-                  onChange={(e) => updateRule(r.id, { value: e.target.value })}
-                  aria-label="Valor de la exclusión"
+                  aplicar={(v) => updateRule(r.id, { value: v })}
+                  ariaLabel="Valor de la exclusión"
                 />
                 <button
                   type="button"

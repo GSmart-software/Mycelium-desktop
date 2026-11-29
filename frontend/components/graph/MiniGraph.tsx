@@ -9,6 +9,7 @@ import { registrarObjetivosVirtuales, type ObjetivoVirtual } from "@/lib/teclado
 import { ALPHA_CACHE, ALPHA_NUEVOS, sembrarFilotaxis } from "./cicloFisica";
 import { type EstadoFisica, constantesCumulo, crearEstado } from "./fisica";
 import { MIN_NODOS_WORKER, type MotorFisica, crearMotor } from "./motorFisica";
+import { cambiosDeColor } from "./colores";
 import { BASE_NOMBRE, RejillaNombres, opacidadNombres } from "./nombres";
 import {
   BANDA_NIEBLA,
@@ -216,7 +217,12 @@ export function MiniGraph({
   const modoNombresRef = useRef(modoNombres);
   modoNombresRef.current = modoNombres;
   const nodeColorsRef = useRef(nodeColors);
-  nodeColorsRef.current = nodeColors;
+  /**
+   * Repinta solo los discos de los nodos cuyo color cambió (`DEF-217`). Lo
+   * instala el efecto de la simulación; devuelve `false` si no pudo (capas sin
+   * pintar, grafo en movimiento): entonces se ensucia la capa como antes.
+   */
+  const recolorearRef = useRef<((ids: string[]) => boolean) | null>(null);
   const revealCountRef = useRef(revealCount);
   revealCountRef.current = revealCount;
   // Por ref: cambiarla no tiene por qué reconstruir la simulación.
@@ -225,7 +231,17 @@ export function MiniGraph({
   const wakeRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     wakeRef.current?.();
-  }, [edgeDirection, hoverGlow, nodeColors, revealCount, modoNombres]);
+  }, [edgeDirection, hoverGlow, revealCount, modoNombres]);
+  // Los colores de los grupos (`DEF-217`): ni la simulación ni las aristas ni
+  // los nombres dependen de ellos, así que no ensucian la capa entera; se
+  // repintan los discos que cambiaron y nada más (y nada, si ninguno cambió).
+  useEffect(() => {
+    const antes = nodeColorsRef.current;
+    nodeColorsRef.current = nodeColors;
+    const ids = cambiosDeColor(antes, nodeColors);
+    if (ids.length === 0) return;
+    if (!recolorearRef.current?.(ids)) wakeRef.current?.();
+  }, [nodeColors]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** Donde se anuncia el nodo elegido con el teclado (`aria-live`). */
   const vivoRef = useRef<HTMLSpanElement>(null);
@@ -1241,19 +1257,20 @@ export function MiniGraph({
     //    Acento: los que referencian al nodo en foco. Si no, el color del grupo
     //    (si tiene) o el glow del tema. Agrupados por color para no cambiar el
     //    relleno a cada nodo. ──
+    /** Blanco el centro y el apuntado; acento los que lo referencian; si no, el del grupo o el del tema. */
+    const colorDeDisco = (n: SimNode) => {
+      const isWhite = n.id === centerId || n === hover;
+      if (isWhite) return colCenter;
+      if (focusRefs.has(n.id)) return colAccent;
+      return nodeColorsRef.current?.get(n.id) ?? colNode;
+    };
     const discosPorColor = new Map<string, SimNode[]>();
     const pintarDiscos = (c: CanvasRenderingContext2D) => {
       for (const lista of discosPorColor.values()) lista.length = 0;
       for (const n of sim) {
         if (!revealed(n)) continue; // construcción temporal: aún no apareció
         if (!dentro(n.x, n.y)) continue; // culling
-        const isWhite = n.id === centerId || n === hover;
-        const refsFocus = !isWhite && focusRefs.has(n.id);
-        const fill = isWhite
-          ? colCenter
-          : refsFocus
-            ? colAccent
-            : (nodeColorsRef.current?.get(n.id) ?? colNode);
+        const fill = colorDeDisco(n);
         const lista = discosPorColor.get(fill);
         if (lista) lista.push(n);
         else discosPorColor.set(fill, [n]);
@@ -1551,6 +1568,50 @@ export function MiniGraph({
     }
 
     /**
+     * Cambio de colores de grupo (`DEF-217`): repinta en la capa de nodos solo
+     * los discos de `ids`, en el lugar y con la vista con que se pintó la capa,
+     * y recompone el lienzo. Antes cualquier cambio de color ensuciaba la capa
+     * entera —aristas, flechas, todos los discos y la colocación de todos los
+     * nombres— y escribir en la consulta de un grupo lo hacía en cada letra.
+     *
+     * El disco viejo se borra primero (`destination-out`, un poco más grande,
+     * para que su borde suavizado no deje un halo del color anterior) y se
+     * pinta encima el nuevo. Solo vale con las capas al día y el grafo quieto;
+     * si no, devuelve `false` y quien llama ensucia la capa como siempre (en
+     * movimiento cada frame la repinta de todos modos con los colores nuevos).
+     */
+    const recolorear = (ids: string[]): boolean => {
+      if (!running || fase !== "vivo" || !nctx) return false;
+      if (!capasVigentes || sucioEstatico) return false;
+      if (dragNode || motor?.corriendo || revealCountRef.current != null) return false;
+      const s = vistaPintada.scale;
+      nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      nctx.translate(capaNodos.width / (2 * dpr) + vistaPintada.ox, capaNodos.height / (2 * dpr) + vistaPintada.oy);
+      nctx.scale(s, s);
+      const borde = 0.75 / s; // ~¾ px de pantalla
+      for (const id of ids) {
+        const n = byId.get(id);
+        if (!n || !revealed(n)) continue;
+        const x = posPintadas[n.i * 2];
+        const y = posPintadas[n.i * 2 + 1];
+        nctx.globalCompositeOperation = "destination-out";
+        nctx.beginPath();
+        nctx.arc(x, y, n.r + borde, 0, Math.PI * 2);
+        nctx.fill();
+        nctx.globalCompositeOperation = "source-over";
+        nctx.fillStyle = colorDeDisco(n);
+        nctx.beginPath();
+        nctx.arc(x, y, n.r, 0, Math.PI * 2);
+        nctx.fill();
+      }
+      nctx.globalCompositeOperation = "source-over";
+      lienzoAlDia = false;
+      wake();
+      return true;
+    };
+    recolorearRef.current = recolorear;
+
+    /**
      * Un frame del revelado (Parte E): las capas —pintadas una vez— copiadas
      * dentro de un disco que crece desde el centro del grafo, con el borde
      * difuso en anillos de opacidad decreciente (`revelado.ts`). Nada más se
@@ -1765,6 +1826,7 @@ export function MiniGraph({
       movimiento.removeEventListener("change", alCambiarMovimiento);
       observador.disconnect();
       if (wakeRef.current === despertar) wakeRef.current = null;
+      if (recolorearRef.current === recolorear) recolorearRef.current = null;
       if (frame) cancelAnimationFrame(frame);
       motor?.cerrar(); // termina el worker, si lo hay
       // Guardar el layout actual para que el próximo montaje (cambio de pestaña)
