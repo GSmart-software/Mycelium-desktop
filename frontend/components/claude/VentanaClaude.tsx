@@ -14,7 +14,7 @@ import { PanelTopClose } from "lucide-react";
 import { useEffect, useState } from "react";
 import PestanaClaude from "@/components/claude/PestanaClaude";
 import { ControlesVentana } from "@/components/ventana/ControlesVentana";
-import { Avisos } from "@/components/workspace/Avisos";
+import { Avisos, EsquinaDerecha } from "@/components/workspace/Avisos";
 import { DialogoConfirmar } from "@/components/workspace/DialogoConfirmar";
 import { fijarVaultDeVentanaPropia, refrescarSesiones } from "@/lib/claude/acciones";
 import { volverAMycelium } from "@/lib/claude/desprender";
@@ -92,7 +92,9 @@ export function VentanaClaude() {
         ) : null}
       </main>
       <DialogoConfirmar />
-      <Avisos />
+      <EsquinaDerecha>
+        <Avisos />
+      </EsquinaDerecha>
     </div>
   );
 }

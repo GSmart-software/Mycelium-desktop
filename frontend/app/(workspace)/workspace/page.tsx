@@ -6,9 +6,9 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ImportDialogs } from "@/components/explorer/ImportDialogs";
 import { PaneTree } from "@/components/panes/PaneTree";
 import { Recordatorios, TarjetasRecordatorio } from "@/components/recordatorios/TarjetaRecordatorio";
-import { EsquinaDerecha, Exportaciones } from "@/components/workspace/Exportaciones";
+import { Exportaciones } from "@/components/workspace/Exportaciones";
 import { AppTopbar } from "@/components/workspace/AppTopbar";
-import { Avisos } from "@/components/workspace/Avisos";
+import { Avisos, EsquinaDerecha } from "@/components/workspace/Avisos";
 import { BarraEstado } from "@/components/workspace/BarraEstado";
 import { DialogoConfirmar } from "@/components/workspace/DialogoConfirmar";
 import { PaletaComandos } from "@/components/workspace/PaletaComandos";
@@ -317,10 +317,11 @@ function WorkspaceShell() {
       <DialogoNuevo />
       {/* La captura rápida (FUN-L-33): Ctrl+Shift+Espacio. */}
       <CapturaRapida />
-      <Avisos />
-      {/* Abajo a la derecha: las exportaciones (FUN-M-22) y, encima, las
+      {/* Abajo a la derecha (DEF-218): los avisos (FUN-M-33) junto a la barra
+          de estado, encima las exportaciones (FUN-M-22) y arriba las
           tarjetas del calendario (FUN-L-22). */}
       <EsquinaDerecha>
+        <Avisos />
         <Exportaciones />
         <TarjetasRecordatorio />
       </EsquinaDerecha>

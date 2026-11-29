@@ -1,21 +1,6 @@
 /* Tarjetas de exportación (`FUN-M-22`): abajo a la DERECHA, encima de la barra
-   de estado. Los avisos (`Avisos.module.css`) van a la izquierda: así una
-   exportación larga y un «fue a la papelera» no se pisan. Mismo aspecto. */
-
-/* La esquina de abajo a la derecha, que comparten las exportaciones y los
-   recordatorios (`EsquinaDerecha`): una pila sobre la otra, sin encimarse. */
-.esquina {
-  position: fixed;
-  right: 1rem;
-  bottom: calc(var(--mic-statusbar-height) + 0.75rem);
-  /* Como los avisos: por encima de la ventana de Configuración (z-70), desde
-     donde se exporta el vault, y del modal del calendario (z-75). */
-  z-index: 90;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
-  pointer-events: none;
-}
+   de estado, en la esquina que comparten con los avisos y los recordatorios
+   (`EsquinaDerecha`, en `Avisos.module.css`). Mismo aspecto que los avisos. */
 
 /* La región de las exportaciones está siempre (para que el lector de pantalla
    anuncie lo que entra); vacía no ocupa lugar, y con tarjetas se separa de los
