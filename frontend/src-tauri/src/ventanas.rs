@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Qué vault tiene abierto cada ventana: etiqueta → ruta de la carpeta.
 ///
@@ -139,6 +139,14 @@ pub const PREFIJO_DESPRENDIDA: &str = "claude-ventana-";
 /// Evento que recibe la ventana de origen cuando la desprendida se cierra
 /// (con «Volver a Mycelium» o con la ×): `{ sesion }`. La pestaña vuelve a ella.
 pub const EVENTO_DESPRENDIDA_CERRADA: &str = "panel-claude-desprendida-cerrada";
+
+/// Evento que recibe la ventana de un vault ya abierto cuando otra pide abrirlo
+/// (`abrir_vault_en_ventana`): que mire si le dejaron una nota pendiente. Sin
+/// carga: lo pendiente lo anota el frontend en `localStorage`
+/// (`components/recordatorios/comun.ts`). Lo emite Rust y no la ventana que
+/// pide, porque las webviews no tienen permiso de emitir eventos
+/// (`capabilities/default.json`): un evento que llega a una ventana viene de Rust.
+pub const EVENTO_NOTA_PENDIENTE: &str = "recordatorio-nota-pendiente";
 
 /// Lleva una pestaña de Claude a una ventana propia del sistema (`FUN-XL-06`).
 /// Si la sesión ya tiene la suya, la trae al frente. Devuelve la etiqueta.
@@ -384,6 +392,7 @@ pub async fn abrir_vault_en_ventana(
         if let Some(win) = app.get_webview_window(&label) {
             let _ = win.unminimize();
             let _ = win.set_focus();
+            let _ = app.emit_to(label.as_str(), EVENTO_NOTA_PENDIENTE, ());
             return Ok(false);
         }
         // La ventana ya no existe (se cerró sin avisar): se limpia y se sigue.
