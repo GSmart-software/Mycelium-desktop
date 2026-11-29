@@ -151,3 +151,36 @@ test("páginas de un PDF", () => {
   assert.equal(paginasDePdf("<< /Type /Page >> << /Type /Page /Parent 1 0 R >>"), 2);
   assert.equal(paginasDePdf("%PDF-1.7 stream comprimido"), null);
 });
+
+test("un texto largo o raro no traba la búsqueda de menciones", () => {
+  for (const raro of ["[".repeat(100_000), "![".repeat(50_000), "[a](".repeat(25_000), "[a](<".repeat(20_000), "[a](x \"".repeat(15_000), `${"x".repeat(100_000)} logo.png`]) {
+    const t0 = performance.now();
+    mencionesEnTexto(raro);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 50, `${ms.toFixed(1)} ms con ${raro.slice(0, 4)}…`);
+  }
+  // Lo que está más allá del tope no se mira; lo de antes, sí.
+  const largo = `![](logo.png) ${"relleno ".repeat(5000)} ![](Adjuntos/grafico.png)`;
+  assert.deepEqual(mencionesEnTexto(largo).map((m) => m.ref), ["logo.png"]);
+});
+
+test("contar las páginas de un PDF grande o raro tarda poco", () => {
+  const MiB = 1024 * 1024;
+  const raros = [
+    "/Type /Pages ".repeat(Math.ceil((4 * MiB) / 13)),
+    "/Count 1 ".repeat(Math.ceil((4 * MiB) / 9)),
+    "<<".repeat(2 * MiB),
+    `/Type /Pages${"a".repeat(4 * MiB)}`,
+    `<< /Type /Pages /Count 7 >>${"x /Type /Page ".repeat(Math.ceil((4 * MiB) / 14))}`,
+  ];
+  for (const crudo of raros) {
+    const t0 = performance.now();
+    paginasDePdf(crudo);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 400, `${ms.toFixed(0)} ms con ${crudo.slice(0, 14)}…`);
+  }
+  // El contenido de verdad sigue contándose bien, también entre diccionarios anidados.
+  assert.equal(paginasDePdf(raros[4]), 7);
+  assert.equal(paginasDePdf("<< /Type /Pages /Kids [<< /Type /Page >>] /Count 4 >>"), 4);
+  assert.equal(paginasDePdf("<< /Type /Pages >> << /Count 9 >>"), null);
+});
