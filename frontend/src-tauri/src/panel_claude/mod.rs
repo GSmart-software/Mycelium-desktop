@@ -523,6 +523,17 @@ pub struct OpcionesSesion {
     modelo: Option<String>,
 }
 
+/// Si una sesión se puede retomar desde una ventana del vault `vault`: con
+/// entrada en el índice del panel, solo si es de ese vault (el índice manda);
+/// sin entrada, solo si su transcripción está en la carpeta de proyecto del
+/// vault (`transcripcion`).
+fn puede_retomar(vault_del_indice: Option<&str>, vault: &str, transcripcion: bool) -> bool {
+    match vault_del_indice {
+        Some(v) => mycelium_vault::rutas::misma_ruta(v, vault),
+        None => transcripcion,
+    }
+}
+
 /// Una sesión retomada que se está lanzando: se suelta al soltar esto.
 struct Reserva {
     estado: PanelState,
@@ -564,6 +575,16 @@ pub async fn claude_sesion_crear(
             return Err("Esa sesión ya se está abriendo.".into());
         }
         _reserva = Some(Reserva { estado: estado.clone(), id: r.clone() });
+    }
+    // Solo se retoma una sesión de este vault: la del índice del panel o, si no
+    // está ahí, una con su transcripción en la carpeta de proyecto del vault.
+    if let Some(r) = &opciones.retomar {
+        let dir = dir_datos(&app)?;
+        let de = bloquear(&estado.0.indice).leer(&dir).sesiones.get(r).map(|e| e.vault.clone());
+        let transcripcion = proyectos::dir_proyecto(&vault).is_some_and(|d| d.join(format!("{r}.jsonl")).is_file());
+        if !puede_retomar(de.as_deref(), &vault, transcripcion) {
+            return Err("Esa sesión es de otro vault.".into());
+        }
     }
     let modelo = opciones.modelo.as_deref().map(str::trim).filter(|m| !m.is_empty());
     if modelo.is_some_and(|m| !lanzar::modelo_valido(m)) {
@@ -1226,6 +1247,16 @@ mod tests {
         }
         assert_eq!(h.ver().len(), TOPE_HISTORIAL);
         assert!(h.ver().chars().all(|c| c == 'x'));
+    }
+
+    #[test]
+    fn solo_se_retoma_una_sesion_del_vault() {
+        // En el índice: manda su vault, haya o no transcripción.
+        assert!(puede_retomar(Some("Z:/V"), "z:/v/", false));
+        assert!(!puede_retomar(Some("Z:/Otro"), "Z:/V", true));
+        // Fuera del índice: solo con la transcripción en la carpeta del vault.
+        assert!(puede_retomar(None, "Z:/V", true));
+        assert!(!puede_retomar(None, "Z:/V", false));
     }
 
     #[test]
