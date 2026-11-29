@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta]
+sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -42,7 +42,8 @@ El panel de la izquierda tiene dos mitades:
   con **Retomar**.
   - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
     nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
-  - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar* y *Terminar sesión*.
+  - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y
+    *Borrar sesión*.
   - **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
     se va a esa.
   - **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
@@ -82,11 +83,17 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   **Ctrl+clic**, al lado; el clic medio, en segundo plano. Del PDF se ve una tarjeta con el número
   de páginas cuando se puede saber. Solo se muestran archivos que existen dentro del vault, y se
   cargan al llegar a ellos. Para apagarlas: **⋯ → Ocultar las vistas previas** (vale para todas
-  las sesiones).
+  las sesiones). Una imagen con dirección web en una respuesta no se carga hasta que tocas
+  **Cargar**: mientras tanto se ve «Imagen externa · dominio» (lo mismo un vídeo). Un enlace a la
+  web muestra su destino al pasar el puntero.
 
 Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
 modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
-una nota, copiar su id, mostrar u ocultar las vistas previas y terminarla.
+una nota, copiar su id, mostrar u ocultar las vistas previas, terminarla y borrarla.
+
+**Borrar sesión** (en **⋯** o con el clic derecho en el panel de sesiones) pide confirmación y
+borra la conversación, su tablero y su registro en Mycelium, y la sesión de Claude Code: ya no
+se podrá retomar. Si la sesión está viva, primero la termina. Sus pestañas se cierran.
 
 ## El tablero
 
@@ -110,6 +117,18 @@ izquierda («2 por decidir»).
 Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho
 mínimo y **Fin** en el máximo; un **doble clic** lo devuelve al ancho de siempre. Nunca deja la
 conversación más angosta de lo que necesita, y Mycelium recuerda el ancho, también para el cajón.
+
+## Qué guarda el panel y dónde
+
+- **La conversación**: Mycelium guarda lo que pasa en cada sesión en su carpeta de datos (no en
+  el vault), sin cifrar, para volver a dibujarla al reabrirla o al reiniciar. Queda ahí hasta que
+  **borras la sesión**; no vence sola.
+- **El tablero y los pendientes**: también en la carpeta de datos de la app, uno por vault. No
+  viajan con el vault ni aparecen en sus archivos.
+- **Anteriores**: lee lo que Claude Code guarda para este vault en `~/.claude/projects/`, solo la
+  carpeta de este vault.
+- **Tu cuenta de Claude**: de las credenciales solo mira si existen (para saber si iniciaste
+  sesión); no las lee ni las guarda. De `keybindings.json` solo lee el atajo que necesita.
 
 ## Tus mods
 
