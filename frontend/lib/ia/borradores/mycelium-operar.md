@@ -1,6 +1,6 @@
 ---
 name: mycelium-operar
-description: Operar la app Mycelium con las herramientas mycelium_* del MCP de control — qué va por los archivos y qué por la app, consultar su índice (buscar en las notas indexadas, enlaces y backlinks de una nota, filas de una tabla .base, salud del vault y validar una nota al cerrarla), mirar qué tiene abierto el usuario antes de escribir, mostrar algo en un panel elegido o dividir la pantalla, leer y vaciar las bandejas (la del vault y la personal), anotar en el tablero de la sesión del panel de Claude (decisiones, anotaciones, fijados «para mirar», pendientes y propuestas de llevar algo al vault), coordinarse con otras sesiones de IA del mismo vault (declarar la tarea, reservar notas o carpetas), renombrar/mover/borrar sin romper enlaces, qué hacer con RECHAZADO y los demás errores, el diccionario del vault, y cómo trabajar sin el MCP (mv, rm y los enlaces a mano). Usar al empezar a trabajar en el vault, antes de mostrarle algo al usuario, renombrar, mover o borrar notas o carpetas, tocar el calendario o el diccionario, revisar o procesar la bandeja, trabajar desde el panel de Claude de Mycelium, o cuando las herramientas mycelium_* no respondan.
+description: Operar la app Mycelium con las herramientas mycelium_* del MCP de control — qué va por los archivos y qué por la app, consultar su índice (buscar en las notas indexadas, enlaces y backlinks de una nota, filas de una tabla .base, salud del vault y validar una nota al cerrarla), mirar qué tiene abierto el usuario antes de escribir, mostrar algo en un panel elegido o dividir la pantalla, leer y vaciar las bandejas (la del vault y la personal), anotar en el tablero de la sesión del panel de Claude (decisiones, anotaciones, fijados «para mirar», pendientes, propuestas de llevar algo al vault y decisiones que dejas para el usuario), coordinarse con otras sesiones de IA del mismo vault (declarar la tarea, reservar notas o carpetas), renombrar/mover/borrar sin romper enlaces, qué hacer con RECHAZADO y los demás errores, el diccionario del vault, y cómo trabajar sin el MCP (mv, rm y los enlaces a mano). Usar al empezar a trabajar en el vault, antes de mostrarle algo al usuario, renombrar, mover o borrar notas o carpetas, tocar el calendario o el diccionario, revisar o procesar la bandeja, trabajar desde el panel de Claude de Mycelium, o cuando las herramientas mycelium_* no respondan.
 ---
 <!-- mycelium-ia v{{VERSION_IA}} -->
 # Operar Mycelium (herramientas `mycelium_*`)
@@ -171,6 +171,24 @@ usuario y la herramienta `mycelium_tablero` para escribir en él. Fuera del pane
 - `leer` devuelve el tablero y los pendientes abiertos, con los ids, y marca **NUEVO** lo que
   escribió el usuario desde tu última lectura: léelo al retomar una sesión o cuando el usuario
   diga que te dejó algo ahí.
+
+### Por decidir: lo que dejas para que el usuario decida
+
+Una pregunta escrita en tu respuesta («¿uso X o Y?», «¿lo publico ya?») no pausa la sesión: si el
+usuario no está mirando, queda perdida en el historial. Para eso está `preguntar`.
+
+- **Úsalo** cuando dejas abierta una decisión **real** que el usuario tiene que tomar —que
+  bloquea o cambia el trabajo— y la sesión **no** se detiene por ella. Con `pregunta` corta, y si
+  ayudan, `contexto` (qué depende de esto), `opciones` y `recomendacion` (el índice de la opción,
+  desde 0, o un texto). Devuelve el id.
+- **No lo uses** para preguntas retóricas, para lo que ya pide la compuerta de permisos o una
+  pregunta que pausa la sesión, ni para cada duda menor. La misma pregunta abierta no se duplica.
+- **Sigue trabajando** en lo que no dependa de esa decisión; no te quedes esperando.
+- La respuesta del usuario te llega **como un mensaje** («Sobre «…»: …»). Aun así, al empezar
+  cada turno, `leer` te muestra las respondidas o descartadas que no viste (marcadas NUEVO).
+- Si se resolvió por otro lado (lo resolviste solo, o el usuario contestó en la conversación),
+  ciérrala con `resolver` (`id`, y `respuesta` si sirve). **No respondes por el usuario**:
+  `resolver` la marca como resuelta por ti, aparte.
 
 ## Lo que pregunta y lo que no
 
