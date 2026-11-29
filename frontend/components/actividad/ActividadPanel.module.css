@@ -198,6 +198,32 @@
   overflow-wrap: anywhere;
 }
 
+/* El nombre de una nota o un archivo, como un `[[enlace]]` en lectura
+   (`DEF-219`): el mismo color y subrayado (`--mic-enlace`), y el Brote al pasar. */
+.enlaceArchivo {
+  color: var(--mic-enlace);
+  text-decoration: underline;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.enlaceArchivo:hover {
+  color: var(--mic-glow-texto);
+}
+
+.enlaceArchivo:focus-visible {
+  outline: 2px solid var(--mic-glow);
+  outline-offset: 1px;
+}
+
+/* Lo que ya no existe (se borró, o cambió por fuera del registro): atenuado,
+   tachado y sin abrir. */
+.enlaceArchivo[data-falta] {
+  color: var(--mic-text-muted);
+  text-decoration: line-through;
+  cursor: default;
+}
+
 .deshecho,
 .sinDeshacer {
   font-size: 0.75rem;
