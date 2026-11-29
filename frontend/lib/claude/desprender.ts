@@ -9,11 +9,12 @@
  *   los eventos le llegan a ella. En la ventana de Mycelium queda la
  *   pestaña-marcador «(en otra ventana)» con *Traerla aquí*.
  * - Al cerrarse la ventana propia (con *Volver a Mycelium*, con la × o con
- *   *Traerla aquí*, que le pide que se cierre), Rust avisa a la de origen
- *   (`panel-claude-desprendida-cerrada`), que vuelve a adoptar la sesión y la
- *   redibuja desde su registro.
+ *   *Traerla aquí*, que la cierra desde Rust: `claude_traer_desprendida`), Rust
+ *   avisa a la de origen (`panel-claude-desprendida-cerrada`, con la clave de
+ *   sus eventos), que vuelve a adoptar la sesión y la redibuja desde su registro.
  */
 import { panelClaude } from "@/lib/ia/sesion/comandos";
+import type { ConClave } from "@/lib/ia/sesion/canal";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import { esBorrador } from "@/lib/claude/pestana";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
@@ -23,8 +24,6 @@ import { tituloDeSesion, type Origen } from "./acciones";
 
 /** Lo que Rust le manda a la ventana de origen al cerrarse la desprendida. */
 export const EVENTO_DESPRENDIDA_CERRADA = "panel-claude-desprendida-cerrada";
-/** Lo que la ventana de origen le pide a la desprendida: que se cierre. */
-export const EVENTO_VOLVER = "panel-claude-volver";
 
 /** Lleva la sesión a su ventana (o trae al frente la que ya tiene). */
 export async function desprender(sesion: IdSesion, _origen?: Origen): Promise<void> {
@@ -41,13 +40,13 @@ export async function desprender(sesion: IdSesion, _origen?: Origen): Promise<vo
   }
 }
 
-/** *Traerla aquí*: le pide a la ventana propia que se cierre; vuelve sola. */
+/** *Traerla aquí*: Rust cierra la ventana propia; la sesión vuelve sola. */
 export async function traerAqui(sesion: IdSesion): Promise<void> {
   const label = useClaudeUi.getState().desprendidas[sesion];
   if (!label) return;
   try {
-    const { emitTo } = await import("@tauri-apps/api/event");
-    await emitTo(label, EVENTO_VOLVER, { sesion });
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("claude_traer_desprendida", { sesion });
   } catch {
     // La ventana ya no existe: se recupera la sesión igual.
     await recuperar(sesion);
@@ -80,22 +79,14 @@ export async function escucharDesprendidas(): Promise<void> {
   escuchando = true;
   try {
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-    await getCurrentWebviewWindow().listen<{ sesion: IdSesion }>(EVENTO_DESPRENDIDA_CERRADA, ({ payload }) => {
+    // Solo el aviso de Rust trae la clave de esta ventana (ver `canal.ts`).
+    const clave = await panelClaude.claveEventos();
+    await getCurrentWebviewWindow().listen<{ sesion: IdSesion } & ConClave>(EVENTO_DESPRENDIDA_CERRADA, ({ payload }) => {
+      if (payload?.clave !== clave || !payload.sesion) return;
       void recuperar(payload.sesion);
     });
   } catch {
     escuchando = false;
-  }
-}
-
-/** En la ventana desprendida: se cierra cuando la de origen la trae de vuelta. */
-export async function escucharVolver(): Promise<void> {
-  try {
-    const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-    const ventana = getCurrentWebviewWindow();
-    await ventana.listen(EVENTO_VOLVER, () => void ventana.close());
-  } catch {
-    // Fuera de Tauri no hay ventana.
   }
 }
 

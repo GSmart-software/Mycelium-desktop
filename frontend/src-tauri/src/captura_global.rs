@@ -508,7 +508,7 @@ mod tests {
     fn solo_main_y_vault_son_ventanas_de_la_app() {
         assert!(es_ventana_de_app("main"));
         assert!(es_ventana_de_app("vault-123"));
-        assert!(!es_ventana_de_app("vault-claude-123"));
+        assert!(!es_ventana_de_app(&format!("{}123", crate::ventanas::PREFIJO_DESPRENDIDA)));
         assert!(!es_ventana_de_app(ETIQUETA));
         assert!(!es_ventana_de_app("otra"));
     }

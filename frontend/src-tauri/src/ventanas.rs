@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Qué vault tiene abierto cada ventana: etiqueta → ruta de la carpeta.
 ///
@@ -121,14 +121,20 @@ pub struct Satelite {
 pub struct SatelitesState(pub Mutex<HashMap<String, Satelite>>);
 
 fn vault_de_satelite<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<String> {
-    let estado = ventana.try_state::<SatelitesState>()?;
-    let mapa = estado.0.lock().ok()?;
-    mapa.get(ventana.label()).map(|s| s.vault.clone())
+    satelite_de(ventana).map(|s| s.vault)
 }
 
-/// Prefijo de la etiqueta de una ventana desprendida. Empieza por `vault-` para
-/// heredar la capability de las ventanas de vault.
-pub const PREFIJO_DESPRENDIDA: &str = "vault-claude-";
+/// El [`Satelite`] de `ventana`, si es una pestaña de Claude desprendida.
+pub fn satelite_de<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<Satelite> {
+    let estado = ventana.try_state::<SatelitesState>()?;
+    let mapa = estado.0.lock().ok()?;
+    mapa.get(ventana.label()).cloned()
+}
+
+/// Prefijo de la etiqueta de una ventana desprendida. **No** empieza por
+/// `vault-`: tiene su propia capability (`capabilities/claude-ventana.json`),
+/// con solo lo que usa la página `/claude` (sin SQL ni diálogos).
+pub const PREFIJO_DESPRENDIDA: &str = "claude-ventana-";
 
 /// Evento que recibe la ventana de origen cuando la desprendida se cierra
 /// (con «Volver a Mycelium» o con la ×): `{ sesion }`. La pestaña vuelve a ella.
@@ -137,9 +143,9 @@ pub const EVENTO_DESPRENDIDA_CERRADA: &str = "panel-claude-desprendida-cerrada";
 /// Lleva una pestaña de Claude a una ventana propia del sistema (`FUN-XL-06`).
 /// Si la sesión ya tiene la suya, la trae al frente. Devuelve la etiqueta.
 ///
-/// La etiqueta empieza por `vault-` para heredar la capability de las ventanas
-/// de vault (eventos, ventana, diálogos), igual que `abrir_vault_en_ventana`; y
-/// es `async` por el mismo motivo que esa (`DEF-073`).
+/// Solo la ventana dueña de la sesión puede desprenderla
+/// (`panel_claude::puede_desprender`). Es `async` por el mismo motivo que
+/// `abrir_vault_en_ventana` (`DEF-073`).
 #[tauri::command]
 pub async fn claude_desprender(
     app: AppHandle,
@@ -147,9 +153,7 @@ pub async fn claude_desprender(
     sesion: String,
     titulo: String,
 ) -> Result<String, String> {
-    if sesion.is_empty() || !sesion.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("Id de sesión inválido.".to_string());
-    }
+    crate::panel_claude::puede_desprender(&app.state::<crate::panel_claude::PanelState>(), ventana.label(), &sesion)?;
     let existente = {
         let estado = app.state::<SatelitesState>();
         let mapa = estado.0.lock().map_err(|_| "Registro de ventanas no disponible".to_string())?;
@@ -203,6 +207,25 @@ pub async fn claude_desprender(
     Ok(label)
 }
 
+/// *Traerla aquí* (`FUN-XL-06`): la ventana de origen cierra la ventana propia
+/// de `sesion`, que al cerrarse le devuelve la sesión (ver
+/// [`al_cerrar_satelite`]). Solo la de origen de esa ventana.
+#[tauri::command]
+pub fn claude_traer_desprendida(app: AppHandle, ventana: tauri::Window, sesion: String) -> Result<(), String> {
+    let label = {
+        let estado = app.state::<SatelitesState>();
+        let mapa = estado.0.lock().map_err(|_| "Registro de ventanas no disponible".to_string())?;
+        mapa.iter()
+            .find(|(_, s)| s.sesion == sesion && s.origen == ventana.label())
+            .map(|(l, _)| l.clone())
+            .ok_or_else(|| "Esa sesión no tiene una ventana propia abierta desde aquí.".to_string())?
+    };
+    match app.get_webview_window(&label) {
+        Some(w) => w.close().map_err(|e| format!("No se pudo cerrar la ventana: {e}")),
+        None => Err("Esa ventana ya no existe.".into()),
+    }
+}
+
 /// Al cerrarse una ventana desprendida: se olvida y se le avisa a su origen.
 /// Al cerrarse una ventana de Mycelium: se cierran sus desprendidas, que sin
 /// ella no tienen a dónde volver.
@@ -220,7 +243,7 @@ fn al_cerrar_satelite(app: &AppHandle, label: &str) {
     }
     let quitado = estado.0.lock().ok().and_then(|mut m| m.remove(label));
     if let Some(s) = quitado {
-        let _ = app.emit_to(s.origen.as_str(), EVENTO_DESPRENDIDA_CERRADA, serde_json::json!({ "sesion": s.sesion }));
+        crate::panel_claude::emitir_a(app, &s.origen, EVENTO_DESPRENDIDA_CERRADA, serde_json::json!({ "sesion": s.sesion }));
     }
 }
 

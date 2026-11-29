@@ -17,11 +17,12 @@ import { ControlesVentana } from "@/components/ventana/ControlesVentana";
 import { Avisos } from "@/components/workspace/Avisos";
 import { DialogoConfirmar } from "@/components/workspace/DialogoConfirmar";
 import { fijarVaultDeVentanaPropia, refrescarSesiones } from "@/lib/claude/acciones";
-import { escucharVolver, volverAMycelium } from "@/lib/claude/desprender";
+import { volverAMycelium } from "@/lib/claude/desprender";
 import { IconoClaude } from "@/lib/claude/icono";
 import { useTituloClaude } from "@/lib/claude/useNombresClaude";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { enTauri } from "@/lib/ventana";
+import { avisarFallo } from "@/stores/avisosStore";
 import { iniciarEscuchaPanelClaude } from "@/stores/panelClaudeStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { usePrefsVaultStore } from "@/stores/prefsVaultStore";
@@ -53,9 +54,11 @@ export function VentanaClaude() {
       try {
         await panelClaude.adoptar(s);
       } catch (e) {
-        console.error("[Mycelium] la ventana no pudo adoptar la sesión:", e);
+        // Una sesión que ya terminó se lee desde su registro: no hay nada que
+        // adoptar. Cualquier otro rechazo se dice, porque la pestaña no
+        // recibiría lo que pasa en la sesión.
+        if (!/ya no está abierta/.test(String(e))) avisarFallo("mostrar la sesión en esta ventana")(e);
       }
-      void escucharVolver();
       void refrescarSesiones();
       setSesion(s);
     })();

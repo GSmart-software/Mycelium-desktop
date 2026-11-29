@@ -3,6 +3,7 @@
  * Servidor falso del canal del panel de Claude (`FUN-XL-06`), para probar el mod
  * sin Mycelium. Implementa el contrato de `frontend/lib/ia/sesion/canal.ts`:
  *
+ *   POST /canje        —                → { token } (con el de arranque, una vez)
  *   POST /eventos      EventoSesion[]   → 204 (los imprime y los guarda)
  *   GET  /ordenes      ?espera=<ms>     → OrdenSesion[] (long-poll, máx. 25 s)
  *   POST /respuestas   RespuestaOrden[] → 204
@@ -21,13 +22,18 @@
  *   `comandos`, `consumo`;
  * - o agregando líneas al archivo de `--ordenes` (se vigila; cada línea nueva es una orden).
  *
+ * El token de `--token` (o uno al azar) es el **de arranque**, como en Mycelium:
+ * solo vale para un `POST /canje`, que devuelve el de la sesión; las demás rutas
+ * solo aceptan ese. Cada 401 se anota con el token que trajo, para ver si algo
+ * que no es el adaptador intentó entrar.
+ *
  * `--permisos permitir|negar` responde solo cada `permiso_pedido` (tras 300 ms);
  * `--permisos siempre` contesta «Permitir siempre» si el pedido lo ofrece y niega si no.
  * Es una herramienta de prueba: no forma parte del bundle de la app.
  */
 import { createServer } from "node:http";
 import { appendFileSync, existsSync, readFileSync, watchFile, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -38,7 +44,9 @@ const opcion = (nombre, porDefecto) => {
 const bandera = (nombre) => args.includes(`--${nombre}`);
 
 const PUERTO = Number(opcion("puerto", "0"));
-const TOKEN = opcion("token", randomUUID());
+const ARRANQUE = opcion("token", randomBytes(32).toString("hex"));
+/** El de la sesión, una vez canjeado el de arranque. */
+let token = null;
 const SESION = opcion("sesion", randomUUID());
 const VAULT = opcion("vault", process.cwd());
 const REGISTRO = opcion("registro", null);
@@ -85,9 +93,24 @@ function leerCuerpo(req) {
 
 const servidor = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
-  if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+  const traido = req.headers.authorization ?? "";
+  if (url.pathname === "/canje") {
+    if (req.method === "POST" && token === null && traido === `Bearer ${ARRANQUE}`) {
+      token = randomBytes(32).toString("hex");
+      if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), canje: true })}\n`);
+      log("✓ canje del token de arranque");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ token }));
+      return;
+    }
     res.writeHead(401).end();
-    log("✗ 401", req.method, url.pathname);
+    log("✗ 401 canje", req.method, JSON.stringify(traido.slice(0, 80)));
+    if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), rechazo: url.pathname, traido })}\n`);
+    return;
+  }
+  if (token === null || traido !== `Bearer ${token}`) {
+    res.writeHead(401).end();
+    log("✗ 401", req.method, url.pathname, JSON.stringify(traido.slice(0, 80)));
+    if (REGISTRO) appendFileSync(REGISTRO, `${JSON.stringify({ recibido: Date.now(), rechazo: url.pathname, traido })}\n`);
     return;
   }
   try {
@@ -203,7 +226,7 @@ servidor.listen(PUERTO, "127.0.0.1", () => {
   const { port } = servidor.address();
   const entorno = {
     MYCELIUM_PANEL_URL: `http://127.0.0.1:${port}`,
-    MYCELIUM_PANEL_TOKEN: TOKEN,
+    MYCELIUM_PANEL_TOKEN: ARRANQUE,
     MYCELIUM_PANEL_SESION: SESION,
     MYCELIUM_PANEL_VAULT: VAULT,
   };

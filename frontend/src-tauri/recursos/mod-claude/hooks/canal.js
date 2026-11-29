@@ -12,6 +12,9 @@
  *   espera la respuesta de un permiso hace además sus propios `GET /ordenes`
  *   cortos (`esperarOrdenes`): puede haber dos pedidos de órdenes a la vez.
  * - **Respuestas**: `POST /respuestas`, con la misma cola de un envío a la vez.
+ * - **El token**: el de `MYCELIUM_PANEL_TOKEN` es de arranque y se canjea una vez
+ *   (`canjearToken`, `POST /canje`) por el de la sesión, que solo vive aquí, en
+ *   memoria: todo lo que Claude Code lanza hereda su entorno.
  *
  * Todo pasa por `$.http.fetch` (el módulo no tiene red propia).
  */
@@ -28,6 +31,25 @@ const TOPE_COLA = 20_000;
 const ESPERAS_REINTENTO = [250, 500, 1000, 2000, 5000];
 /** Fallos seguidos a partir de los cuales el canal se considera caído. */
 const FALLOS_CAIDO = 3;
+
+/**
+ * Canjea el token de arranque por el de la sesión (`POST /canje`, una sola vez:
+ * Mycelium lo invalida al canjearlo). Resuelve el token nuevo, o `null` si no
+ * se pudo (Mycelium no lo reconoce, o no responde).
+ */
+export async function canjearToken($, url, arranque) {
+  try {
+    const r = await $.http.fetch(`${url.replace(/\/+$/, "")}/canje`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${arranque}` },
+    });
+    if (r.status !== 200) return null;
+    const token = JSON.parse(r.text ?? "")?.token;
+    return typeof token === "string" && /^[0-9a-f]{64}$/i.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
 
 export function crearCanal($, { url, token, sesion }, alRecibirOrden) {
   const base = url.replace(/\/+$/, "");
