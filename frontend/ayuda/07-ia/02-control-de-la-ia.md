@@ -57,7 +57,9 @@ herramienta: genéralas, o actualízalas si Configuración te ofrece una versió
   anotaciones en el tablero de esa sesión, fijar notas «para mirar» (solo quita lo que fijó
   ella; lo que fijaste tú no lo toca), dejar pendientes para después y **proponerte** llevar
   algo al vault. Nunca escribe sola en el vault desde el tablero: la propuesta espera a que la
-  aceptes. Fuera del panel, no hay tablero.
+  aceptes. También puede dejarte **decisiones por decidir** (las preguntas que no detienen la
+  sesión), que respondes en el tablero; las cierra ella si se resolvieron por otro lado, pero
+  nunca responde por ti. Fuera del panel, no hay tablero.
 - **Consultar la memoria**, sin cambiar nada:
   - **buscar** con la misma [búsqueda](ayuda:enlazar-y-organizar/busqueda) de la app
     (nombre, contenido, frases, `clave:valor` y `tag:x`), solo en las notas que Mycelium

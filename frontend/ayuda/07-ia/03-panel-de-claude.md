@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta]
+sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -86,6 +86,16 @@ una nota, copiar su id y terminarla.
 A la derecha, el **tablero** es la memoria de trabajo de la sesión: decisiones, anotaciones y
 lo que se fijó. Lo que deba durar, llévalo al vault. Se pliega a una tira; en una pestaña
 angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl+Shift+B**).
+
+**Por decidir**, arriba de todo y en ámbar, junta las decisiones que Claude dejó para ti: las
+preguntas de sus respuestas que no detienen la sesión («¿uso X o Y?», «¿lo publico ya?») y que
+si no quedarían perdidas en la conversación. Cada una trae su contexto y, si Claude las
+propuso, las opciones como botones (la que recomienda dice «recomendada por Claude»). Elige una
+o escribe tu respuesta y pulsa **Responder**: queda como una decisión tuya y se le manda a
+Claude como mensaje (si está trabajando, va a la cola). **Descartar** la quita sin responder y
+**Ver en la conversación** te lleva al mensaje donde la planteó. Las cerradas quedan tenues al
+final. Cuántas esperan se ve en el botón **Tablero** y en la línea de la sesión, a la
+izquierda («2 por decidir»).
 
 **El panel derecho se ensancha** (el tablero y la vista Mods): arrastra su borde izquierdo.
 Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho
