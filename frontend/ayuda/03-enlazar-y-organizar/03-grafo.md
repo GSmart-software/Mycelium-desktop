@@ -36,7 +36,9 @@ El botón **Opciones del grafo** despliega:
 | **Colores de nodos** | Reglas que pintan puntos por **Ruta**, **Etiqueta** o **Nombre**. |
 | **Ocultar del grafo** | Reglas que esconden puntos por **Nombre**, **Ruta** o **Etiqueta**. |
 
-Las reglas se pueden apagar sin borrarlas. El botón **Construcción temporal** rearma el
+Las reglas se pueden apagar sin borrarlas. Lo que escribes en una regla se aplica al
+dejar de escribir (un instante después de la última tecla), o enseguida con **Enter** o al
+salir del campo; así escribir no traba el grafo aunque tenga muchos puntos. El botón **Construcción temporal** rearma el
 grafo en el orden en que se crearon las notas, día por día.
 
 ## El grafo de una nota

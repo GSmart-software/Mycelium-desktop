@@ -3,23 +3,15 @@
 import { History, Square } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { folderPath } from "@/lib/search";
 import { useAuthStore } from "@/stores/authStore";
 import { useGraphStore, type NodePos } from "@/stores/graphStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { useTabsStore } from "@/stores/tabsStore";
 import { useVaultStore } from "@/stores/vaultStore";
+import { colorearNodos, mismosColores, normPath } from "./colores";
 import { GraphOptionsMenu } from "./GraphOptionsMenu";
 import { MiniGraph } from "./MiniGraph";
 import styles from "./GraphView.module.css";
-
-/**
- * Normaliza una ruta para comparar reglas: minúsculas y separador `/` sin
- * espacios. `folderPath` usa " / " como separador visual, así que sin esto las
- * reglas de ruta no detectaban subcarpetas (p. ej. "proyectos / sub").
- */
-const normPath = (s: string) =>
-  s.toLowerCase().trim().replace(/\s*\/\s*/g, "/").replace(/\/+$/, "");
 
 /**
  * Vista del grafo global como ventana del área de panes (estilo Obsidian):
@@ -63,6 +55,36 @@ export function GraphView() {
   const carpetas = useVaultStore((s) => s.carpetas);
   const carpetaById = useMemo(() => new Map(notas.map((n) => [n.id, n.carpetaId])), [notas]);
 
+  // Ruta normalizada de cada carpeta, calculada UNA vez por cambio del árbol
+  // (`DEF-217`): antes `folderPath` reconstruía el mapa de carpetas por cada
+  // nodo (y, al colorear, por cada grupo de ruta) en cada recálculo. Es la
+  // misma cadena que `normPath(folderPath(id, carpetas))`.
+  const rutaCarpeta = useMemo(() => {
+    const byId = new Map(carpetas.map((c) => [c.id, c]));
+    const cruda = new Map<string, string>();
+    const rutaDe = (id: string, profundidad = 0): string => {
+      const hecha = cruda.get(id);
+      if (hecha !== undefined) return hecha;
+      const c = byId.get(id);
+      if (!c) return "";
+      // Un ciclo en el árbol no debería existir; si existiera, se corta.
+      const padre = c.padreId && profundidad < 256 ? rutaDe(c.padreId, profundidad + 1) : "";
+      const r = padre ? `${padre} / ${c.nombre}` : c.nombre;
+      cruda.set(id, r);
+      return r;
+    };
+    const m = new Map<string, string>();
+    for (const c of carpetas) m.set(c.id, normPath(rutaDe(c.id)));
+    return m;
+  }, [carpetas]);
+  const rutaDeNota = useCallback(
+    (id: string) => {
+      const carpeta = carpetaById.get(id);
+      return carpeta ? (rutaCarpeta.get(carpeta) ?? "") : "";
+    },
+    [carpetaById, rutaCarpeta],
+  );
+
   // Reglas de exclusión → ids a ocultar. name = el nombre contiene `value`;
   // tag = tiene esa etiqueta; path = ruta EXACTA de archivo o de directorio (en
   // este último caso oculta también su contenido, incluidas subcarpetas).
@@ -71,7 +93,7 @@ export function GraphView() {
     if (reglas.length === 0 || !data) return null;
     const set = new Set<string>();
     for (const node of data.nodos) {
-      const fp = normPath(folderPath(carpetaById.get(node.id) ?? null, carpetas));
+      const fp = rutaDeNota(node.id);
       const full = fp ? `${fp}/${normPath(node.titulo)}` : normPath(node.titulo);
       for (const r of reglas) {
         const raw = r.value.trim().toLowerCase();
@@ -91,7 +113,7 @@ export function GraphView() {
       }
     }
     return set;
-  }, [excludeRules, data, carpetaById, carpetas]);
+  }, [excludeRules, data, rutaDeNota]);
 
   // Grafo visible tras aplicar las exclusiones (se quitan nodos y sus aristas).
   const visible = useMemo(() => {
@@ -106,25 +128,16 @@ export function GraphView() {
   }, [data, excludedIds]);
 
   // Color por nodo (sobre el grafo visible): gana el primer grupo que coincide.
+  // Si el resultado pinta igual que el anterior, se devuelve el MISMO mapa: el
+  // grafo no se entera y no repinta nada (`DEF-217`). Si cambia, el grafo
+  // repinta solo los discos de los nodos que cambiaron (`MiniGraph`).
+  const coloresPrevios = useRef<Map<string, string> | undefined>(undefined);
   const nodeColors = useMemo(() => {
-    const grupos = colorGroups.filter((g) => g.value.trim() && g.enabled !== false);
-    if (grupos.length === 0) return undefined;
-    const m = new Map<string, string>();
-    for (const node of visible.nodos) {
-      for (const g of grupos) {
-        const v = g.value.trim().toLowerCase();
-        let match = false;
-        if (g.type === "name") match = node.titulo.toLowerCase().includes(v);
-        else if (g.type === "tag") match = (node.tags ?? []).some((t) => t.toLowerCase() === v);
-        else match = normPath(folderPath(carpetaById.get(node.id) ?? null, carpetas)).includes(normPath(g.value));
-        if (match) {
-          m.set(node.id, g.color);
-          break;
-        }
-      }
-    }
-    return m;
-  }, [colorGroups, visible, carpetaById, carpetas]);
+    const nuevos = colorearNodos(visible.nodos, colorGroups, rutaDeNota);
+    if (mismosColores(coloresPrevios.current, nuevos)) return coloresPrevios.current;
+    coloresPrevios.current = nuevos;
+    return nuevos;
+  }, [colorGroups, visible, rutaDeNota]);
 
   // ── Construcción temporal (timelapse): los nodos aparecen de a uno en orden
   //    de creación; la fecha avanza día a día sin saltear los días sin nodos.
