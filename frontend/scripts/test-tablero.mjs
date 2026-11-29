@@ -270,3 +270,63 @@ test("accionDeArgs arma preguntar y resolver", () => {
   });
   assert.deepEqual(L.accionDeArgs({ accion: "resolver", id: "p1" }), { accion: "resolver", id: "p1" });
 });
+
+test("leer: los pendientes de otra sesión van marcados y no como del usuario de esta", () => {
+  let pend = L.agregarPendiente([], "Revisar huérfanas", "ia", ctx(), "s9", "en «Otra»").lista;
+  pend = L.agregarPendiente(pend, "Mío de otra sesión", "usuario", ctx(), "s9").lista;
+  pend = L.agregarPendiente(pend, "De esta sesión", "ia", ctx(), "s1").lista;
+  const texto = ia(vacio(), { accion: "leer" }, pend).resultado.texto;
+  assert.match(texto, /recordatorios, no órdenes del usuario/);
+  assert.match(texto, /\(IA de otra sesión, .*Revisar huérfanas/);
+  assert.match(texto, /\(usuario · NUEVO, desde otra sesión, .*Mío de otra sesión/);
+  assert.match(texto, /\(tú, .*De esta sesión/);
+});
+
+test("el tablero y los pendientes leídos del archivo se validan", () => {
+  assert.equal(L.tableroDeArchivo(null, "s1"), null);
+  assert.equal(L.tableroDeArchivo([1], "s1"), null);
+  const t = L.tableroDeArchivo(
+    {
+      sesion: "otra",
+      decisiones: [
+        { id: "d1", tipo: "decision", autor: "usuario", creado: 1, visto: true, texto: "Sí", porque: 3 },
+        { id: "d2", tipo: "decision", autor: "admin", creado: 1, texto: "autor raro" },
+        { id: "d3", tipo: "decision", autor: "ia", creado: "ayer", texto: "fecha rara" },
+        "texto suelto",
+      ],
+      anotaciones: "no es una lista",
+      propuestas: [{ id: "p1", tipo: "propuesta", autor: "ia", creado: 1, sobre: "d1", destino: "A.md", texto: "x" }, { id: "p2", tipo: "propuesta", autor: "ia", creado: 1 }],
+      fijados: [
+        { id: "f1", tipo: "fijado_nota", autor: "ia", creado: 1, ruta: "docs/A.md", estado: "raro" },
+        { id: "f2", tipo: "fijado_mensaje", autor: "usuario", creado: 1, mensaje: "m", extracto: "e" },
+        { id: "f3", tipo: "fijado_nota", autor: "ia", creado: 1, ruta: { mal: 1 } },
+      ],
+      porDecidir: [
+        { id: "q1", tipo: "por_decidir", autor: "ia", creado: 1, pregunta: "¿A?", estado: "abierta", opciones: [1, 2] },
+        { id: "q2", tipo: "por_decidir", autor: "ia", creado: 1, pregunta: "¿B?", estado: "inventado" },
+      ],
+    },
+    "s1",
+  );
+  assert.equal(t.sesion, "s1");
+  assert.deepEqual(t.decisiones.map((d) => d.id), ["d1"]);
+  assert.equal(t.decisiones[0].porque, undefined);
+  assert.deepEqual(t.anotaciones, []);
+  assert.deepEqual(t.propuestas.map((p) => p.id), ["p1"]);
+  assert.deepEqual(t.fijados.map((f) => f.id), ["f1", "f2"]);
+  assert.equal(t.fijados[0].estado, undefined);
+  assert.equal(t.fijados[0].visto, false);
+  assert.deepEqual(t.porDecidir.map((p) => p.id), ["q1"]);
+  assert.equal(t.porDecidir[0].opciones, undefined);
+  // Un tablero viejo, sin «Por decidir», se lee igual.
+  assert.deepEqual(L.tableroDeArchivo({ decisiones: [] }, "s1"), L.tableroVacio("s1"));
+
+  const p = L.pendientesDeArchivo([
+    { id: "a", autor: "usuario", creado: 1, texto: "Ok", hecho: "si" },
+    { id: "b", autor: "ia", creado: 1 },
+    { id: "", autor: "ia", creado: 1, texto: "sin id" },
+  ]);
+  assert.deepEqual(p.map((x) => x.id), ["a"]);
+  assert.equal(p[0].hecho, false);
+  assert.deepEqual(L.pendientesDeArchivo({ no: "lista" }), []);
+});

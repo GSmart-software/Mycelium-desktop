@@ -17,15 +17,18 @@ import {
   marcarVisto as marcarVistoL,
   mensajeFijado,
   normalizarRuta,
+  pendientesDeArchivo,
   porDecidirAbiertas,
   porDecidirDe,
   responderPorDecidir as responderPorDecidirL,
   seguirRuta,
+  tableroDeArchivo,
   tableroVacio,
   type Contexto,
   type EstadoRuta,
 } from "@/lib/ia/sesion/tableroLogica";
 import { alCambiarRuta } from "@/lib/seguirRutas";
+import { avisar } from "@/stores/avisosStore";
 import { useTabsStore, allLeaves } from "@/stores/tabsStore";
 import { useVaultSessionStore } from "@/stores/vaultSessionStore";
 import { useVaultStore } from "@/stores/vaultStore";
@@ -35,10 +38,12 @@ import { useVaultStore } from "@/stores/vaultStore";
  * § 4.10). Las reglas viven en `lib/ia/sesion/tableroLogica.ts`; acá están el
  * estado, la persistencia y quién lo llama:
  *
- * - **Persistencia por vault**, en `.mycelium/panel-claude/` (comandos
- *   `tablero_claude_leer` / `tablero_claude_escribir`, `tablero_claude.rs`):
- *   `tableros/<sesion>.json` y `pendientes.json`. Un tablero se carga al
- *   pedirlo (`cargar`) y se guarda diferido después de cada cambio.
+ * - **Persistencia por vault, en la carpeta de datos de la app** (no en el
+ *   vault): comandos `tablero_claude_leer` / `tablero_claude_escribir`
+ *   (`tablero_claude.rs`), que guardan `tableros/<sesion>.json` y
+ *   `pendientes.json` en la carpeta de ese vault. Un tablero se carga al
+ *   pedirlo (`cargar`), se valida (`tableroDeArchivo`) y se guarda diferido
+ *   después de cada cambio.
  * - **Las rutas fijadas siguen a su nota** cuando se renombra o se mueve
  *   (`lib/seguirRutas.ts`), en los tableros que esta ventana tiene cargados.
  * - **La sesión de Claude «actual»** para el menú del explorador: la pestaña de
@@ -93,6 +98,11 @@ type Estado = {
   descartarPorDecidir: (sesion: IdSesion, id: string) => void;
   /** Una acción de la IA (`mycelium_tablero`). Lanza `ErrorTablero`. */
   aplicarIa: (sesion: IdSesion, accion: AccionTablero, tituloSesion?: string) => Promise<unknown>;
+  /**
+   * «Borrar sesión»: olvida el tablero de la sesión en memoria y cancela su
+   * guardado pendiente (el archivo lo borra Rust). Los pendientes quedan: son del vault.
+   */
+  olvidarSesion: (sesion: IdSesion) => void;
 };
 
 const ESPERA_GUARDADO_MS = 400;
@@ -113,8 +123,32 @@ async function invocar<T>(cmd: string, args: Record<string, unknown>): Promise<T
 
 const temporizadores = new Map<string, ReturnType<typeof setTimeout>>();
 
+/**
+ * Archivos que no se pudieron leer por algo que no es daño (un error de disco):
+ * no se guardan, para no pisar con lo de memoria lo que sigue ahí. Clave: la
+ * sesión, o `""` para los pendientes.
+ */
+const sinGuardar = new Set<string>();
+
+/**
+ * Lo que hacer con un error al leer: si Rust apartó un archivo dañado
+ * (`APARTADO`, `tablero_claude.rs`), se avisa y se sigue de cero; si es otra
+ * cosa, se avisa y ese archivo no se guarda hasta reabrir el vault.
+ */
+function alFallarLectura(clave: string, e: unknown): void {
+  const texto = String(e instanceof Error ? e.message : e);
+  if (texto.startsWith("APARTADO:")) {
+    avisar(texto.slice("APARTADO:".length).trim());
+    return;
+  }
+  sinGuardar.add(clave);
+  console.warn("[tablero] no se pudo leer", clave || "pendientes", e);
+  avisar(`No se pudo leer ${clave ? "el tablero de la sesión" : "la lista de pendientes"}: lo que cambies no se guardará hasta reabrir el vault.`);
+}
+
 function guardar(clave: IdSesion | null): void {
   const k = clave ?? "";
+  if (sinGuardar.has(k)) return;
   const previo = temporizadores.get(k);
   if (previo) clearTimeout(previo);
   temporizadores.set(
@@ -134,11 +168,12 @@ function guardar(clave: IdSesion | null): void {
   );
 }
 
-function leerJson<T>(texto: string | null): T | null {
+/** Los `datos` del archivo, sin validar todavía (lo validan `tableroDeArchivo` y `pendientesDeArchivo`). */
+function leerJson(texto: string | null): unknown {
   if (!texto) return null;
   try {
-    const crudo = JSON.parse(texto) as { datos?: T };
-    return crudo?.datos ?? null;
+    const crudo = JSON.parse(texto) as unknown;
+    return typeof crudo === "object" && crudo !== null && "datos" in crudo ? (crudo as { datos: unknown }).datos : null;
   } catch {
     // Un archivo ilegible no impide trabajar: se arranca vacío y el próximo guardado lo rehace.
     return null;
@@ -206,10 +241,9 @@ export const useTablero = create<Estado>()((set, get) => {
         .then((texto) => {
           if (get().vault !== vault) return;
           cargados.add(sesion);
-          const leido = leerJson<TableroSesion>(texto);
+          const base = tableroDeArchivo(leerJson(texto), sesion);
           const memoria = get().tableros[sesion];
-          if (!leido) return;
-          const base = { ...tableroVacio(sesion), ...leido, sesion };
+          if (!base) return;
           const unido: TableroSesion = memoria
             ? {
                 sesion,
@@ -225,7 +259,7 @@ export const useTablero = create<Estado>()((set, get) => {
         })
         .catch((e) => {
           cargados.add(sesion);
-          console.warn("[tablero] no se pudo leer el tablero", sesion, e);
+          alFallarLectura(sesion, e);
         })
         .finally(() => cargando.delete(sesion));
       cargando.set(sesion, p);
@@ -292,6 +326,20 @@ export const useTablero = create<Estado>()((set, get) => {
       }
       return r.resultado;
     },
+
+    olvidarSesion: (sesion) => {
+      const t = temporizadores.get(sesion);
+      if (t) clearTimeout(t);
+      temporizadores.delete(sesion);
+      cargados.delete(sesion);
+      cargando.delete(sesion);
+      sinGuardar.delete(sesion);
+      set((s) => {
+        const tableros = { ...s.tableros };
+        delete tableros[sesion];
+        return { tableros, ultimaSesion: s.ultimaSesion === sesion ? null : s.ultimaSesion };
+      });
+    },
   };
 });
 
@@ -302,17 +350,18 @@ async function alAbrirVault(vault: string | null): Promise<void> {
   temporizadores.clear();
   cargados.clear();
   cargando.clear();
+  sinGuardar.clear();
   useTablero.setState({ vault, tableros: {}, pendientes: [], ultimaSesion: null });
   if (!vault) return;
   try {
     const texto = await invocar<string | null>("tablero_claude_leer", { ruta: vault, sesion: null });
     if (useTablero.getState().vault !== vault) return;
-    const leidos = leerJson<Pendiente[]>(texto) ?? [];
+    const leidos = pendientesDeArchivo(leerJson(texto));
     const enMemoria = useTablero.getState().pendientes;
     useTablero.setState({ pendientes: unir(leidos, enMemoria) });
     if (enMemoria.length > 0) guardar(null);
   } catch (e) {
-    console.warn("[tablero] no se pudieron leer los pendientes", e);
+    if (useTablero.getState().vault === vault) alFallarLectura("", e);
   }
 }
 
