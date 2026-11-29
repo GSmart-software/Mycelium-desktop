@@ -574,6 +574,40 @@ fn puede_retomar(vault_del_indice: Option<&str>, vault: &str, transcripcion: boo
     }
 }
 
+/// La transcripción de Claude Code de la sesión `id` (un uuid), si está en la
+/// carpeta de proyecto del vault y corrió en él ([`proyectos::es_del_vault`]).
+fn transcripcion_del_vault(vault: &str, id: &str) -> Option<PathBuf> {
+    if !es_uuid(id) {
+        return None;
+    }
+    proyectos::dir_proyecto(vault)
+        .map(|d| d.join(format!("{id}.jsonl")))
+        .filter(|r| r.is_file() && proyectos::es_del_vault(r, vault))
+}
+
+/// Margen para decidir que una transcripción ya existía cuando el panel creó
+/// la entrada (ver [`historial_de`]).
+const MARGEN_ANTERIOR_MS: i64 = 60_000;
+
+/// Qué parte de la transcripción de Claude Code va antes del registro del
+/// panel al redibujar una sesión (`DEF-215`): `None`, nada (la lanzó el panel:
+/// todo está en su registro); `Some(None)`, toda (una anterior que el panel
+/// nunca lanzó); `Some(Some(ms))`, lo escrito antes de que el panel la retomara.
+///
+/// Las retomadas antes de anotar `retomada` (2.10.0) se reconocen porque su
+/// transcripción empieza bastante antes de que el panel creara la entrada:
+/// una que lanzó el panel empieza después.
+fn historial_de(entrada: Option<&registro::Entrada>, hay_registro: bool, primera_fecha: impl FnOnce() -> Option<i64>) -> Option<Option<i64>> {
+    let Some(e) = entrada else { return Some(None) };
+    if let Some(cuando) = e.retomada {
+        return Some(Some(cuando));
+    }
+    if !e.panel || !hay_registro {
+        return Some(None);
+    }
+    primera_fecha().filter(|t| *t < e.creada - MARGEN_ANTERIOR_MS).map(|_| Some(e.creada))
+}
+
 /// Una sesión retomada que se está lanzando: se suelta al soltar esto.
 struct Reserva {
     estado: PanelState,
@@ -618,12 +652,22 @@ pub async fn claude_sesion_crear(
     }
     // Solo se retoma una sesión de este vault: la del índice del panel o, si no
     // está ahí, una con su transcripción en la carpeta de proyecto del vault.
+    // Una anterior de Claude Code que el panel no lanzó (sin registro): se anota
+    // cuándo se retomó y su título, para que al reabrirla se vea lo de antes
+    // (de la transcripción) y no la renombre el primer mensaje (`DEF-215`).
+    let mut externa: Option<(i64, Option<String>)> = None;
     if let Some(r) = &opciones.retomar {
         let dir = dir_datos(&app)?;
         let de = bloquear(&estado.0.indice).leer(&dir).sesiones.get(r).map(|e| e.vault.clone());
-        let transcripcion = proyectos::dir_proyecto(&vault).is_some_and(|d| d.join(format!("{r}.jsonl")).is_file());
-        if !puede_retomar(de.as_deref(), &vault, transcripcion) {
+        let transcripcion = transcripcion_del_vault(&vault, r);
+        if !puede_retomar(de.as_deref(), &vault, transcripcion.is_some()) {
             return Err("Esa sesión es de otro vault.".into());
+        }
+        if !registro::ruta_registro(&dir, r).exists() {
+            if let Some(t) = &transcripcion {
+                let titulo = t.parent().and_then(|p| proyectos::titulo_de_sesion(p, r));
+                externa = Some((ahora_ms(), titulo));
+            }
         }
     }
     let modelo = opciones.modelo.as_deref().map(str::trim).filter(|m| !m.is_empty());
@@ -695,8 +739,17 @@ pub async fn claude_sesion_crear(
                 creada: ahora_ms(),
                 ..Default::default()
             });
-            let cambia = !e.panel;
+            let mut cambia = !e.panel;
             e.panel = true;
+            if let Some((cuando, titulo)) = externa {
+                if e.retomada.is_none() {
+                    e.retomada = Some(cuando);
+                    if e.titulo_auto.is_none() {
+                        e.titulo_auto = titulo;
+                    }
+                    cambia = true;
+                }
+            }
             cambia
         });
     }
@@ -997,14 +1050,15 @@ pub async fn claude_sesiones(ventana: tauri::Window, state: tauri::State<'_, Pan
     let dir = dir_datos(ventana.app_handle())?;
     let vivas: Vec<String> = bloquear(&state.0.vivas).keys().cloned().collect();
     let indice = bloquear(&state.0.indice).leer(&dir).clone();
-    tauri::async_runtime::spawn_blocking(move || listar(&dir, &vault, &indice, &vivas))
+    tauri::async_runtime::spawn_blocking(move || listar(&dir, proyectos::dir_proyecto(&vault).as_deref(), &vault, &indice, &vivas))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn listar(dir: &std::path::Path, vault: &str, indice: &registro::Indice, vivas: &[String]) -> Vec<ResumenSesion> {
-    let anteriores: HashMap<String, proyectos::Anterior> = proyectos::dir_proyecto(vault)
-        .map(|d| proyectos::sesiones_de(&d, vault))
+/// `proyecto`: la carpeta de Claude Code del vault (`proyectos::dir_proyecto`).
+fn listar(dir: &std::path::Path, proyecto: Option<&Path>, vault: &str, indice: &registro::Indice, vivas: &[String]) -> Vec<ResumenSesion> {
+    let anteriores: HashMap<String, proyectos::Anterior> = proyecto
+        .map(|d| proyectos::sesiones_de(d, vault))
         .unwrap_or_default()
         .into_iter()
         .map(|a| (a.id.clone(), a))
@@ -1056,9 +1110,13 @@ fn listar(dir: &std::path::Path, vault: &str, indice: &registro::Indice, vivas: 
     out
 }
 
-/// Los eventos registrados de una sesión del panel. Solo los de una sesión
-/// del vault de esta ventana: una sesión que no figura en el índice (o con el
-/// índice roto o borrado) no se devuelve, porque no se puede saber de qué vault es.
+/// La conversación de una sesión para redibujarla: lo que haya en la
+/// transcripción de Claude Code y el panel no tenga (ver [`historial_de`]),
+/// traducido a eventos, seguido del registro del panel. Solo una sesión del
+/// vault de esta ventana: la del índice si es de este vault, o una que no está
+/// en el índice pero cuya transcripción está en la carpeta de proyecto del
+/// vault y corrió en él (una anterior creada en la terminal, `DEF-215`). Una
+/// que no cumple ninguna de las dos no se devuelve.
 #[tauri::command]
 pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<Vec<Value>, String> {
     if !es_uuid(&sesion) {
@@ -1066,13 +1124,28 @@ pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, Pan
     }
     let dir = dir_datos(ventana.app_handle())?;
     let propio = crate::ventanas::vault_de_ventana(&ventana).ok_or("Esta ventana no tiene ningún vault abierto.")?;
-    let de = bloquear(&state.0.indice).leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
-    if !de.is_some_and(|v| mycelium_vault::rutas::misma_ruta(&v, &propio)) {
+    let entrada = bloquear(&state.0.indice).leer(&dir).sesiones.get(&sesion).cloned();
+    if entrada.as_ref().is_some_and(|e| !mycelium_vault::rutas::misma_ruta(&e.vault, &propio)) {
         return Err("Esa sesión no es de este vault.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || registro::leer(&dir, &sesion))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let transcripcion = transcripcion_del_vault(&propio, &sesion);
+        if entrada.is_none() && transcripcion.is_none() {
+            return Err("Esa sesión no es de este vault.".to_string());
+        }
+        let hay_registro = registro::ruta_registro(&dir, &sesion).exists();
+        let mut eventos = match &transcripcion {
+            Some(t) => match historial_de(entrada.as_ref(), hay_registro, || proyectos::primera_fecha(t)) {
+                Some(hasta) => proyectos::leer_sesion(t, &propio, &sesion, hasta).map(|(e, _)| e).unwrap_or_default(),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        eventos.extend(registro::leer(&dir, &sesion)?);
+        Ok(eventos)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// La transcripción de un subagente, traducida a eventos.
@@ -1311,6 +1384,8 @@ mod tests {
         // Fuera del índice: solo con la transcripción en la carpeta del vault.
         assert!(puede_retomar(None, "Z:/V", true));
         assert!(!puede_retomar(None, "Z:/V", false));
+        // Un id que no es uuid no arma la ruta de la transcripción.
+        assert!(transcripcion_del_vault("Z:/V", "../x").is_none());
     }
 
     #[test]
@@ -1445,9 +1520,85 @@ mod tests {
         indice.sesiones.insert(b.into(), registro::Entrada { vault: "Z:/Otro".into(), panel: true, creada: 1, ..Default::default() });
         // Renombrada pero sin registro ni proceso: no sale.
         indice.sesiones.insert(c.into(), registro::Entrada { vault: "Z:/V".into(), titulo: Some("R".into()), panel: true, creada: 1, ..Default::default() });
-        let l = listar(&dir, "z:/v/", &indice, &[a.to_string()]);
+        let l = listar(&dir, None, "z:/v/", &indice, &[a.to_string()]);
         assert_eq!(l.len(), 1, "{l:?}");
         assert_eq!((l[0].id.as_str(), l[0].titulo.as_str(), l[0].viva, l[0].origen), (a, "Auto", true, "panel"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `DEF-215`: retomar una anterior de la terminal no saca a las demás de la
+    /// lista, y la retomada conserva el título de Claude Code.
+    #[test]
+    fn listar_antes_y_despues_de_retomar_una_anterior() {
+        let base = std::env::temp_dir().join(format!("mic-panel-listar-retomar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, proyecto) = (base.join("datos"), base.join("proyecto"));
+        std::fs::create_dir_all(&proyecto).unwrap();
+        let x = "44444444-4444-4444-8444-444444444444";
+        let y = "55555555-5555-4555-8555-555555555555";
+        for (id, titulo) in [(x, "Investigar el grafo"), (y, "Revisar la bandeja")] {
+            std::fs::write(
+                proyecto.join(format!("{id}.jsonl")),
+                format!(
+                    "{{\"type\":\"user\",\"cwd\":\"Z:\\\\V\",\"timestamp\":\"2026-11-01T10:00:00.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"hola\"}}}}\n{{\"type\":\"ai-title\",\"aiTitle\":\"{titulo}\"}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        let mut indice = registro::Indice::default();
+        let antes = listar(&dir, Some(&proyecto), "Z:/V", &indice, &[]);
+        let ids: HashSet<&str> = antes.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, HashSet::from([x, y]));
+        assert!(antes.iter().all(|s| s.origen == "claude" && !s.viva));
+
+        // Lo que deja `claude_sesion_crear` al retomar `x`, y el primer lote del panel.
+        indice.sesiones.insert(
+            x.into(),
+            registro::Entrada {
+                vault: "Z:/V".into(),
+                panel: true,
+                creada: 5,
+                retomada: Some(5),
+                titulo_auto: proyectos::titulo_de_sesion(&proyecto, x),
+                ..Default::default()
+            },
+        );
+        let lote = [json!({"tipo":"hola"}), json!({"tipo":"mensaje_usuario","texto":"sigue"})];
+        assert_eq!(registro::titulo_del_lote(&lote, indice.sesiones[x].titulo_auto.as_deref()), None, "el primer mensaje no la renombra");
+        registro::agregar(&dir, x, &lote).unwrap();
+        let despues = listar(&dir, Some(&proyecto), "Z:/V", &indice, &[x.to_string()]);
+        assert_eq!(despues.len(), 2, "{despues:?}");
+        let rx = despues.iter().find(|s| s.id == x).unwrap();
+        assert_eq!((rx.titulo.as_str(), rx.viva, rx.origen), ("Investigar el grafo", true, "panel"));
+        let ry = despues.iter().find(|s| s.id == y).unwrap();
+        assert_eq!((ry.titulo.as_str(), ry.viva, ry.origen), ("Revisar la bandeja", false, "claude"));
+        // Y al terminar, sigue en la lista.
+        let terminada = listar(&dir, Some(&proyecto), "Z:/V", &indice, &[]);
+        assert_eq!(terminada.len(), 2);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// `DEF-215`: qué parte de la transcripción de Claude Code va antes del registro.
+    #[test]
+    fn que_historial_se_trae_de_claude_code() {
+        let e = |panel: bool, creada: i64, retomada: Option<i64>| registro::Entrada {
+            vault: "Z:/V".into(),
+            panel,
+            creada,
+            retomada,
+            ..Default::default()
+        };
+        let nunca = || -> Option<i64> { panic!("no hacía falta leer la transcripción") };
+        // Una anterior sin entrada: toda.
+        assert_eq!(historial_de(None, false, nunca), Some(None));
+        // Retomada por el panel: lo de antes.
+        assert_eq!(historial_de(Some(&e(true, 100, Some(900_000))), true, nunca), Some(Some(900_000)));
+        // Solo renombrada (sin registro del panel): toda.
+        assert_eq!(historial_de(Some(&e(false, 100, None)), false, nunca), Some(None));
+        // Lanzada por el panel: su transcripción empieza después de crearla; nada.
+        assert_eq!(historial_de(Some(&e(true, 1_000_000, None)), true, || Some(1_000_500)), None);
+        assert_eq!(historial_de(Some(&e(true, 1_000_000, None)), true, || None), None);
+        // Retomada con la 2.10.0 (sin `retomada`): empieza mucho antes; lo de antes de crearla.
+        assert_eq!(historial_de(Some(&e(true, 1_000_000, None)), true, || Some(1)), Some(Some(1_000_000)));
     }
 }

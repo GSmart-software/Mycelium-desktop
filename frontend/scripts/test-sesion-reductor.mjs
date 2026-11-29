@@ -562,3 +562,35 @@ test("un ! se ve como se escribió, con su salida, y su error no se repite", () 
   assert.equal(cmds[0].salida, "On branch main");
   assert.equal(v.elementos.filter((e) => e.tipo === "sistema").length, 0);
 });
+
+test("una anterior de Claude Code (DEF-215): su conversación traducida, y después lo del panel que la retomó", () => {
+  const s = "s1";
+  // Lo que arma `proyectos::traducir_sesion` (Rust) con la transcripción.
+  const historia = [
+    { tipo: "mensaje_usuario", sesion: s, ts: T0, turno: "cc-u1", texto: "Lee a.md" },
+    { tipo: "turno_inicio", sesion: s, ts: T0, turno: "cc-u1" },
+    { tipo: "paso_inicio", sesion: s, ts: T0 + 1000, turno: "cc-u1", paso: "toolu_1", herramienta: "Read", clase: "leer", objeto: "a.md" },
+    { tipo: "paso_fin", sesion: s, ts: T0 + 2000, turno: "cc-u1", paso: "toolu_1", ok: true, salida: "azul" },
+    { tipo: "texto", sesion: s, ts: T0 + 3000, turno: "cc-u1", bloque: "msg_2-u3-0", delta: "Es azul.", fin: true },
+    { tipo: "turno_fin", sesion: s, ts: T0 + 3000, turno: "cc-u1", motivo: "terminado" },
+  ];
+  let v = aplicar(historia);
+  assert.deepEqual(v.elementos.map((e) => e.tipo), ["marca", "usuario", "pasos", "ia", "marca"]);
+  assert.equal(v.pasos.toolu_1.estado, "ok");
+  assert.equal(v.elementos.find((e) => e.tipo === "ia").texto, "Es azul.");
+  assert.equal(v.turnoActual, undefined);
+  // El registro del panel que la retomó: el saludo y un turno nuevo, al final.
+  v = aplicar(
+    [
+      hola(s, T0 + 60_000),
+      { tipo: "mensaje_usuario", sesion: s, ts: T0 + 61_000, turno: "t2", texto: "¿Y el color?" },
+      { tipo: "turno_inicio", sesion: s, ts: T0 + 61_000, turno: "t2" },
+      { tipo: "texto", sesion: s, ts: T0 + 62_000, turno: "t2", bloque: "b", delta: "Azul.", fin: true },
+      { tipo: "turno_fin", sesion: s, ts: T0 + 62_000, turno: "t2", motivo: "terminado" },
+    ],
+    v,
+  );
+  const usuario = v.elementos.filter((e) => e.tipo === "usuario").map((e) => e.texto);
+  assert.deepEqual(usuario, ["Lee a.md", "¿Y el color?"]);
+  assert.deepEqual(v.elementos.filter((e) => e.tipo === "ia").map((e) => e.texto), ["Es azul.", "Azul."]);
+});

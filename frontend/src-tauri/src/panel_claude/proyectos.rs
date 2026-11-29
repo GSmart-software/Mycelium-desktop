@@ -203,10 +203,16 @@ pub fn sesiones_de(dir: &Path, vault: &str) -> Vec<Anterior> {
         let meta = e.metadata().ok();
         let actualizada = meta.as_ref().and_then(|m| ms_de(m.modified())).unwrap_or(0);
         let creada = meta.as_ref().and_then(|m| ms_de(m.created())).unwrap_or(actualizada);
-        let titulo = titulo_personalizado(&dir.join(id)).or_else(|| titulo_de(&ruta));
+        let titulo = titulo_de_sesion(dir, id);
         out.push(Anterior { id: id.to_string(), titulo, creada, actualizada });
     }
     out
+}
+
+/// El título de una sesión de la carpeta del proyecto `dir`: el de
+/// `<sesión>/custom-title.json` o, si no, el de su `.jsonl` ([`titulo_de`]).
+pub fn titulo_de_sesion(dir: &Path, id: &str) -> Option<String> {
+    titulo_personalizado(&dir.join(id)).or_else(|| titulo_de(&dir.join(format!("{id}.jsonl"))))
 }
 
 /// `<sesión>/custom-title.json` (`{"customTitle": "…"}`), si Claude Code lo dejó.
@@ -458,15 +464,37 @@ fn diferencia_de(vault: &str, resultado: &Value) -> Option<Value> {
 /// bloque por bloque de texto, ya cerrado), cada herramienta como
 /// `paso_inicio`/`paso_fin`, y `turno_fin` si el agente terminó.
 pub fn traducir_agente<L: BufRead>(lector: L, vault: &str, sesion: &str, agente: &str, terminado: bool) -> Vec<Value> {
-    let turno = format!("agente-{agente}");
+    let lineas = lector.lines().map_while(Result::ok);
+    traducir(lineas, vault, sesion, Some(agente), terminado)
+}
+
+/// Traduce la conversación de una sesión de Claude Code (`<sesion>.jsonl`, o
+/// el trozo que se leyó) a eventos del protocolo, como la dibuja el panel:
+/// cada mensaje de una persona abre un turno (`cc-<uuid>`) que se cierra con
+/// el siguiente (o al final, con `turno_fin`); el texto de la IA como `texto`
+/// y cada herramienta como `paso_inicio`/`paso_fin`, como en
+/// [`traducir_agente`]. Lo que viene antes del primer mensaje de una persona
+/// (el final de un turno que quedó fuera del trozo) se salta. `DEF-215`.
+pub fn traducir_sesion<I: IntoIterator<Item = String>>(lineas: I, vault: &str, sesion: &str) -> Vec<Value> {
+    traducir(lineas.into_iter(), vault, sesion, None, true)
+}
+
+/// Lo común de [`traducir_agente`] (`agente` puesto: un solo turno y todos los
+/// eventos con `agente`) y [`traducir_sesion`] (sin `agente`: un turno por
+/// mensaje de una persona).
+fn traducir<I: Iterator<Item = String>>(lineas: I, vault: &str, sesion: &str, agente: Option<&str>, terminado: bool) -> Vec<Value> {
+    let mut turno = agente.map(|a| format!("agente-{a}")).unwrap_or_default();
     let mut eventos = Vec::new();
     let mut abierto = false;
     let mut ultimo_ts = 0i64;
+    let mut cuenta = 0usize;
     let ev = |tipo: &str, ts: i64, mut campos: Map<String, Value>| -> Value {
         campos.insert("tipo".into(), json!(tipo));
         campos.insert("sesion".into(), json!(sesion));
         campos.insert("ts".into(), json!(ts));
-        campos.insert("agente".into(), json!(agente));
+        if let Some(a) = agente {
+            campos.insert("agente".into(), json!(a));
+        }
         Value::Object(campos)
     };
     let obj = |v: Value| -> Map<String, Value> {
@@ -475,19 +503,34 @@ pub fn traducir_agente<L: BufRead>(lector: L, vault: &str, sesion: &str, agente:
             _ => Map::new(),
         }
     };
-    for linea in lector.lines() {
-        let Ok(linea) = linea else { break };
+    for linea in lineas {
         let Ok(v) = serde_json::from_str::<Value>(&linea) else { continue };
         let tipo = v.get("type").and_then(Value::as_str).unwrap_or("");
         if tipo != "user" && tipo != "assistant" {
             continue;
         }
+        let marcada = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+        // En la sesión: ni lo de los subagentes (si viniera mezclado) ni el
+        // resumen que Claude Code se escribe al compactar.
+        if agente.is_none() && (marcada("isSidechain") || marcada("isCompactSummary")) {
+            continue;
+        }
         let ts = v.get("timestamp").and_then(Value::as_str).and_then(iso_a_ms).unwrap_or(ultimo_ts);
-        ultimo_ts = ts;
         let Some(contenido) = v.get("message").and_then(|m| m.get("content")) else { continue };
         if tipo == "user" {
-            if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+            if marcada("isMeta") {
                 continue;
+            }
+            let texto = texto_de_contenido(contenido).filter(|t| !t.trim().starts_with('<') && !t.trim().is_empty());
+            // En la sesión, lo de antes del primer mensaje de una persona se salta.
+            if agente.is_none() && !abierto && texto.is_none() {
+                continue;
+            }
+            // El turno anterior terminó con lo último que hizo, no con este mensaje.
+            let fin_anterior = ultimo_ts;
+            let resultados = matches!(contenido, Value::Array(b) if b.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")));
+            if texto.is_some() || resultados {
+                ultimo_ts = ts;
             }
             // Resultados de herramientas.
             if let Value::Array(bloques) = contenido {
@@ -508,17 +551,41 @@ pub fn traducir_agente<L: BufRead>(lector: L, vault: &str, sesion: &str, agente:
                     eventos.push(ev("paso_fin", ts, campos));
                 }
             }
-            // El encargo (o un mensaje posterior al agente).
-            if let Some(texto) = texto_de_contenido(contenido).filter(|t| !t.trim().starts_with('<') && !t.trim().is_empty()) {
-                eventos.push(ev("mensaje_usuario", ts, obj(json!({ "turno": turno, "texto": texto }))));
-                if !abierto {
-                    eventos.push(ev("turno_inicio", ts, obj(json!({ "turno": turno }))));
-                    abierto = true;
+            let Some(texto) = texto else { continue };
+            if agente.is_none() {
+                // La persona interrumpió: el turno se cierra así; no es un mensaje.
+                if texto.trim().starts_with("[Request interrupted") {
+                    if abierto {
+                        eventos.push(ev("turno_fin", ts, obj(json!({ "turno": turno, "motivo": "interrumpido" }))));
+                        abierto = false;
+                    }
+                    continue;
                 }
+                // Un mensaje de una persona: cierra el turno anterior y abre otro.
+                if abierto {
+                    eventos.push(ev("turno_fin", fin_anterior, obj(json!({ "turno": turno, "motivo": "terminado" }))));
+                    abierto = false;
+                }
+                cuenta += 1;
+                turno = match v.get("uuid").and_then(Value::as_str) {
+                    Some(u) => format!("cc-{u}"),
+                    None => format!("cc-{cuenta}"),
+                };
+            }
+            // El encargo (o un mensaje posterior al agente).
+            eventos.push(ev("mensaje_usuario", ts, obj(json!({ "turno": turno, "texto": texto }))));
+            if !abierto {
+                eventos.push(ev("turno_inicio", ts, obj(json!({ "turno": turno }))));
+                abierto = true;
             }
             continue;
         }
-        // assistant: un bloque de contenido por línea (o varios).
+        // assistant: un bloque de contenido por línea (o varios). En la
+        // sesión, sin un turno abierto es el final de uno que quedó fuera.
+        if agente.is_none() && !abierto {
+            continue;
+        }
+        ultimo_ts = ts;
         let id_mensaje = v.get("message").and_then(|m| m.get("id")).and_then(Value::as_str).unwrap_or("m");
         let uuid = v.get("uuid").and_then(Value::as_str).unwrap_or("");
         let Value::Array(bloques) = contenido else { continue };
@@ -559,6 +626,137 @@ pub fn traducir_agente<L: BufRead>(lector: L, vault: &str, sesion: &str, agente:
         eventos.push(ev("turno_fin", ultimo_ts, obj(json!({ "turno": turno, "motivo": "terminado" }))));
     }
     eventos
+}
+
+// ── La conversación de una sesión anterior (`DEF-215`) ──────────────────────
+
+/// Cuánto se lee, como mucho, de una transcripción (desde el final hacia
+/// atrás): hay de cientos de MB, casi todo copias de las peticiones a la API.
+const TOPE_LECTURA: u64 = 64 * 1024 * 1024;
+/// Cuántos mensajes de una persona (turnos) se traen, como mucho.
+const TOPE_TURNOS: usize = 60;
+/// Cuánto de conversación (líneas `user`/`assistant`) se junta, como mucho.
+const TOPE_CONVERSACION: usize = 12 * 1024 * 1024;
+/// De a cuánto se lee hacia atrás.
+const TROZO: u64 = 4 * 1024 * 1024;
+
+/// La fecha (ms) de la primera línea con `"timestamp"` desde el byte `desde`
+/// (la línea cortada del principio no cuenta si `desde > 0`), mirando hasta 1 MB.
+fn fecha_desde(f: &mut File, desde: u64) -> Option<i64> {
+    const MARCA: &[u8] = b"\"timestamp\":\"";
+    f.seek(SeekFrom::Start(desde)).ok()?;
+    let mut buf = Vec::new();
+    f.take(1024 * 1024).read_to_end(&mut buf).ok()?;
+    let inicio = if desde == 0 { 0 } else { buf.iter().position(|b| *b == b'\n')? + 1 };
+    let resto = &buf[inicio..];
+    let i = resto.windows(MARCA.len()).position(|w| w == MARCA)? + MARCA.len();
+    let fin = resto[i..].iter().position(|b| *b == b'"')?;
+    iso_a_ms(std::str::from_utf8(&resto[i..i + fin]).ok()?)
+}
+
+/// El byte donde empieza lo escrito **desde** `hasta` (ms), buscándolo por
+/// bisección sobre las fechas de las líneas (Claude Code las escribe en orden).
+/// Aproximado al MB: lo que se cuela del otro lado lo filtra [`leer_sesion`].
+fn corte_por_fecha(f: &mut File, largo: u64, hasta: i64) -> u64 {
+    let (mut lo, mut hi) = (0u64, largo);
+    while hi - lo > 1024 * 1024 {
+        let medio = lo + (hi - lo) / 2;
+        match fecha_desde(f, medio) {
+            Some(t) if t < hasta => lo = medio,
+            _ => hi = medio,
+        }
+    }
+    // Hasta el final del MB siguiente: [`leer_sesion`] descarta lo posterior.
+    (hi + 1024 * 1024).min(largo)
+}
+
+/// La fecha de la primera línea de la transcripción que tenga una.
+pub fn primera_fecha(ruta: &Path) -> Option<i64> {
+    fecha_desde(&mut File::open(ruta).ok()?, 0)
+}
+
+/// Si una línea es de la conversación (`user` o `assistant`), mirando el texto
+/// antes de parsear: la mayoría son otras cosas, y grandes.
+fn es_de_conversacion(l: &[u8]) -> bool {
+    const U: &[u8] = b"\"type\":\"user\"";
+    const A: &[u8] = b"\"type\":\"assistant\"";
+    l.windows(U.len()).any(|w| w == U) || l.windows(A.len()).any(|w| w == A)
+}
+
+/// Si una línea de la conversación es un mensaje de una persona (para contar turnos).
+fn es_mensaje_de_persona(v: &Value) -> bool {
+    primer_texto_de_usuario(v).is_some() && v.get("isSidechain").and_then(Value::as_bool) != Some(true)
+}
+
+/// La conversación de una sesión de Claude Code traducida a eventos del panel
+/// ([`traducir_sesion`]). Solo lo escrito **antes** de `hasta` (ms) si se da:
+/// lo de después lo tiene el registro del panel, que la retomó.
+///
+/// Acotado: se lee desde el final hacia atrás, de a 4 MB, quedándose solo con
+/// las líneas de la conversación, hasta juntar [`TOPE_TURNOS`] mensajes de una
+/// persona, [`TOPE_CONVERSACION`] bytes de conversación o [`TOPE_LECTURA`]
+/// bytes leídos. Lo más viejo queda fuera (sigue en Claude Code). Devuelve los
+/// eventos y si quedó algo fuera.
+pub fn leer_sesion(ruta: &Path, vault: &str, sesion: &str, hasta: Option<i64>) -> Result<(Vec<Value>, bool), String> {
+    let mut f = File::open(ruta).map_err(|_| "No se encontró la conversación de esa sesión en Claude Code.".to_string())?;
+    let largo = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let fin = match hasta {
+        Some(h) => corte_por_fecha(&mut f, largo, h),
+        None => largo,
+    };
+    // Las líneas de la conversación, de la última a la primera.
+    let mut lineas: Vec<Vec<u8>> = Vec::new();
+    let (mut personas, mut juntado, mut leido) = (0usize, 0usize, 0u64);
+    let mut pos = fin;
+    // Lo que quedó de la izquierda del trozo anterior (el final de una línea).
+    let mut resto: Vec<u8> = Vec::new();
+    let mut recortada = false;
+    'leer: while pos > 0 {
+        if leido >= TOPE_LECTURA || personas >= TOPE_TURNOS || juntado >= TOPE_CONVERSACION {
+            recortada = true;
+            break;
+        }
+        let desde = pos.saturating_sub(TROZO);
+        let mut trozo = vec![0u8; (pos - desde) as usize];
+        f.seek(SeekFrom::Start(desde)).map_err(|e| e.to_string())?;
+        f.read_exact(&mut trozo).map_err(|e| e.to_string())?;
+        leido += pos - desde;
+        pos = desde;
+        trozo.extend_from_slice(&resto);
+        // La primera parte puede estar cortada (sigue en el trozo de la izquierda).
+        let mut partes = trozo.split(|b| *b == b'\n');
+        let primera = partes.next().unwrap_or_default().to_vec();
+        let completas: Vec<&[u8]> = partes.collect();
+        for l in completas.into_iter().rev() {
+            if !es_de_conversacion(l) {
+                continue;
+            }
+            let Ok(v) = serde_json::from_slice::<Value>(l) else { continue };
+            if hasta.is_some_and(|h| v.get("timestamp").and_then(Value::as_str).and_then(iso_a_ms).is_some_and(|t| t >= h)) {
+                continue;
+            }
+            juntado += l.len();
+            lineas.push(l.to_vec());
+            if es_mensaje_de_persona(&v) {
+                personas += 1;
+                if personas >= TOPE_TURNOS {
+                    recortada = true;
+                    break 'leer;
+                }
+            }
+        }
+        resto = primera;
+    }
+    // La primera línea del archivo (o la del corte) también cuenta.
+    if pos == 0 && !recortada && !resto.is_empty() && es_de_conversacion(&resto) {
+        if let Ok(v) = serde_json::from_slice::<Value>(&resto) {
+            if !hasta.is_some_and(|h| v.get("timestamp").and_then(Value::as_str).and_then(iso_a_ms).is_some_and(|t| t >= h)) {
+                lineas.push(resto);
+            }
+        }
+    }
+    let texto = lineas.into_iter().rev().filter_map(|l| String::from_utf8(l).ok());
+    Ok((traducir_sesion(texto, vault, sesion), recortada))
 }
 
 /// Lee y traduce `agent-<id>.jsonl` de la sesión. Si existe el `.meta.json`
@@ -755,6 +953,159 @@ mod tests {
         // Sin terminar, no hay turno_fin.
         let ev = traducir_agente(jsonl.as_bytes(), r"C:\V", "ses", "a1", false);
         assert_ne!(ev.last().unwrap()["tipo"], "turno_fin");
+    }
+
+    fn linea_usuario(uuid: &str, ts: &str, texto: &str) -> String {
+        json!({"type":"user","uuid":uuid,"cwd":"C:\\V","timestamp":ts,"message":{"role":"user","content":texto}}).to_string()
+    }
+    fn linea_ia(uuid: &str, ts: &str, texto: &str) -> String {
+        json!({"type":"assistant","uuid":uuid,"timestamp":ts,"message":{"id":format!("msg_{uuid}"),"content":[{"type":"text","text":texto}]}}).to_string()
+    }
+
+    /// `DEF-215`: la conversación de una sesión de la terminal, como la dibuja el panel.
+    #[test]
+    fn traduce_la_conversacion_de_una_sesion() {
+        let lineas = vec![
+            // El final de un turno que quedó fuera del trozo leído: se salta.
+            linea_ia("u0", "2026-11-29T10:00:00.000Z", "resto de antes"),
+            r#"{"type":"user","timestamp":"2026-11-29T10:00:00.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_0","content":"x"}]}}"#.to_string(),
+            linea_usuario("u1", "2026-11-29T10:00:01.000Z", "Lee a.md"),
+            r#"{"type":"assistant","uuid":"u2","timestamp":"2026-11-29T10:00:02.000Z","message":{"id":"msg_2","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"C:\\V\\a.md"}}]}}"#.to_string(),
+            r#"{"type":"user","timestamp":"2026-11-29T10:00:03.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"azul"}]}}"#.to_string(),
+            linea_ia("u3", "2026-11-29T10:00:04.000Z", "Es azul."),
+            r#"{"type":"user","isCompactSummary":true,"timestamp":"2026-11-29T10:00:05.000Z","message":{"role":"user","content":"This session is being continued"}}"#.to_string(),
+            r#"{"type":"user","isSidechain":true,"timestamp":"2026-11-29T10:00:05.000Z","message":{"role":"user","content":"encargo de un agente"}}"#.to_string(),
+            r#"{"type":"user","timestamp":"2026-11-29T10:00:05.500Z","message":{"role":"user","content":"<command-name>/model</command-name>"}}"#.to_string(),
+            linea_usuario("u4", "2026-11-29T10:00:06.000Z", "Otra cosa"),
+            linea_ia("u5", "2026-11-29T10:00:07.000Z", "Empiezo…"),
+            linea_usuario("u6", "2026-11-29T10:00:08.000Z", "[Request interrupted by user]"),
+            linea_usuario("u7", "2026-11-29T10:00:09.000Z", "Última"),
+            linea_ia("u8", "2026-11-29T10:00:10.000Z", "Listo."),
+        ];
+        let ev = traducir_sesion(lineas, r"C:\V", "ses");
+        let tipos: Vec<&str> = ev.iter().map(|e| e["tipo"].as_str().unwrap()).collect();
+        assert_eq!(
+            tipos,
+            [
+                "mensaje_usuario", "turno_inicio", "paso_inicio", "paso_fin", "texto", "turno_fin",
+                "mensaje_usuario", "turno_inicio", "texto", "turno_fin",
+                "mensaje_usuario", "turno_inicio", "texto", "turno_fin",
+            ]
+        );
+        assert!(ev.iter().all(|e| e["sesion"] == "ses" && e.get("agente").is_none()));
+        assert_eq!(ev[0]["texto"], "Lee a.md");
+        assert_eq!(ev[0]["turno"], "cc-u1");
+        assert_eq!(ev[2]["objeto"], "a.md");
+        assert_eq!(ev[3]["salida"], "azul");
+        assert_eq!(ev[4]["delta"], "Es azul.");
+        assert_eq!((ev[5]["turno"].as_str(), ev[5]["motivo"].as_str()), (Some("cc-u1"), Some("terminado")));
+        // Cierra con lo último del turno, no con el mensaje siguiente.
+        assert_eq!(ev[5]["ts"], iso_a_ms("2026-11-29T10:00:04.000Z").unwrap());
+        assert_eq!(ev[6]["texto"], "Otra cosa");
+        assert_eq!(ev[9]["motivo"], "interrumpido");
+        assert_eq!(ev[10]["turno"], "cc-u7");
+        assert_eq!(ev[13]["ts"], iso_a_ms("2026-11-29T10:00:10.000Z").unwrap());
+    }
+
+    /// `DEF-215`: se lee desde el final, acotado, y solo lo anterior a `hasta`.
+    #[test]
+    fn lee_la_conversacion_de_una_sesion_acotada() {
+        let d = temporal("leer-sesion");
+        let ruta = d.join("s.jsonl");
+        let mut t = String::new();
+        // Relleno grande entre turnos (como las copias de las peticiones a la API),
+        // para que la lectura cruce varios trozos.
+        let relleno = format!("{{\"type\":\"api-request-blob\",\"x\":\"{}\"}}\n", "z".repeat(400 * 1024));
+        for i in 0..40 {
+            let ts = |s: u32| format!("2026-11-29T10:{:02}:{:02}.000Z", i, s);
+            t.push_str(&linea_usuario(&format!("p{i}"), &ts(0), &format!("pregunta {i}")));
+            t.push('\n');
+            t.push_str(&relleno);
+            t.push_str(&linea_ia(&format!("r{i}"), &ts(1), &format!("respuesta {i}")));
+            t.push('\n');
+        }
+        std::fs::write(&ruta, &t).unwrap();
+        assert!(t.len() as u64 > 3 * TROZO);
+        assert_eq!(primera_fecha(&ruta), iso_a_ms("2026-11-29T10:00:00.000Z"));
+
+        // Toda: los 40 turnos, en orden.
+        let (ev, recortada) = leer_sesion(&ruta, r"C:\V", "s", None).unwrap();
+        let mensajes: Vec<&str> = ev.iter().filter(|e| e["tipo"] == "mensaje_usuario").map(|e| e["texto"].as_str().unwrap()).collect();
+        assert_eq!(mensajes.len(), 40);
+        assert_eq!((mensajes[0], mensajes[39]), ("pregunta 0", "pregunta 39"));
+        assert!(!recortada);
+        assert_eq!(ev.iter().filter(|e| e["tipo"] == "texto").count(), 40);
+
+        // Solo lo de antes de que el panel la retomara (las 10:25).
+        let hasta = iso_a_ms("2026-11-29T10:25:00.000Z");
+        let (ev, _) = leer_sesion(&ruta, r"C:\V", "s", hasta).unwrap();
+        let mensajes: Vec<&str> = ev.iter().filter(|e| e["tipo"] == "mensaje_usuario").map(|e| e["texto"].as_str().unwrap()).collect();
+        assert_eq!(mensajes.len(), 25, "{mensajes:?}");
+        assert_eq!(mensajes.last(), Some(&"pregunta 24"));
+        assert_eq!(ev.last().unwrap()["tipo"], "turno_fin");
+
+        // Con más turnos que el tope: los últimos, enteros.
+        let mut largo = String::new();
+        for i in 0..(TOPE_TURNOS + 5) {
+            largo.push_str(&linea_usuario(&format!("q{i}"), "2026-11-29T11:00:00.000Z", &format!("q {i}")));
+            largo.push('\n');
+            largo.push_str(&linea_ia(&format!("a{i}"), "2026-11-29T11:00:01.000Z", &format!("a {i}")));
+            largo.push('\n');
+        }
+        std::fs::write(&ruta, &largo).unwrap();
+        let (ev, recortada) = leer_sesion(&ruta, r"C:\V", "s", None).unwrap();
+        let mensajes: Vec<&str> = ev.iter().filter(|e| e["tipo"] == "mensaje_usuario").map(|e| e["texto"].as_str().unwrap()).collect();
+        assert!(recortada);
+        assert_eq!(mensajes.len(), TOPE_TURNOS);
+        assert_eq!(mensajes.last().copied(), Some(format!("q {}", TOPE_TURNOS + 4)).as_deref());
+        assert_eq!(ev[0]["tipo"], "mensaje_usuario", "empieza con un turno entero");
+
+        // Una sola línea, sin salto final.
+        std::fs::write(&ruta, linea_usuario("u", "2026-11-29T12:00:00.000Z", "sola")).unwrap();
+        let (ev, _) = leer_sesion(&ruta, r"C:\V", "s", None).unwrap();
+        assert_eq!(ev[0]["texto"], "sola");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Prueba a mano: `MIC_SESION=<ruta .jsonl> MIC_VAULT=<vault> cargo test --lib
+    /// sesion_a_mano -- --ignored --nocapture` imprime lo que vería el panel.
+    #[test]
+    #[ignore]
+    fn sesion_a_mano() {
+        let (Ok(ruta), Ok(vault)) = (std::env::var("MIC_SESION"), std::env::var("MIC_VAULT")) else { return };
+        let ruta = PathBuf::from(ruta);
+        assert!(es_del_vault(&ruta, &vault), "la transcripción no es del vault");
+        let (ev, _) = leer_sesion(&ruta, &vault, "s", None).unwrap();
+        for e in ev {
+            eprintln!("{e}");
+        }
+    }
+
+    /// La transcripción real más grande de esta PC se lee acotada (y rápido).
+    #[test]
+    fn la_conversacion_de_una_sesion_real_grande() {
+        let Some(dir) = dir_proyecto(r"C:\Trabajo\GSmart\Mycelium") else { return };
+        let Some(mayor) = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".jsonl"))
+            .max_by_key(|e| e.metadata().map(|m| m.len()).unwrap_or(0))
+        else {
+            return;
+        };
+        let inicio = std::time::Instant::now();
+        let (ev, recortada) = leer_sesion(&mayor.path(), r"C:\Trabajo\GSmart\Mycelium", "s", None).unwrap();
+        let tamano: usize = ev.iter().map(|e| e.to_string().len()).sum();
+        eprintln!(
+            "{} ({} MB): {} eventos, {} KB, recortada {recortada}, {:?}",
+            mayor.file_name().to_string_lossy(),
+            mayor.metadata().unwrap().len() / 1024 / 1024,
+            ev.len(),
+            tamano / 1024,
+            inicio.elapsed()
+        );
+        assert!(ev.iter().filter(|e| e["tipo"] == "mensaje_usuario").count() <= TOPE_TURNOS);
     }
 
     /// Las transcripciones reales de esta PC se traducen sin entrar en pánico
