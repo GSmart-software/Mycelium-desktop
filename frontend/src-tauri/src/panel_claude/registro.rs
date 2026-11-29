@@ -7,6 +7,11 @@
 //! - `indice.json`: por sesión, su vault, cuándo se creó y su título (el que le
 //!   puso el usuario al renombrarla y el que llegó del mod o del primer
 //!   mensaje). Es lo que `claude_sesiones` mezcla con las de Claude Code.
+//!
+//! No hay vencimiento: lo guardado queda hasta que el usuario **borra la
+//! sesión** (`claude_borrar_sesion`, «Borrar sesión» en el panel), que se
+//! lleva el registro, la entrada del índice, el tablero y la transcripción de
+//! Claude Code de esa sesión.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::Manager;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -163,6 +169,89 @@ pub fn titulo_del_lote(eventos: &[Value], actual: Option<&str>) -> Option<String
         .map(|t| if t.chars().count() > 80 { format!("{}…", t.chars().take(79).collect::<String>().trim_end()) } else { t })
 }
 
+// ── «Borrar sesión» ─────────────────────────────────────────────────────────
+
+/// Borra un archivo común o una carpeta (sin seguir enlaces); lo que no existe no es un error.
+fn borrar_ruta(ruta: &Path) -> Result<(), String> {
+    let Ok(m) = std::fs::symlink_metadata(ruta) else { return Ok(()) };
+    let r = if m.is_dir() { std::fs::remove_dir_all(ruta) } else { std::fs::remove_file(ruta) };
+    match r {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("No se pudo borrar {}: {e}", ruta.display())),
+    }
+}
+
+/// Los archivos de una sesión: su registro en `dir` y, si Claude Code tiene
+/// una carpeta para el vault (`proyecto`, de `proyectos::dir_proyecto`) y la
+/// transcripción `<sesion>.jsonl` es de una sesión que corrió en `vault`
+/// (`proyectos::es_del_vault`), esa transcripción y la carpeta `<sesion>/` de
+/// sus subagentes. `sesion` tiene que ser un uuid (`proyectos::es_uuid`): arma rutas.
+pub fn borrar_archivos(dir: &Path, proyecto: Option<&Path>, vault: &str, sesion: &str) -> Result<(), String> {
+    if !super::proyectos::es_uuid(sesion) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    borrar_ruta(&ruta_registro(dir, sesion))?;
+    if let Some(p) = proyecto {
+        let transcripcion = p.join(format!("{sesion}.jsonl"));
+        if super::proyectos::es_del_vault(&transcripcion, vault) {
+            borrar_ruta(&transcripcion)?;
+            borrar_ruta(&p.join(sesion))?;
+        }
+    }
+    Ok(())
+}
+
+/// Cuánto se espera a que el proceso de una sesión viva termine antes de borrar.
+const ESPERA_FIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// «Borrar sesión»: termina la sesión si está viva y borra todo lo que Mycelium
+/// y Claude Code guardan de ella (el registro, su entrada del índice, su
+/// tablero y la transcripción de Claude Code con sus subagentes). Solo una
+/// sesión del vault de esta ventana. Sin vuelta atrás: ya no se puede retomar.
+#[tauri::command]
+pub async fn claude_borrar_sesion(
+    ventana: tauri::Window,
+    state: tauri::State<'_, super::PanelState>,
+    vault: String,
+    sesion: String,
+) -> Result<(), String> {
+    if !super::proyectos::es_uuid(&sesion) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    let vault = crate::ventanas::base_de_ventana(&ventana, &vault)?;
+    let dir = super::dir_datos(ventana.app_handle())?;
+    let de = super::bloquear(&state.0.indice).leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
+    if de.is_some_and(|v| !mycelium_vault::rutas::misma_ruta(&v, &vault)) {
+        return Err("Esa sesión es de otro vault.".into());
+    }
+    if super::bloquear(&state.0.vivas).contains_key(&sesion) {
+        super::con_permiso(&state, ventana.label(), &sesion, |v| {
+            if let Some(a) = &v.arbol {
+                a.matar();
+            }
+            v.killer.kill().map_err(|e| format!("No se pudo terminar la sesión: {e}"))
+        })?;
+        if let Some(c) = super::canal_de(&state) {
+            c.quitar(&sesion);
+        }
+    }
+    let estado = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Que Claude Code deje de escribir su transcripción antes de borrarla.
+        let hasta = std::time::Instant::now() + ESPERA_FIN;
+        while super::bloquear(&estado.0.vivas).contains_key(&sesion) && std::time::Instant::now() < hasta {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let proyecto = super::proyectos::dir_proyecto(&vault);
+        borrar_archivos(&dir, proyecto.as_deref(), &vault, &sesion)?;
+        crate::tablero_claude::borrar_tablero_en(&dir, &vault, &sesion)?;
+        super::bloquear(&estado.0.indice).cambiar(&dir, |indice| indice.sesiones.remove(&sesion).is_some())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +322,39 @@ mod tests {
         assert_eq!(titulo_del_lote(&[json!({"tipo":"mensaje_usuario","texto":"enc","agente":"a"})], None), None);
         let largo = "a".repeat(100);
         assert_eq!(titulo_del_lote(&[msg(&largo)], None).unwrap().chars().count(), 80);
+    }
+    #[test]
+    fn borrar_una_sesion_se_lleva_su_registro_y_su_transcripcion() {
+        let base = std::env::temp_dir().join(format!("mic-panel-borrar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (d, p) = (base.join("datos"), base.join("proyecto"));
+        let s = "86a374ba-7ad8-4841-98c8-827c90671dac";
+        let otra = "11111111-2222-3333-4444-555555555555";
+        agregar(&d, s, &[json!({"tipo":"hola"})]).unwrap();
+        agregar(&d, otra, &[json!({"tipo":"hola"})]).unwrap();
+        std::fs::create_dir_all(p.join(s).join("subagents")).unwrap();
+        std::fs::write(p.join(s).join("subagents/agent-a1.jsonl"), "{}").unwrap();
+        std::fs::write(p.join(format!("{s}.jsonl")), "{\"cwd\":\"C:/V\"}\n").unwrap();
+        std::fs::write(p.join(format!("{otra}.jsonl")), "{\"cwd\":\"C:/V\"}\n").unwrap();
+        // De otra carpeta que comparte el nombre del proyecto: no se toca.
+        borrar_archivos(&d, Some(&p), "C:/V-", s).unwrap();
+        assert!(p.join(format!("{s}.jsonl")).exists() && p.join(s).exists());
+
+        borrar_archivos(&d, Some(&p), "C:/V", s).unwrap();
+        assert!(!ruta_registro(&d, s).exists());
+        assert!(!p.join(format!("{s}.jsonl")).exists());
+        assert!(!p.join(s).exists());
+        // Lo de otra sesión queda.
+        assert!(ruta_registro(&d, otra).exists());
+        assert!(p.join(format!("{otra}.jsonl")).exists());
+        // Sin nada que borrar, o sin carpeta de Claude Code, no falla.
+        borrar_archivos(&d, Some(&p), "C:/V", s).unwrap();
+        borrar_archivos(&d, None, "C:/V", s).unwrap();
+        // Un id que no es uuid no arma rutas.
+        for malo in ["..", "../x", "a", "86a374ba-7ad8-4841-98c8-827c90671da/"] {
+            assert!(borrar_archivos(&d, Some(&p), "C:/V", malo).is_err(), "{malo}");
+        }
+        assert!(p.exists() && d.exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 }

@@ -41,7 +41,7 @@ pub mod canal;
 mod lanzar;
 pub mod proyectos;
 mod pulsar;
-mod registro;
+pub mod registro;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -741,7 +741,7 @@ pub async fn claude_sesiones(ventana: tauri::Window, state: tauri::State<'_, Pan
 
 fn listar(dir: &std::path::Path, vault: &str, indice: &registro::Indice, vivas: &[String]) -> Vec<ResumenSesion> {
     let anteriores: HashMap<String, proyectos::Anterior> = proyectos::dir_proyecto(vault)
-        .map(|d| proyectos::sesiones_de(&d))
+        .map(|d| proyectos::sesiones_de(&d, vault))
         .unwrap_or_default()
         .into_iter()
         .map(|a| (a.id.clone(), a))
@@ -794,7 +794,8 @@ fn listar(dir: &std::path::Path, vault: &str, indice: &registro::Indice, vivas: 
 }
 
 /// Los eventos registrados de una sesión del panel. Solo los de una sesión
-/// del vault de esta ventana.
+/// del vault de esta ventana: una sesión que no figura en el índice (o con el
+/// índice roto o borrado) no se devuelve, porque no se puede saber de qué vault es.
 #[tauri::command]
 pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String) -> Result<Vec<Value>, String> {
     if !es_uuid(&sesion) {
@@ -803,8 +804,8 @@ pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, Pan
     let dir = dir_datos(ventana.app_handle())?;
     let propio = crate::ventanas::vault_de_ventana(&ventana).ok_or("Esta ventana no tiene ningún vault abierto.")?;
     let de = bloquear(&state.0.indice).leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
-    if de.is_some_and(|v| !mycelium_vault::rutas::misma_ruta(&v, &propio)) {
-        return Err("Esa sesión es de otro vault.".into());
+    if !de.is_some_and(|v| mycelium_vault::rutas::misma_ruta(&v, &propio)) {
+        return Err("Esa sesión no es de este vault.".into());
     }
     tauri::async_runtime::spawn_blocking(move || registro::leer(&dir, &sesion))
         .await

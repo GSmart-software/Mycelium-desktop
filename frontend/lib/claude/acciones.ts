@@ -2,7 +2,7 @@
  * Lo que se hace con las pestañas y las sesiones de Claude desde fuera de la
  * conversación (`FUN-XL-06`, spec § 3.1, § 3.3, § 3.4 y § 7): abrir una sesión
  * aquí, en una pestaña nueva o al lado; crear una; retomarla; terminarla;
- * renombrarla; ver su terminal cruda; exportarla a una nota; y llevar el foco a
+ * renombrarla; borrarla; ver su terminal cruda; exportarla a una nota; y llevar el foco a
  * la pestaña de Claude desde el rail o con Ctrl+Shift+A.
  *
  * Todo lee los stores al ejecutarse (nunca un closure de un componente), como
@@ -20,6 +20,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { useGraphStore } from "@/stores/graphStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { useTablero } from "@/stores/tableroStore";
 import { allLeaves, useTabsStore } from "@/stores/tabsStore";
 import { useVaultSessionStore } from "@/stores/vaultSessionStore";
 import { useVaultStore } from "@/stores/vaultStore";
@@ -288,6 +289,37 @@ export async function renombrarSesion(sesion: IdSesion, titulo: string) {
   void refrescarSesiones();
 }
 
+/** Lo que dice la confirmación de «Borrar sesión»: exactamente qué se borra. */
+export const textoBorrarSesion = (titulo: string) =>
+  `¿Borrar la sesión «${titulo}»? Se borran la conversación, su tablero y su registro en Mycelium, y la sesión de Claude Code: ya no se podrá retomar.`;
+
+/**
+ * «Borrar sesión» (ya confirmado): Rust termina la sesión si está viva y borra
+ * su registro, su entrada del índice, su tablero y la transcripción de Claude
+ * Code (`claude_borrar_sesion`). Acá se cierran sus pestañas y se olvida lo que
+ * esta ventana tenía en memoria y en `localStorage` (la cola).
+ */
+export async function borrarSesion(sesion: IdSesion) {
+  const vault = vaultActual();
+  if (!vault || esBorrador(sesion)) return;
+  // Antes de borrar: que un guardado diferido del tablero no lo vuelva a escribir.
+  useTablero.getState().olvidarSesion(sesion);
+  try {
+    await panelClaude.borrar(vault, sesion);
+  } catch (e) {
+    avisarFallo("borrar la sesión")(e);
+    return;
+  }
+  const titulo = tituloDeSesion(sesion);
+  const tabs = useTabsStore.getState();
+  for (const o of pestanasDe(sesion)) tabs.closeTab(o.paneId, o.tabId);
+  usePanelClaude.getState().olvidarCola(sesion);
+  usePanelClaude.getState().olvidar(sesion);
+  rehidratadas.delete(sesion);
+  await refrescarSesiones();
+  avisar(`Sesión «${titulo}» borrada.`);
+}
+
 /** «Ver la terminal cruda»: el PTY oculto de la sesión, abierto como una consola. */
 export async function verTerminalCruda(sesion: IdSesion, navegar?: Navegar) {
   try {
@@ -362,7 +394,8 @@ export function markdownDeSesion(v: VistaSesion): string {
     "---",
     `sesion: ${v.id}`,
     `fecha: ${new Date(v.creada).toISOString().slice(0, 10)}`,
-    ...(v.modelo ? [`modelo: ${v.modelo}`] : []),
+    // En una línea y entre comillas: el nombre del modelo no arma YAML.
+    ...(v.modelo ? [`modelo: ${JSON.stringify(v.modelo.replace(/\s+/g, " ").trim())}`] : []),
     "tags: [sesion-claude]",
     "---",
     "",
