@@ -33,10 +33,13 @@ El botón **Opciones del grafo** despliega:
 | **Nombres** | Qué nombres se ven: **Todos**, **Vecinos** (el punto apuntado y los que conecta) o **Apuntado** (solo el que está bajo el mouse). Con **Todos**, cada nombre se acomoda al costado de su punto que no tape a otro, y al alejar mucho el zoom se desvanecen hasta que vuelves a acercar. |
 | **Indicador de dirección** | Cómo se ve hacia dónde va un enlace: **Ninguno**, **Animado**, **Flecha** o **Ambos**. |
 | **Brillo de conexiones al apuntar** | Cuánto se iluminan las líneas del punto apuntado. |
+| **Atenuar las conexiones al alejar** | Encendida (por defecto), al alejar el zoom las líneas se vuelven más tenues y finas —más cuanto más apretadas están— para que dominen los puntos; de cerca se ven como siempre y las del punto apuntado siempre brillan. |
 | **Colores de nodos** | Reglas que pintan puntos por **Ruta**, **Etiqueta** o **Nombre**. |
 | **Ocultar del grafo** | Reglas que esconden puntos por **Nombre**, **Ruta** o **Etiqueta**. |
 
-Las reglas se pueden apagar sin borrarlas. El botón **Construcción temporal** rearma el
+Las reglas se pueden apagar sin borrarlas. Lo que escribes en una regla se aplica al
+dejar de escribir (un instante después de la última tecla), o enseguida con **Enter** o al
+salir del campo; así escribir no traba el grafo aunque tenga muchos puntos. El botón **Construcción temporal** rearma el
 grafo en el orden en que se crearon las notas, día por día.
 
 ## El grafo de una nota

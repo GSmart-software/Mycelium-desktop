@@ -102,7 +102,8 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
     const eventos = await panelClaude.registro(sesion);
     if (!usePanelClaude.getState().sesiones[sesion]) usePanelClaude.getState().aplicar(sesion, eventos);
   } catch {
-    // Una anterior de Claude Code sin registro del panel: se dibuja vacía.
+    // Rust trae la conversación de una anterior de Claude Code desde su
+    // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía.
     usePanelClaude.getState().aplicar(sesion, []);
   }
   if (!useClaudeUi.getState().resumenes.length) await refrescarSesiones();
@@ -244,10 +245,18 @@ export function enviarPrimerMensaje(sesion: IdSesion) {
     .catch(avisarFallo("enviar el mensaje a Claude"));
 }
 
-/** *Retomar* una sesión terminada o anterior (`--resume`), en su misma pestaña. */
+/**
+ * *Retomar* una sesión terminada o anterior (`--resume`), en su misma pestaña.
+ * Claude Code continúa la misma sesión (el mismo id y la misma transcripción).
+ */
 export async function retomar(sesion: IdSesion) {
   const vault = vaultActual();
   if (!vault) return;
+  // Primero su conversación y su título: retomar una anterior desde la lista,
+  // sin haberla abierto, creaba la vista vacía con el lanzamiento y
+  // `asegurarVista` ya no la redibujaba: quedaba como «Nueva sesión» y
+  // desaparecía de «Anteriores» (`DEF-215`).
+  await asegurarVista(sesion);
   try {
     const nueva = await panelClaude.crear({ vault, retomar: sesion });
     useClaudeUi.getState().marcarLanzada(nueva);

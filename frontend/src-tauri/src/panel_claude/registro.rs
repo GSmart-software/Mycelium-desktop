@@ -36,6 +36,12 @@ pub struct Entrada {
     #[serde(default)]
     pub panel: bool,
     pub creada: i64,
+    /// Si el panel **retomó** una sesión que no había lanzado él (una anterior
+    /// de Claude Code, sin registro): cuándo (ms). Lo de antes está solo en la
+    /// transcripción de Claude Code, y `claude_registro` lo trae de ahí; lo de
+    /// después, en el registro del panel. `DEF-215`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retomada: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]

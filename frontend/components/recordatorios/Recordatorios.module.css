@@ -702,10 +702,10 @@
 
 /* ── Tarjetas de aviso ────────────────────────────────────────── */
 
-/* Abajo a la DERECHA: los avisos efímeros (`FUN-M-33`) ocupan la izquierda, y
-   así una tarjeta que no se va no tapa a los que sí. La posición la pone la
-   esquina que comparte con las exportaciones (`FUN-M-22`,
-   `components/workspace/EsquinaDerecha`): así no se encima con ellas. */
+/* Abajo a la DERECHA, arriba de todo en la esquina que comparten con los
+   avisos efímeros (`FUN-M-33`) y las exportaciones (`FUN-M-22`): la pone
+   `EsquinaDerecha` (`components/workspace/Avisos.tsx`), así no se encima con
+   ellos (`DEF-218`). */
 .pilaTarjetas {
   display: flex;
   flex-direction: column-reverse;

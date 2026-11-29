@@ -6,7 +6,7 @@ import { create } from "zustand";
  * exportar no daba ninguna señal: el archivo iba a parar a Descargas sin que
  * nada lo dijera.
  *
- * No es la pila de avisos (`avisosStore`, abajo a la izquierda) porque una
+ * No es la pila de avisos (`avisosStore`, en la misma esquina) porque una
  * exportación **cambia** mientras está a la vista —de «exportando» a «listo» o
  * a «no se pudo»— y se queda hasta que termina, por larga que sea. Las dos
  * comparten el aspecto.

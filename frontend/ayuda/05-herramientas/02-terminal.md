@@ -2,7 +2,7 @@
 titulo: Terminal
 tema: Herramientas
 solo: desktop
-sinonimos: [consola, shell, powershell, bash, línea de comandos, git, consola estilada, efectos, crt, arrastrar, soltar, ruta de un archivo]
+sinonimos: [consola, shell, powershell, bash, línea de comandos, git, consola estilada, efectos, crt, arrastrar, soltar, ruta de un archivo, pegar, pegar imagen, captura de pantalla, ctrl+v, portapapeles]
 ---
 
 La **terminal** es una consola de tu sistema dentro de Mycelium: la misma shell que abrirías
@@ -50,6 +50,18 @@ asistente de IA sin copiar la ruta a mano.
 > [!info] Desde fuera de la app, solo en Windows
 > En macOS y Linux, soltar un archivo que viene de fuera de Mycelium no escribe nada. Lo que
 > arrastras desde el explorador del vault funciona igual en todos los sistemas.
+
+## Pegar una imagen o un archivo con Ctrl+V
+
+Con una **imagen** en el portapapeles —una captura con **Win+Shift+S** o **Impr Pant**, una
+imagen copiada de Paint o del navegador—, **Ctrl+V** en la consola escribe la ruta de un archivo
+con esa imagen, igual que si lo soltaras. Con **archivos copiados** en el Explorador de Windows,
+escribe sus rutas. El texto se sigue pegando como siempre.
+
+- Si la imagen es una captura que Windows acaba de guardar en tu carpeta de **Capturas de
+  pantalla** (lo hace la herramienta Recortes), se usa **ese archivo**: no se duplica.
+- Si no, Mycelium guarda una copia en `.mycelium/pegados/` dentro del vault, y la borra sola a
+  los **7 días**.
 
 ## Configuración
 

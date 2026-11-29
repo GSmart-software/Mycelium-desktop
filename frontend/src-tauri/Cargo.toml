@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.10.0"
+version = "2.10.1"
 description = "A Tauri App"
 authors = ["you"]
 license = "MIT"
@@ -114,6 +114,10 @@ libsqlite3-sys = { version = "0.30", default-features = false }
 # el uuid con que se lanza Claude Code salen del generador del sistema. Ya
 # estaba en el árbol (rand, tauri): no se compila nada nuevo.
 getrandom = "0.3"
+# Pegar una imagen del portapapeles (`FUN-S-48`, src/pegar.rs): comparar sus
+# píxeles con la última captura de Recortes. Ya estaba en el árbol (muda,
+# tray-icon): no se compila nada nuevo.
+png = "0.18"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"

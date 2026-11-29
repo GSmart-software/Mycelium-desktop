@@ -88,6 +88,12 @@ apagado» (con un botón para encenderlo), «Control encendido» (esperando a Cl
 «Ir» te lleva a lo afectado y «Deshacer» lo revierte. Si después cambiaste eso mismo a mano,
 Deshacer se apaga y te dice por qué: deshacerlo pisaría tu cambio.
 
+Las notas y los archivos que nombra cada entrada se ven como un enlace y **se abren con un
+clic**, como un `[[enlace]]`: clic lo abre, Ctrl+clic lo abre al lado y el clic medio en
+segundo plano (con el teclado, Enter). Así, si cerraste la pestaña que abrió la IA, no tienes
+que pedírsela de nuevo. Si la IA lo renombró o lo movió después, el enlace lleva a donde está
+ahora; si ya no existe (por ejemplo, lo mandó a la papelera), el nombre se ve tachado y no abre.
+
 Si las [instrucciones de IA](ayuda:ia/instrucciones-de-ia) del vault son más viejas que las
 que trae Mycelium, arriba de todo aparece un aviso con un botón **Actualizar**, y el ícono del
 robot lleva un punto mientras siga pendiente.

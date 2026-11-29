@@ -18,17 +18,9 @@ export const DURACION_TERMINADA_MS = 12_000;
  * Las tarjetas de exportación, abajo a la derecha (`FUN-M-22`): «Exportando…»
  * mientras se arma y se escribe el archivo; al terminar, dónde quedó y «Abrir
  * la carpeta»; si falla, por qué. Se cierran solas a los 12 s de terminar, o
- * con la ×. La lógica, en `lib/exportarConAviso.ts`.
+ * con la ×. La lógica, en `lib/exportarConAviso.ts`. Van en `EsquinaDerecha`
+ * (`Avisos.tsx`), encima de los avisos.
  */
-/**
- * La esquina de abajo a la derecha: las exportaciones abajo, junto a la barra
- * de estado, y encima los recordatorios (`TarjetasRecordatorio`), que antes
- * ocupaban solos ese lugar. Una sola caja fija para que no se encimen.
- */
-export function EsquinaDerecha({ children }: { children: React.ReactNode }) {
-  return <div className={styles.esquina}>{children}</div>;
-}
-
 export function Exportaciones() {
   const exportaciones = useExportacionesStore((s) => s.exportaciones);
   return (

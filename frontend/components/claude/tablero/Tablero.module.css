@@ -231,13 +231,16 @@
   border-bottom: 1px solid color-mix(in srgb, var(--sec) 28%, var(--mic-border));
 }
 
-/* La cabecera entera es el botón que pliega y despliega la sección. */
-.secBtn {
+/* La cabecera entera es el botón que pliega y despliega la sección. El relleno
+   lateral separa la flecha y el número de los bordes redondeados de la caja.
+   `.sec .secBtn` (y no solo `.secBtn`) para ganarle a `.cc button { padding: 0 }`
+   de PestanaClaude.module.css, que es más específica que una sola clase. */
+.sec .secBtn {
   width: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 0 5px;
   border-radius: inherit;
   font: inherit;
   letter-spacing: inherit;
@@ -257,7 +260,6 @@
 
 .chev {
   flex: none;
-  margin-left: -2px;
 }
 
 .chevPlegado {
