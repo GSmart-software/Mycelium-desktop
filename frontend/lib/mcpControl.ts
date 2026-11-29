@@ -145,24 +145,46 @@ export function registrarNavegadorMcp(fn: ((notaId: string) => void) | null): vo
 
 // ── La escucha ──────────────────────────────────────────────────────────────
 
-let escuchando: Promise<void> | null = null;
+let escuchando: Promise<() => void> | null = null;
+
+/**
+ * Si el canal de ESTA ventana está abierto: lo pone `abrirCanal` cuando Rust
+ * lo abrió y lo quita `cerrarCanal` antes de cerrarlo. Un pedido que llega con
+ * el canal cerrado no se atiende.
+ */
+let canalAbierto = false;
 
 /**
  * Instala, una vez por webview, el oyente de `mcp-pedido`. Escucha solo los
  * eventos dirigidos a ESTA ventana (Rust los emite con `emit_to` a su
  * etiqueta) y además comprueba el vault: con varias ventanas abiertas, cada
- * una atiende únicamente lo suyo (`FUN-L-16`).
+ * una atiende únicamente lo suyo (`FUN-L-16`). Se quita al cerrar el canal
+ * (`soltarEscucha`).
+ *
+ * Que el evento venga de Rust lo garantiza la capability de la ventana: las
+ * webviews pueden escuchar eventos pero no emitirlos (`capabilities/default.json`).
  */
-function asegurarEscucha(): Promise<void> {
+function asegurarEscucha(): Promise<() => void> {
   escuchando ??= (async () => {
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-    await getCurrentWebviewWindow().listen<Pedido>("mcp-pedido", (evento) => {
+    const ventana = getCurrentWebviewWindow();
+    const dejarPedidos = await ventana.listen<Pedido>("mcp-pedido", (evento) => {
       void contestar(evento.payload);
     });
     // Las sesiones conectadas (`FUN-L-31`): la lista entera cada vez que cambia.
-    await getCurrentWebviewWindow().listen<{ sesiones: unknown[] }>("mcp-sesiones", (evento) => {
-      useSesionesIaStore.getState().fijarConectadas(evento.payload?.sesiones ?? []);
-    });
+    const dejarSesiones = await ventana
+      .listen<{ sesiones: unknown[] }>("mcp-sesiones", (evento) => {
+        if (!controlVigente()) return;
+        useSesionesIaStore.getState().fijarConectadas(evento.payload?.sesiones ?? []);
+      })
+      .catch((e) => {
+        dejarPedidos();
+        throw e;
+      });
+    return () => {
+      dejarPedidos();
+      dejarSesiones();
+    };
   })().catch((e) => {
     escuchando = null;
     throw e;
@@ -170,7 +192,34 @@ function asegurarEscucha(): Promise<void> {
   return escuchando;
 }
 
+/** Quita los oyentes de `asegurarEscucha`, si estaban. */
+async function soltarEscucha(): Promise<void> {
+  const pendiente = escuchando;
+  escuchando = null;
+  if (pendiente === null) return;
+  try {
+    (await pendiente)();
+  } catch {
+    // Si no se llegó a instalar, no hay nada que quitar.
+  }
+}
+
+/**
+ * Si esta ventana puede atender al MCP ahora: el canal abierto y la decisión
+ * de esta máquina (`DEF-169`, `configLocalStore`) encendida para el vault
+ * abierto. Defensa en profundidad: Rust ya no le entrega pedidos a un canal
+ * cerrado, pero el oyente no confía solo en eso.
+ */
+function controlVigente(): boolean {
+  if (!canalAbierto) return false;
+  const local = useConfigLocalStore.getState();
+  const sesion = useVaultSessionStore.getState();
+  const propia = sesion.rutaActual ?? sesion.rutaAbriendo;
+  return local.config.controlIa && local.ruta !== null && propia !== null && mismaRuta(local.ruta, propia);
+}
+
 async function contestar(pedido: Pedido): Promise<void> {
+  if (!controlVigente()) return;
   const sesion = useVaultSessionStore.getState();
   const propia = sesion.rutaActual ?? sesion.rutaAbriendo;
   if (propia === null || !mismaRuta(pedido.vault, propia)) return;
@@ -932,6 +981,7 @@ async function abrirCanal(vault: string): Promise<void> {
   try {
     await asegurarEscucha();
     await invoke<string>("mcp_control_encender", { ruta: vault });
+    canalAbierto = true;
     actividad.fijarCanal(true);
     // Reencender corta las sesiones del canal anterior; las que sigan vivas se
     // vuelven a anunciar en segundos (`mcp-sesiones`). Se parte de lo que haya.
@@ -939,13 +989,18 @@ async function abrirCanal(vault: string): Promise<void> {
     sesiones.vaciar();
     sesiones.fijarConectadas(await invoke<unknown[]>("mcp_sesiones").catch(() => []));
   } catch (e) {
+    canalAbierto = false;
+    await soltarEscucha();
     actividad.fijarCanal(false, String((e as Error)?.message ?? e));
     throw e;
   }
 }
 
-/** Cierra el canal de esta ventana. */
+/** Cierra el canal de esta ventana y deja de escuchar sus pedidos. */
 async function cerrarCanal(): Promise<void> {
+  // Primero el oyente: si apagar falla en Rust, la ventana igual deja de atender.
+  canalAbierto = false;
+  await soltarEscucha();
   await invoke("mcp_control_apagar");
   useActividadIaStore.getState().fijarCanal(false);
   useSesionesIaStore.getState().vaciar();

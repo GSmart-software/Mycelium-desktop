@@ -1,13 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "enables the default permissions",
+  "description": "Las ventanas de un vault (la principal y las vault-*). Sin core:default: trae core:event:default, que deja a la webview emitir cualquier evento (plugin:event|emit/emit_to), y los eventos que la app usa como mensajes de Rust (mcp-pedido, open-files, captura-anotar, vault-cambios, terminal-*, panel-claude-*) no se podrían distinguir de uno emitido por otra ventana. La webview escucha; solo Rust emite.",
   "windows": [
     "main",
     "vault-*"
   ],
   "permissions": [
-    "core:default",
+    "core:app:default",
+    "core:path:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:default",
+    "core:webview:default",
+    "core:image:default",
+    "core:resources:default",
+    "core:menu:default",
     "core:window:allow-set-title",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
