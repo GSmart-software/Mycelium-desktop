@@ -1,15 +1,21 @@
 "use client";
 /**
  * El tablero de la sesión (`FUN-XL-06`, spec § 5): la memoria de trabajo de
- * corto plazo. Una línea fija, tres secciones en sus cajas (Decisiones,
+ * corto plazo. Una línea fija, «Por decidir» (lo que Claude deja para que el
+ * usuario decida, `PorDecidir.tsx`) y tres secciones en sus cajas (Decisiones,
  * Anotaciones, Fijados), lo nuevo marcado hasta que se ve, el campo del pie para
  * que el usuario escriba, Exportar a una nota y «Llevar al vault».
+ *
+ * Cada sección se pliega a su cabecera (con su chevrón; sigue mostrando su
+ * número y lo nuevo) y Mycelium lo recuerda para todas las sesiones
+ * (`claudeUiStore.seccionesPlegadas`). «Por decidir» con preguntas nuevas sin
+ * ver se muestra abierta aunque esté plegada: no se pierde una decisión.
  *
  * Plegado es una tira de 44px con un ícono por sección y su número de
  * novedades; en cajón (< 900px) lleva su ×. El estado vive en
  * `stores/tableroStore.ts`; el cascarón lo monta con `PropsTablero`.
  */
-import { FileOutput, Flag, Leaf, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
+import { ChevronDown, FileOutput, Flag, Leaf, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { abrirNota } from "@/lib/comandos/navegar";
@@ -20,11 +26,13 @@ import { tabIdDeArchivo } from "@/lib/otrosArchivos";
 import { rutaDeArrastreInterno } from "@/lib/consolaSoltar";
 import { useTableroDestino } from "@/lib/tableroSoltar";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
+import { useClaudeUi, type SeccionTablero } from "@/stores/claudeUiStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { estadoDeRuta, useTablero } from "@/stores/tableroStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import { horaCorta, useVistoAlVer } from "./comun";
 import LlevarAlVault, { type InicialLlevar } from "./LlevarAlVault";
+import { SeccionPorDecidir } from "./PorDecidir";
 import styles from "./Tablero.module.css";
 
 export type PropsTablero = {
@@ -47,6 +55,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
   const cargar = useTablero((s) => s.cargar);
   const vault = useTablero((s) => s.vault);
   const vista = usePanelClaude((s) => s.sesiones[sesion]);
+  const plegadas = useClaudeUi((s) => s.seccionesPlegadas);
   const [tipoNuevo, setTipoNuevo] = useState<"anotacion" | "decision">("anotacion");
   const [borrador, setBorrador] = useState("");
   const [exportando, setExportando] = useState(false);
@@ -59,12 +68,15 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
   const ano = useMemo(() => (tablero?.anotaciones ?? []).filter(vivo), [tablero]);
   const fij = useMemo(() => (tablero?.fijados ?? []).filter(vivo), [tablero]);
   const pro = useMemo(() => (tablero?.propuestas ?? []).filter(vivo), [tablero]);
+  const pd = useMemo(() => tablero?.porDecidir ?? [], [tablero]);
+  const pdAbiertas = pd.filter((p) => p.estado === "abierta").length;
+  const nPd = pd.filter((p) => !p.visto && p.estado !== "descartada").length;
   const nuevosDe = (xs: { visto: boolean }[]) => xs.filter((x) => !x.visto).length;
   const propuestasNuevas = nuevosDe(pro);
   const nDec = nuevosDe(dec);
   const nAno = nuevosDe(ano);
   const nFij = nuevosDe(fij);
-  const nuevos = nDec + nAno + nFij + propuestasNuevas;
+  const nuevos = nDec + nAno + nFij + propuestasNuevas + nPd;
 
   const enviar = () => {
     const t = borrador.trim();
@@ -110,6 +122,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
           </button>
         </div>
         <div className={styles.tira}>
+          {pd.length > 0 && boton(styles.tiraPd, MessageCircleQuestion, pdAbiertas, "Por decidir")}
           {boton(styles.tiraDec, Flag, nDec + propuestasNuevas, "Decisiones")}
           {boton(styles.tiraAno, Leaf, nAno, "Anotaciones")}
           {boton(styles.tiraFij, Pin, nFij, "Fijados")}
@@ -150,35 +163,59 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
         </span>
       </p>
       <div className={styles.cuerpo}>
-        <section className={cx(styles.sec, styles.secDec)} aria-labelledby={`tb-dec-${sesion}`}>
-          <h3 id={`tb-dec-${sesion}`}>
-            <Flag size={14} aria-hidden /> Decisiones <small>{dec.length}</small>
-          </h3>
-          {dec.length === 0 ? (
-            <p className={styles.vacio}>Lo que se decida en la sesión aparece aquí.</p>
-          ) : (
-            <ul className={styles.lista}>
-              {dec.map((d) => (
-                <ItemNota key={d.id} sesion={sesion} item={d} propuesta={pro.find((p) => p.sobre === d.id)} Icono={Flag} />
-              ))}
-            </ul>
+        {(() => {
+          // Con preguntas nuevas sin ver, «Por decidir» se muestra aunque esté plegada.
+          const plegada = plegadas.includes("por_decidir") && !pd.some((p) => p.estado === "abierta" && !p.visto);
+          return (
+            <SeccionPorDecidir
+              sesion={sesion}
+              items={pd}
+              plegada={plegada}
+              cabecera={(titulo, numero, nv) => (
+                <CabeceraSeccion id={`tb-pd-${sesion}`} seccion="por_decidir" plegada={plegada} numero={numero} nuevos={nv}>
+                  {titulo}
+                </CabeceraSeccion>
+              )}
+            />
+          );
+        })()}
+        <section className={cx(styles.sec, styles.secDec, plegadas.includes("decisiones") && styles.secPlegada)} aria-labelledby={`tb-dec-${sesion}`}>
+          <CabeceraSeccion id={`tb-dec-${sesion}`} seccion="decisiones" plegada={plegadas.includes("decisiones")} numero={dec.length} nuevos={nDec + propuestasNuevas}>
+            <Flag size={14} aria-hidden /> Decisiones
+          </CabeceraSeccion>
+          {!plegadas.includes("decisiones") && (
+            <div id={`tb-dec-${sesion}-cuerpo`} className={styles.secCuerpo}>
+              {dec.length === 0 ? (
+                <p className={styles.vacio}>Lo que se decida en la sesión aparece aquí.</p>
+              ) : (
+                <ul className={styles.lista}>
+                  {dec.map((d) => (
+                    <ItemNota key={d.id} sesion={sesion} item={d} propuesta={pro.find((p) => p.sobre === d.id)} Icono={Flag} />
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </section>
-        <section className={cx(styles.sec, styles.secAno)} aria-labelledby={`tb-ano-${sesion}`}>
-          <h3 id={`tb-ano-${sesion}`}>
-            <Leaf size={14} aria-hidden /> Anotaciones <small>{ano.length}</small>
-          </h3>
-          {ano.length === 0 ? (
-            <p className={styles.vacio}>Lo que haya que saber después aparece aquí.</p>
-          ) : (
-            <ul className={styles.lista}>
-              {ano.map((a) => (
-                <ItemNota key={a.id} sesion={sesion} item={a} propuesta={pro.find((p) => p.sobre === a.id)} Icono={Leaf} />
-              ))}
-            </ul>
+        <section className={cx(styles.sec, styles.secAno, plegadas.includes("anotaciones") && styles.secPlegada)} aria-labelledby={`tb-ano-${sesion}`}>
+          <CabeceraSeccion id={`tb-ano-${sesion}`} seccion="anotaciones" plegada={plegadas.includes("anotaciones")} numero={ano.length} nuevos={nAno}>
+            <Leaf size={14} aria-hidden /> Anotaciones
+          </CabeceraSeccion>
+          {!plegadas.includes("anotaciones") && (
+            <div id={`tb-ano-${sesion}-cuerpo`} className={styles.secCuerpo}>
+              {ano.length === 0 ? (
+                <p className={styles.vacio}>Lo que haya que saber después aparece aquí.</p>
+              ) : (
+                <ul className={styles.lista}>
+                  {ano.map((a) => (
+                    <ItemNota key={a.id} sesion={sesion} item={a} propuesta={pro.find((p) => p.sobre === a.id)} Icono={Leaf} />
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </section>
-        <SeccionFijados sesion={sesion} fijados={fij} />
+        <SeccionFijados sesion={sesion} fijados={fij} plegada={plegadas.includes("fijados")} nuevos={nFij} />
       </div>
       <form
         className={styles.escribir}
@@ -199,6 +236,47 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
         />
       </form>
     </aside>
+  );
+}
+
+// ── La cabecera de una sección: se pliega y despliega ───────────────────────
+
+/**
+ * La cabecera de una caja del tablero: un botón con su chevrón que pliega o
+ * despliega la sección (Enter y Espacio, como todo botón). Plegada, sigue
+ * mostrando su ícono, su número y cuántos nuevos tiene.
+ */
+function CabeceraSeccion({
+  id,
+  seccion,
+  plegada,
+  numero,
+  nuevos,
+  children,
+}: {
+  id: string;
+  seccion: SeccionTablero;
+  plegada: boolean;
+  numero: number;
+  nuevos: number;
+  children: ReactNode;
+}) {
+  return (
+    <h3 id={id}>
+      <button
+        type="button"
+        className={styles.secBtn}
+        aria-expanded={!plegada}
+        aria-controls={plegada ? undefined : `${id}-cuerpo`}
+        title={plegada ? "Desplegar la sección" : "Plegar la sección"}
+        onClick={() => useClaudeUi.getState().alternarSeccion(seccion)}
+      >
+        <ChevronDown size={13} aria-hidden className={cx(styles.chev, plegada && styles.chevPlegado)} />
+        {children}
+        {plegada && nuevos > 0 && <span className={styles.nvSec}>{nuevos === 1 ? "1 nuevo" : `${nuevos} nuevos`}</span>}
+        <small>{numero}</small>
+      </button>
+    </h3>
   );
 }
 
@@ -248,6 +326,7 @@ function ItemNota({
       <Icono aria-hidden />
       <div className={styles.tx}>
         <span>{item.texto}</span>
+        {item.tipo === "decision" && item.pregunta && <span className={styles.porque}>Sobre «{item.pregunta}»</span>}
         {item.tipo === "decision" && item.porque && <span className={styles.porque}>Porque {item.porque}</span>}
         <Autor autor={item.autor} creado={item.creado} nuevo={nuevo} />
         {item.enVault ? (
@@ -307,7 +386,7 @@ function ItemNota({
 
 // ── Fijados ──────────────────────────────────────────────────────────────────
 
-function SeccionFijados({ sesion, fijados }: { sesion: IdSesion; fijados: Fijado[] }) {
+function SeccionFijados({ sesion, fijados, plegada, nuevos }: { sesion: IdSesion; fijados: Fijado[]; plegada: boolean; nuevos: number }) {
   const notas = fijados.filter((f) => f.tipo === "fijado_nota");
   const mensajes = fijados.filter((f) => f.tipo === "fijado_mensaje");
   const destinoArbol = useTableroDestino((s) => s.sesion === sesion);
@@ -316,7 +395,7 @@ function SeccionFijados({ sesion, fijados }: { sesion: IdSesion; fijados: Fijado
 
   return (
     <section
-      className={cx(styles.sec, styles.secFij, activo && styles.soltar)}
+      className={cx(styles.sec, styles.secFij, activo && styles.soltar, plegada && !activo && styles.secPlegada)}
       aria-labelledby={`tb-fij-${sesion}`}
       data-tablero-soltar={sesion}
       onDragOver={(e) => {
@@ -336,31 +415,37 @@ function SeccionFijados({ sesion, fijados }: { sesion: IdSesion; fijados: Fijado
         useTablero.getState().fijarNota(sesion, ruta);
       }}
     >
-      <h3 id={`tb-fij-${sesion}`}>
-        <Pin size={14} aria-hidden /> Fijados <small>{fijados.length}</small>
-      </h3>
-      <p className={styles.exp}>Tú fijas y desfijas todo. Claude solo agrega lo que recomienda mirar y quita lo suyo.</p>
-      {activo && <p className={styles.soltarAviso}>Suelta para fijar</p>}
-      {fijados.length === 0 && !activo && <p className={styles.vacio}>Arrastra una nota aquí, o fíjala desde el explorador o la conversación.</p>}
-      {notas.length > 0 && (
-        <>
-          <p className={styles.sub}>Notas y archivos</p>
-          <ul className={styles.lista}>
-            {notas.map((f) => (
-              <ItemFijado key={f.id} sesion={sesion} f={f} />
-            ))}
-          </ul>
-        </>
-      )}
-      {mensajes.length > 0 && (
-        <>
-          <p className={styles.sub}>Mensajes</p>
-          <ul className={styles.lista}>
-            {mensajes.map((f) => (
-              <ItemFijado key={f.id} sesion={sesion} f={f} />
-            ))}
-          </ul>
-        </>
+      <CabeceraSeccion id={`tb-fij-${sesion}`} seccion="fijados" plegada={plegada} numero={fijados.length} nuevos={nuevos}>
+        <Pin size={14} aria-hidden /> Fijados
+      </CabeceraSeccion>
+      {plegada ? (
+        activo && <p className={styles.soltarAviso}>Suelta para fijar</p>
+      ) : (
+        <div id={`tb-fij-${sesion}-cuerpo`} className={styles.secCuerpo}>
+          <p className={styles.exp}>Tú fijas y desfijas todo. Claude solo agrega lo que recomienda mirar y quita lo suyo.</p>
+          {activo && <p className={styles.soltarAviso}>Suelta para fijar</p>}
+          {fijados.length === 0 && !activo && <p className={styles.vacio}>Arrastra una nota aquí, o fíjala desde el explorador o la conversación.</p>}
+          {notas.length > 0 && (
+            <>
+              <p className={styles.sub}>Notas y archivos</p>
+              <ul className={styles.lista}>
+                {notas.map((f) => (
+                  <ItemFijado key={f.id} sesion={sesion} f={f} />
+                ))}
+              </ul>
+            </>
+          )}
+          {mensajes.length > 0 && (
+            <>
+              <p className={styles.sub}>Mensajes</p>
+              <ul className={styles.lista}>
+                {mensajes.map((f) => (
+                  <ItemFijado key={f.id} sesion={sesion} f={f} />
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
       )}
     </section>
   );

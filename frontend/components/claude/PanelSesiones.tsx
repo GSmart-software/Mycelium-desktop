@@ -42,7 +42,9 @@ import type { VistaAgente, VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { useConfirmarStore } from "@/stores/confirmarStore";
+import { porDecidirAbiertas } from "@/lib/ia/sesion/tableroLogica";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { useTablero } from "@/stores/tableroStore";
 import { useTabsStore } from "@/stores/tabsStore";
 import styles from "./PanelSesiones.module.css";
 import { useMinuto } from "./useMinuto";
@@ -127,6 +129,16 @@ export function PanelSesiones({
   const divisor = useClaudeUi((s) => s.divisor);
   const mitades = useClaudeUi((s) => s.mitades);
   const vistas = usePanelClaude((s) => s.sesiones);
+  // «2 por decidir» en la línea de estado: de los tableros cargados en esta ventana.
+  const tableros = useTablero((s) => s.tableros);
+  const porDecidir = useMemo(() => {
+    const n: Record<IdSesion, number> = {};
+    for (const [id, t] of Object.entries(tableros)) {
+      const k = porDecidirAbiertas(t).length;
+      if (k) n[id] = k;
+    }
+    return n;
+  }, [tableros]);
   const vista = vistas[sesion];
   // Las pestañas, para «en otra pestaña»: basta con saber qué ids hay.
   const root = useTabsStore((s) => s.root);
@@ -394,6 +406,7 @@ export function PanelSesiones({
         )}
         <small data-tono={f.tono}>
           {f.linea}
+          {porDecidir[f.id] ? <span className={styles.porDecidir}> · {porDecidir[f.id]} por decidir</span> : null}
           {f.dondeMas === "pestana" ? " · en otra pestaña" : f.dondeMas === "ventana" ? " · en otra ventana" : ""}
         </small>
       </button>

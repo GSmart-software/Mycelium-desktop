@@ -1,6 +1,7 @@
 /**
  * `mycelium_tablero` del MCP de control (`FUN-XL-06`, spec § 5): la IA anota,
- * decide, fija «para mirar», deja pendientes, propone llevar algo al vault y lee
+ * decide, fija «para mirar», deja pendientes, propone llevar algo al vault, deja
+ * decisiones para el usuario («Por decidir») y lee
  * el tablero de **su** sesión del panel de Claude. El servidor manda
  * `{ op: "tablero", args: { sesion, accion, ... } }`; `sesion` es el id de la
  * sesión del panel (la variable `MYCELIUM_PANEL_SESION` que hereda el MCP).
@@ -27,7 +28,16 @@ export async function tablero(args: Record<string, unknown>): Promise<Atendido> 
     );
   }
   const accion = accionDeArgs(args);
-  const titulo = usePanelClaude.getState().sesiones[sesion]?.titulo;
+  const vista = usePanelClaude.getState().sesiones[sesion];
+  const titulo = vista?.titulo;
+  // «Por decidir»: el globo donde la planteó es el último de Claude en este turno
+  // (la pregunta suele estar escrita justo antes de la llamada). La IA no lo manda.
+  if (accion.accion === "preguntar") {
+    delete accion.mensaje;
+    const turno = vista?.turnoActual;
+    const globo = turno ? vista.elementos.findLast((e) => e.tipo === "ia" && e.turno === turno && !e.agente) : undefined;
+    if (globo) accion.mensaje = globo.id;
+  }
   const resultado = await useTablero.getState().aplicarIa(sesion, accion, titulo);
   return { resultado, sinRegistro: true };
 }

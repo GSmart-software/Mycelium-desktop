@@ -7,6 +7,7 @@ import {
   aplicarIa as aplicarIaL,
   completarPendiente,
   descartar as descartarL,
+  descartarPorDecidir as descartarPorDecidirL,
   desfijarNota,
   fijadoDe,
   fijarMensaje as fijarMensajeL,
@@ -16,6 +17,9 @@ import {
   marcarVisto as marcarVistoL,
   mensajeFijado,
   normalizarRuta,
+  porDecidirAbiertas,
+  porDecidirDe,
+  responderPorDecidir as responderPorDecidirL,
   seguirRuta,
   tableroVacio,
   type Contexto,
@@ -77,6 +81,16 @@ type Estado = {
   marcarPendienteVisto: (id: string) => void;
   /** Cuántos pendientes abiertos hay. */
   abiertos: () => number;
+  /** Cuántas decisiones de «Por decidir» esperan al usuario en una sesión. */
+  porDecidir: (sesion: IdSesion) => number;
+  /**
+   * El usuario responde una de «Por decidir»: queda respondida y como Decisión
+   * suya. Devuelve el mensaje para Claude (lo manda quien llama, por el
+   * compositor). Lanza `ErrorTablero` si ya estaba cerrada.
+   */
+  responderPorDecidir: (sesion: IdSesion, id: string, respuesta: string) => string;
+  /** El usuario descarta una de «Por decidir». */
+  descartarPorDecidir: (sesion: IdSesion, id: string) => void;
   /** Una acción de la IA (`mycelium_tablero`). Lanza `ErrorTablero`. */
   aplicarIa: (sesion: IdSesion, accion: AccionTablero, tituloSesion?: string) => Promise<unknown>;
 };
@@ -176,8 +190,11 @@ export const useTablero = create<Estado>()((set, get) => {
     nuevos: (sesion) => {
       const t = get().tableros[sesion];
       if (!t) return 0;
-      return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados].filter((x) => !x.visto && x.descartado === undefined).length;
+      return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t)].filter(
+        (x) => !x.visto && x.descartado === undefined,
+      ).length;
     },
+    porDecidir: (sesion) => porDecidirAbiertas(get().tableros[sesion]).length,
 
     cargar: (sesion) => {
       if (cargados.has(sesion) || !idSesionValido(sesion)) return Promise.resolve();
@@ -200,6 +217,7 @@ export const useTablero = create<Estado>()((set, get) => {
                 anotaciones: unir(base.anotaciones, memoria.anotaciones),
                 propuestas: unir(base.propuestas, memoria.propuestas),
                 fijados: unir(base.fijados, memoria.fijados),
+                porDecidir: unir(porDecidirDe(base), porDecidirDe(memoria)),
               }
             : base;
           set((s) => ({ tableros: { ...s.tableros, [sesion]: unido } }));
@@ -248,6 +266,17 @@ export const useTablero = create<Estado>()((set, get) => {
     marcarPendienteVisto: (id) =>
       conPendientes((lista) => (lista.some((p) => p.id === id && !p.visto) ? lista.map((p) => (p.id === id ? { ...p, visto: true } : p)) : lista)),
     abiertos: () => get().pendientes.filter((p) => !p.hecho && p.descartado === undefined).length,
+
+    responderPorDecidir: (sesion, id, respuesta) => {
+      let mensaje = "";
+      conTablero(sesion, (t) => {
+        const r = responderPorDecidirL(t, id, respuesta, ctx());
+        mensaje = r.mensaje;
+        return r.tablero;
+      });
+      return mensaje;
+    },
+    descartarPorDecidir: (sesion, id) => conTablero(sesion, (t) => descartarPorDecidirL(t, id, Date.now())),
 
     aplicarIa: async (sesion, accion, tituloSesion) => {
       await get().cargar(sesion);

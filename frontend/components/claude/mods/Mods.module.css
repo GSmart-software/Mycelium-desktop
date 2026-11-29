@@ -496,3 +496,10 @@
   outline: 2px solid var(--mic-focus);
   outline-offset: 1px;
 }
+
+/* «Por decidir» en el botón Tablero del selector. */
+.cuentaDecidir {
+  margin-left: 4px;
+  color: var(--mic-claude-aviso-texto);
+  background: color-mix(in srgb, var(--mic-callout-warning-border) 14%, transparent);
+}

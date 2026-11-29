@@ -205,7 +205,10 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   `proponer`) para la memoria de trabajo de la sesión del panel. Cuándo anotar
  *   sin abusar, que es de corto plazo y lo durable va al vault, y que la IA no
  *   escribe sola en el vault desde el tablero (propone), en la sección «El
- *   tablero de la sesión» de `mycelium-operar`.
+ *   tablero de la sesión» de `mycelium-operar`. Y «Por decidir»: `preguntar`
+ *   deja una decisión que el usuario tiene que tomar y que no pausa la sesión,
+ *   y `resolver` la cierra si se resolvió por otro lado (la IA no responde por
+ *   el usuario), con cuándo usarlo y cuándo no.
  *   **Minor**: la IA gana una herramienta nueva.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin

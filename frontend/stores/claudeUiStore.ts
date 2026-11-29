@@ -44,6 +44,8 @@ type Estado = {
   franjaModsPlegada: boolean;
   /** Qué muestra el panel derecho: el tablero o los paneles de los mods. */
   vistaDerecha: "tablero" | "mods";
+  /** Las secciones del tablero plegadas a su cabecera (las mismas en todas las sesiones). */
+  seccionesPlegadas: SeccionTablero[];
 
   // ── De esta corrida ──
   /** `null`: todavía no se preguntó. `"error"`: el comando falló. */
@@ -67,6 +69,8 @@ type Estado = {
   setUltimaPestana: (tabId: string | null) => void;
   setFranjaModsPlegada: (v: boolean) => void;
   setVistaDerecha: (v: "tablero" | "mods") => void;
+  /** Pliega o despliega una sección del tablero. */
+  alternarSeccion: (s: SeccionTablero) => void;
   setDeteccion: (d: Deteccion | null | "error") => void;
   setResumenes: (r: ResumenSesion[]) => void;
   marcarDesprendida: (sesion: IdSesion, label: string | null) => void;
@@ -74,6 +78,9 @@ type Estado = {
   setPrimerMensaje: (sesion: IdSesion, m: PrimerMensaje | null) => void;
   marcarDemo: (sesion: IdSesion) => void;
 };
+
+/** Las secciones del tablero que se pliegan. */
+export type SeccionTablero = "por_decidir" | "decisiones" | "anotaciones" | "fijados";
 
 const acotar = (pct: number) => Math.min(80, Math.max(20, Math.round(pct)));
 
@@ -95,6 +102,7 @@ export const useClaudeUi = create<Estado>()(
       ultimaPestana: null,
       franjaModsPlegada: false,
       vistaDerecha: "tablero",
+      seccionesPlegadas: [],
       deteccion: null,
       resumenes: [],
       desprendidas: {},
@@ -111,6 +119,10 @@ export const useClaudeUi = create<Estado>()(
       setUltimaPestana: (ultimaPestana) => set({ ultimaPestana }),
       setFranjaModsPlegada: (franjaModsPlegada) => set({ franjaModsPlegada }),
       setVistaDerecha: (vistaDerecha) => set({ vistaDerecha }),
+      alternarSeccion: (sec) =>
+        set((s) => ({
+          seccionesPlegadas: s.seccionesPlegadas.includes(sec) ? s.seccionesPlegadas.filter((x) => x !== sec) : [...s.seccionesPlegadas, sec],
+        })),
       setDeteccion: (deteccion) => set({ deteccion }),
       setResumenes: (resumenes) => set({ resumenes }),
       marcarDesprendida: (sesion, label) =>
@@ -138,6 +150,7 @@ export const useClaudeUi = create<Estado>()(
         ultimaPestana: s.ultimaPestana,
         franjaModsPlegada: s.franjaModsPlegada,
         vistaDerecha: s.vistaDerecha,
+        seccionesPlegadas: s.seccionesPlegadas,
       }),
     },
   ),
