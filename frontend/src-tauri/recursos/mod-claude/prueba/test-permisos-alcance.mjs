@@ -126,7 +126,8 @@ async function arrancarAdaptador(archivos = {}) {
   let ordenes = [];
   const env = { MYCELIUM_PANEL_URL: "http://x", MYCELIUM_PANEL_TOKEN: "t", MYCELIUM_PANEL_SESION: "s1", MYCELIUM_PANEL_VAULT: VAULT, MYCELIUM_PANEL_ATAJOS: "{}" };
   const $ = {
-    env: { get: async (k) => env[k] },
+    // El adaptador borra el token de arranque del entorno tras canjearlo (`/canje`).
+    env: { get: async (k) => env[k], set: async (k, v) => { if (v === undefined) delete env[k]; else env[k] = v; } },
     fs: {
       read: async (r) => {
         if (r in archivos) return archivos[r];
@@ -149,6 +150,7 @@ async function arrancarAdaptador(archivos = {}) {
     http: {
       fetch: async (url, o = {}) => {
         if (o.method === "POST") {
+          if (url.endsWith("/canje")) return { ok: true, status: 200, text: JSON.stringify({ token: "a".repeat(64) }) };
           if (url.endsWith("/eventos")) eventos.push(...JSON.parse(o.body));
           return { ok: true, status: 204, text: "" };
         }
