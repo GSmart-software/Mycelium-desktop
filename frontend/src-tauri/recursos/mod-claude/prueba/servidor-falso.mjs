@@ -151,9 +151,14 @@ const servidor = createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && url.pathname === "/ordenes") {
-      let espera = Number(url.searchParams.get("espera") ?? 0);
-      if (!(espera > 0)) espera = 0;
-      if (espera > ESPERA_MAX_MS) espera = ESPERA_MAX_MS;
+      const pedida = Number(url.searchParams.get("espera") ?? 0);
+      // Fuera de [0, ESPERA_MAX_MS] (o no numérica) se rechaza: el adaptador nunca
+      // pide más que el tope, así que un valor así es un error del cliente.
+      if (!(pedida >= 0 && pedida <= ESPERA_MAX_MS)) {
+        res.writeHead(400).end();
+        return;
+      }
+      const espera = pedida;
       const entregar = () => {
         const lote = ordenes.splice(0);
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(lote));
