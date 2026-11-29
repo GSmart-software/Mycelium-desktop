@@ -10,6 +10,7 @@ import { markMissingWikilinks } from "@/lib/editor/wikilink";
 import { resolverReferencia } from "@/lib/wikilinks";
 import { atenderClicEnEnlace, dondeAbrirClic, type DondeAbrir } from "@/lib/enlacesExternos";
 import { esNotaDelVault, esRutaDelVault, tituloDeRuta } from "@/lib/ia/sesion/formato";
+import { tabIdDeArchivo } from "@/lib/otrosArchivos";
 import { allLeaves, useTabsStore } from "@/stores/tabsStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import s from "./Conversacion.module.css";
@@ -37,16 +38,28 @@ export function notaDeReferencia(ref: { ruta?: string; titulo?: string }): strin
 }
 
 /**
+ * La pestaña de visor (`archivo:<ruta>`, `FUN-L-11`) de un archivo del vault que
+ * no es nota —una imagen, un PDF—, si la ruta es uno de ellos.
+ */
+export function archivoDeReferencia(ref: { ruta?: string }): string | null {
+  if (!ref.ruta || /\.md$/i.test(ref.ruta)) return null;
+  const r = ref.ruta.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  const otro = useVaultStore.getState().otros.find((o) => o.ruta.toLowerCase() === r);
+  return otro ? tabIdDeArchivo(otro.ruta) : null;
+}
+
+/**
  * Abre una nota del vault desde la conversación sin tapar la conversación:
  * - clic: en **otro** panel si lo hay; si no, en una pestaña nueva de este;
  * - Ctrl+clic: **al lado**, en una división (spec § 4.2);
  * - clic medio: en segundo plano.
+ * Un archivo que no es nota (una imagen, un PDF) se abre igual, en el visor.
  */
 export function useAbrirNota(sesion: string, paneId?: string) {
   const router = useRouter();
   return useCallback(
     (ref: { ruta?: string; titulo?: string }, donde: DondeAbrir) => {
-      const id = notaDeReferencia(ref);
+      const id = archivoDeReferencia(ref) ?? notaDeReferencia(ref);
       if (!id) return;
       const tabs = useTabsStore.getState();
       const propio = paneId ?? paneDeSesion(sesion) ?? tabs.activePaneId;

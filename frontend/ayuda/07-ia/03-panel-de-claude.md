@@ -76,10 +76,17 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   contexto de la sesión, igual que en la consola. Funciona con la sesión quieta (si Claude está
   trabajando, te lo dice y el texto vuelve al campo), corre **una sola línea** y no lleva notas
   adjuntas: con adjuntos, el texto se envía como un mensaje.
+- **Vistas previas**: cuando Claude crea, edita o lee una imagen o un PDF del vault, o lo menciona
+  en su respuesta (con su ruta, `![[imagen.png]]` o un enlace), debajo del paso o del globo aparece
+  una miniatura con el nombre del archivo. Un clic la abre en el visor, como desde el explorador;
+  **Ctrl+clic**, al lado; el clic medio, en segundo plano. Del PDF se ve una tarjeta con el número
+  de páginas cuando se puede saber. Solo se muestran archivos que existen dentro del vault, y se
+  cargan al llegar a ellos. Para apagarlas: **⋯ → Ocultar las vistas previas** (vale para todas
+  las sesiones).
 
 Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
 modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
-una nota, copiar su id y terminarla.
+una nota, copiar su id, mostrar u ocultar las vistas previas y terminarla.
 
 ## El tablero
 

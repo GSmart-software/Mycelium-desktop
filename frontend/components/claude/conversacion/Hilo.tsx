@@ -13,6 +13,7 @@ import type { Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
 import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
+import { PreviasDeTexto } from "./VistasPrevias";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
 import { enBloques, claveDe, turnoIgual, type Bloque } from "./bloques";
 import s from "./Conversacion.module.css";
@@ -96,7 +97,9 @@ export function Hilo({
     if (objetivo.closest("input, textarea, pre, .mic-preview")) return;
     const items = [...(ref.current?.querySelectorAll<HTMLElement>("[data-nav]") ?? [])];
     if (!items.length) return;
-    const i = items.findIndex((x) => x === objetivo || x.contains(objetivo));
+    // El propio elemento antes que el que lo contiene: una miniatura dentro de un globo es su propia parada.
+    let i = items.indexOf(objetivo);
+    if (i < 0) i = items.findIndex((x) => x.contains(objetivo));
     let j = i;
     if (e.key === "ArrowDown") j = i < 0 ? 0 : Math.min(items.length - 1, i + 1);
     if (e.key === "ArrowUp") j = i < 0 ? items.length - 1 : Math.max(0, i - 1);
@@ -200,6 +203,7 @@ const Turno = memo(function Turno({
               }}
             >
               <Markdown texto={el.texto} abrir={acciones.abrir} escribiendo={!el.completo} />
+              {el.completo && <PreviasDeTexto texto={el.texto} version={el.ts} abrir={acciones.abrir} quien={quien} />}
               {!sub && el.completo && <FijarMensaje sesion={vista.id} mensaje={el.id} texto={el.texto} />}
             </div>
           );

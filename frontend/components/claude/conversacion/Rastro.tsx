@@ -30,6 +30,7 @@ import { nodoDePaso } from "@/lib/ia/sesion/reductor";
 import { useSyncStore } from "@/stores/syncStore";
 import { Objeto, SIN_GUARDAR, type AbrirNota } from "./util";
 import { FijarNota } from "./Fijar";
+import { PreviasDePasos } from "./VistasPrevias";
 import s from "./Conversacion.module.css";
 
 const ICONO = {
@@ -128,6 +129,7 @@ function GrupoLecturas({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
         <span className={s.obj}>{objeto}</span>
         {ms > 0 && <span className={`${s.meta} ${s.dur}`}>{duracion(ms)}</span>}
       </button>
+      <PreviasDePasos pasos={pasos} abrir={ctx.abrir} />
       {abierto && (
         <div className={s.det}>
           {pasos.map((p) => (
@@ -286,6 +288,7 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
       )}
       {fijable(p) && <FijarNota sesion={ctx.vista.id} ruta={p.objeto!} />}
       {extra}
+      <PreviasDePasos pasos={pasos} abrir={abrir} />
       {abierto && detalle && <div className={s.det}>{detalle}</div>}
     </div>
   );
