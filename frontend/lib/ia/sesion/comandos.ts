@@ -53,13 +53,11 @@ export const panelClaude = {
     invoke<EventoSesion[]>("claude_agente", { vault, sesion, agente }),
   /** El id del PTY oculto, para «Ver la terminal cruda» (se abre como una consola). */
   terminalCruda: (sesion: IdSesion) => invoke<string>("claude_terminal_cruda", { sesion }),
-  /** Escribe texto crudo en el PTY (para responder lo que espera en la terminal). */
-  escribirCrudo: (sesion: IdSesion, datos: string) => invoke<void>("claude_escribir_crudo", { sesion, datos }),
   renombrar: (sesion: IdSesion, titulo: string) => invoke<void>("claude_renombrar", { sesion, titulo }),
   /**
    * «Desprender»: la ventana que llama pasa a recibir los eventos de la sesión.
-   * Lo puede hacer la ventana del vault (para traerla de vuelta) o una ventana
-   * sin vault propio (la desprendida). Si esa se cierra, vuelven a la del vault.
+   * Lo puede hacer la ventana del vault (para traerla de vuelta) o la ventana
+   * propia de esa sesión, abierta desde ella. Si esa se cierra, vuelven a la del vault.
    */
   adoptar: (sesion: IdSesion) => invoke<void>("claude_sesion_adoptar", { sesion }),
 };

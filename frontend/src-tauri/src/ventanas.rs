@@ -121,14 +121,20 @@ pub struct Satelite {
 pub struct SatelitesState(pub Mutex<HashMap<String, Satelite>>);
 
 fn vault_de_satelite<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<String> {
-    let estado = ventana.try_state::<SatelitesState>()?;
-    let mapa = estado.0.lock().ok()?;
-    mapa.get(ventana.label()).map(|s| s.vault.clone())
+    satelite_de(ventana).map(|s| s.vault)
 }
 
-/// Prefijo de la etiqueta de una ventana desprendida. Empieza por `vault-` para
-/// heredar la capability de las ventanas de vault.
-pub const PREFIJO_DESPRENDIDA: &str = "vault-claude-";
+/// El [`Satelite`] de `ventana`, si es una pestaña de Claude desprendida.
+pub fn satelite_de<R: tauri::Runtime>(ventana: &tauri::Window<R>) -> Option<Satelite> {
+    let estado = ventana.try_state::<SatelitesState>()?;
+    let mapa = estado.0.lock().ok()?;
+    mapa.get(ventana.label()).cloned()
+}
+
+/// Prefijo de la etiqueta de una ventana desprendida. **No** empieza por
+/// `vault-`: tiene su propia capability (`capabilities/claude-ventana.json`),
+/// con solo lo que usa la página `/claude` (sin SQL ni diálogos).
+pub const PREFIJO_DESPRENDIDA: &str = "claude-ventana-";
 
 /// Evento que recibe la ventana de origen cuando la desprendida se cierra
 /// (con «Volver a Mycelium» o con la ×): `{ sesion }`. La pestaña vuelve a ella.
@@ -137,9 +143,9 @@ pub const EVENTO_DESPRENDIDA_CERRADA: &str = "panel-claude-desprendida-cerrada";
 /// Lleva una pestaña de Claude a una ventana propia del sistema (`FUN-XL-06`).
 /// Si la sesión ya tiene la suya, la trae al frente. Devuelve la etiqueta.
 ///
-/// La etiqueta empieza por `vault-` para heredar la capability de las ventanas
-/// de vault (eventos, ventana, diálogos), igual que `abrir_vault_en_ventana`; y
-/// es `async` por el mismo motivo que esa (`DEF-073`).
+/// Solo la ventana dueña de la sesión puede desprenderla
+/// (`panel_claude::puede_desprender`). Es `async` por el mismo motivo que
+/// `abrir_vault_en_ventana` (`DEF-073`).
 #[tauri::command]
 pub async fn claude_desprender(
     app: AppHandle,
@@ -147,9 +153,7 @@ pub async fn claude_desprender(
     sesion: String,
     titulo: String,
 ) -> Result<String, String> {
-    if sesion.is_empty() || !sesion.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("Id de sesión inválido.".to_string());
-    }
+    crate::panel_claude::puede_desprender(&app.state::<crate::panel_claude::PanelState>(), ventana.label(), &sesion)?;
     let existente = {
         let estado = app.state::<SatelitesState>();
         let mapa = estado.0.lock().map_err(|_| "Registro de ventanas no disponible".to_string())?;

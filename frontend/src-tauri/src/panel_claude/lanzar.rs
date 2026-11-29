@@ -3,8 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 use super::proyectos::{dir_claude, home};
 
 /// Busca un ejecutable en el PATH, probando las extensiones dadas.
@@ -180,9 +178,22 @@ pub fn sesion_iniciada() -> Option<bool> {
         home()?.join(".claude.json")
     };
     let Ok(texto) = std::fs::read_to_string(&config) else { return Some(false) };
-    let Ok(v) = serde_json::from_str::<Value>(&texto) else { return None };
-    let hay = |k: &str| v.get(k).is_some_and(|x| !x.is_null());
-    Some(hay("oauthAccount") || hay("primaryApiKey"))
+    credenciales_en_config(&texto)
+}
+
+/// Si `~/.claude.json` tiene una cuenta o una clave de API, sin quedarse con
+/// sus valores: se leen como [`IgnoredAny`](serde::de::IgnoredAny), que solo
+/// dice si estaban (y no eran `null`). `None` si el archivo no es JSON.
+fn credenciales_en_config(texto: &str) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Presencia {
+        #[serde(rename = "oauthAccount", default)]
+        cuenta: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "primaryApiKey", default)]
+        clave: Option<serde::de::IgnoredAny>,
+    }
+    let p: Presencia = serde_json::from_str(texto).ok()?;
+    Some(p.cuenta.is_some() || p.clave.is_some())
 }
 
 #[cfg(test)]
@@ -206,6 +217,15 @@ mod tests {
         );
         let a = argumentos("x", true, Path::new("/m"), None);
         assert_eq!(a, ["--resume", "x", "--plugin-dir", "/m"]);
+    }
+
+    #[test]
+    fn credenciales_sin_leer_sus_valores() {
+        assert_eq!(credenciales_en_config(r#"{"primaryApiKey":"sk-x","otra":1}"#), Some(true));
+        assert_eq!(credenciales_en_config(r#"{"oauthAccount":{"emailAddress":"a@b"}}"#), Some(true));
+        assert_eq!(credenciales_en_config(r#"{"oauthAccount":null,"primaryApiKey":null}"#), Some(false));
+        assert_eq!(credenciales_en_config(r#"{"numStartups":3}"#), Some(false));
+        assert_eq!(credenciales_en_config("no es json"), None);
     }
 
     #[test]

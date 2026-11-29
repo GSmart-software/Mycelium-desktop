@@ -241,7 +241,6 @@ pub fn run() {
             panel_claude::claude_registro,
             panel_claude::claude_agente,
             panel_claude::claude_terminal_cruda,
-            panel_claude::claude_escribir_crudo,
             panel_claude::claude_renombrar,
             archivos::exportar_a_carpeta,
             archivos::conflictos_de_copia,

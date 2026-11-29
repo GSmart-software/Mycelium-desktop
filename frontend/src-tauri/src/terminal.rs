@@ -393,10 +393,9 @@ pub fn terminal_redimensionar(
 /// La terminal cruda de una sesión del panel de Claude solo se **suelta**:
 /// Claude sigue corriendo, y termina con `claude_sesion_terminar`.
 #[tauri::command]
-pub fn terminal_cerrar(app: tauri::AppHandle, state: tauri::State<TerminalesState>, id: String) -> Result<(), String> {
+pub fn terminal_cerrar(ventana: tauri::Window, state: tauri::State<TerminalesState>, id: String) -> Result<(), String> {
     if let Some(sesion) = crate::panel_claude::sesion_de_terminal(&id) {
-        crate::panel_claude::terminal_soltar(&app, sesion);
-        return Ok(());
+        return crate::panel_claude::terminal_soltar(ventana.app_handle(), ventana.label(), sesion);
     }
     let mut sesiones = state.0.lock().map_err(|_| "Estado de terminales no disponible")?;
     if let Some(mut sesion) = sesiones.remove(&id) {
