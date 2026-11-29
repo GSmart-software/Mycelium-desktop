@@ -177,14 +177,20 @@ export async function borrarAPapelera(vault: string, rutaRel: string): Promise<s
   return invoke<string>("borrar_a_papelera", { vaultRuta: vault, rutaRel });
 }
 
-/** Restaura de la papelera a `destinoRel`. */
+/**
+ * Restaura de la papelera a `destinoRel` y devuelve la ruta donde **quedó**: si
+ * en el disco ya hay algo ahí (una nota recreada por otro programa, la homónima
+ * de la raíz), Rust no lo pisa y restaura con el primer nombre libre
+ * (`nota 1.md`).
+ */
 export async function restaurarDePapelera(
   vault: string,
   rutaPapeleraRel: string,
   destinoRel: string,
-): Promise<void> {
+): Promise<string> {
   const invoke = await getInvoke();
-  await invoke("restaurar_de_papelera", { vaultRuta: vault, rutaPapeleraRel, destinoRel });
+  const quedo = await invoke<string | null>("restaurar_de_papelera", { vaultRuta: vault, rutaPapeleraRel, destinoRel });
+  return quedo ?? destinoRel;
 }
 
 /** Borra definitivamente un elemento de la papelera. */

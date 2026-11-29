@@ -480,7 +480,10 @@ export async function borrar(args: Record<string, unknown>, confirmado = false):
 /**
  * Restaura de la papelera, **en su lugar**: si la carpeta de una nota ya no
  * existe (se borró la carpeta entera), se recrea primero —sin esto
- * `recuperarNota` la deja en la raíz—. Devuelve las rutas restauradas.
+ * `recuperarNota` la deja en la raíz—. Devuelve las rutas donde quedaron: si
+ * en el disco ya había un archivo en la ruta original (uno que el índice no ve,
+ * porque comparte ruta con la entrada de la papelera), no se pisa y la nota
+ * vuelve con el primer nombre libre (`nota 1.md`).
  */
 export async function restaurarNotas(ids: readonly string[]): Promise<string[]> {
   const vs = useVaultStore.getState();
@@ -491,8 +494,7 @@ export async function restaurarNotas(ids: readonly string[]): Promise<string[]> 
   }
   const hechas: string[] = [];
   for (const id of ids) {
-    await useVaultStore.getState().restoreNota(id);
-    hechas.push(id);
+    hechas.push(await useVaultStore.getState().restoreNota(id));
   }
   return hechas;
 }
@@ -531,11 +533,17 @@ export async function papelera(args: Record<string, unknown>): Promise<Atendible
       ? `Restauré «${tituloVisible(hechas[0])}» de la papelera, en ${hechas[0]}.`
       : `Restauré ${hechas.length} ${hechas.length === 1 ? "nota" : "notas"} de la carpeta «${pedido.id.replace(/\/+$/, "")}»: ${enumerar(
           hechas.map(tituloVisible),
-        )}.`;
+        )}.`
+  // Las que no volvieron a su ruta: había otro archivo en el disco y no se pisó.
+  const corridas = hechas.flatMap((h, i) => (h !== ids[i] ? [`«${ids[i]}» quedó en «${h}»`] : []));
+  const efectoFinal =
+    corridas.length === 0
+      ? efecto
+      : `${efecto} Ya había otro archivo en la ruta original y no lo reemplacé: ${enumerar(corridas)}.`;
   return {
-    resultado: { efecto, rutas: hechas },
+    resultado: { efecto: efectoFinal, rutas: hechas },
     actividad: {
-      efecto,
+      efecto: efectoFinal,
       objetivo: clase === "nota" ? { tipo: "nota", ruta: hechas[0] } : { tipo: "carpeta", ruta: carpetaDeRuta(hechas[0]) },
       ...(clase === "nota" ? { deshacer: { tipo: "archivo_borrar" as const, ruta: hechas[0] } } : {}),
     },

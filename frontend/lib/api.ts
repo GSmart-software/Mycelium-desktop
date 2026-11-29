@@ -161,8 +161,8 @@ async function dispatch(
     }
     if (c === "duplicar" && method === "POST") return duplicarNota(b);
     if (c === "recuperar" && method === "POST") {
-      await recuperarNota(b);
-      return { id: b };
+      // Puede quedar con otro nombre si el destino estaba ocupado.
+      return { id: await recuperarNota(b) };
     }
     if (c === "permanente" && method === "DELETE") {
       await borrarPermanente(b);

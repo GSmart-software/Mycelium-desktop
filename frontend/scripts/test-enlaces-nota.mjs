@@ -137,6 +137,7 @@ const NOTAS_DB = await fuente("../lib/db/notas.ts", {
 });
 const PAPELERA = await fuente("../lib/db/papelera.ts", {
   "./client": CLIENT,
+  "./indexer": INDEXER,
   "./ftsIndice": FTS,
   "./enlacesIndice": ENLACES_INDICE,
   "./estadoVault": await fuente("../lib/db/estadoVault.ts", {
@@ -462,11 +463,16 @@ function vaultEnMemoria(inicial) {
         archivos.delete(a.rutaRel);
         return destino;
       }
-      case "restaurar_de_papelera":
-        archivos.set(a.destinoRel, archivos.get(a.rutaPapeleraRel));
-        mtimes.set(a.destinoRel, ++reloj);
+      case "restaurar_de_papelera": {
+        // Como Rust: nunca reemplaza; si el destino está ocupado, `nombre N.ext`.
+        const ocupado = (r) => [...archivos.keys()].some((k) => k.toLowerCase() === r.toLowerCase());
+        let destino = a.destinoRel;
+        for (let n = 1; ocupado(destino); n++) destino = a.destinoRel.replace(/(\.[^./]+)?$/, ` ${n}$1`);
+        archivos.set(destino, archivos.get(a.rutaPapeleraRel));
+        mtimes.set(destino, ++reloj);
         archivos.delete(a.rutaPapeleraRel);
-        return null;
+        return destino;
+      }
       case "leer_estado_vault":
         return estado.get(a.nombre) ?? null;
       case "escribir_estado_vault":
@@ -685,6 +691,30 @@ test("papelera: los enlaces pasan a la homónima o a rotos, y vuelven al recuper
   await papeleraDb.recuperarNota("Plan.md");
   g = await comparar();
   assert.ok(aristasDesde(g, "Zeta/Idea.md").includes("Plan.md"));
+  client.setExecutor(null);
+});
+
+test("recuperar no pisa una nota recreada en su ruta ni la homónima de la raíz", { skip: sinSqlite }, async () => {
+  const { db, archivos } = await abrir();
+  // Recreada por otro programa mientras estaba en la papelera.
+  await papeleraDb.borrarNota("Plan.md");
+  archivos.set("Plan.md", "NUEVO");
+  const quedo = await papeleraDb.recuperarNota("Plan.md");
+  assert.equal(quedo, "Plan 1.md");
+  assert.equal(archivos.get("Plan.md"), "NUEVO");
+  const filas = db.prepare("SELECT id, titulo FROM notas WHERE id IN ('Plan.md', 'Plan 1.md') ORDER BY id").all();
+  assert.deepEqual(filas.map((f) => [f.id, f.titulo]), [["Plan 1.md", "Plan 1"], ["Plan.md", "Plan"]]);
+  const contenido = (id) => db.prepare("SELECT contenido FROM contenidos WHERE nota_id = ?").get(id)?.contenido;
+  assert.equal(contenido("Plan.md"), "NUEVO");
+  assert.equal(contenido("Plan 1.md"), archivos.get("Plan 1.md"));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM papelera").get().n, 0);
+
+  // Su carpeta ya no existe → a la raíz, donde ya hay otra «Plan.md».
+  await papeleraDb.borrarNota("Proyectos/Plan.md");
+  db.prepare("DELETE FROM carpetas WHERE id = 'Proyectos'").run();
+  const raiz = await papeleraDb.recuperarNota("Proyectos/Plan.md");
+  assert.equal(raiz, "Plan 2.md");
+  assert.equal(archivos.get("Plan.md"), "NUEVO");
   client.setExecutor(null);
 });
 
