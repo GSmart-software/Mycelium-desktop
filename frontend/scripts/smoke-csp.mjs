@@ -354,6 +354,9 @@ async function ipc(cmd, args) {
       const datos = await readFile(rutaEnVault(args.ruta));
       return { contenido: datos.toString("utf8"), bytes: datos.length, truncado: false, binario: false };
     }
+    case "crear_nota":
+      await writeFile(rutaEnVault(args.rutaRel), "", { flag: "wx" });
+      return Date.now();
     case "escribir_nota":
       await writeFile(rutaEnVault(args.rutaRel), args.contenido);
       return Date.now();

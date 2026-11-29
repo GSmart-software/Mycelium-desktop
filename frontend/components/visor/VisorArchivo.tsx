@@ -7,6 +7,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { search, searchKeymap } from "@codemirror/search";
 import { resaltadoDeCodigo } from "@/lib/editor/resaltadoCodigo";
+import { tieneFirmaPdf } from "@/lib/firmaPdf";
 import { SearchBar } from "@/components/editor/SearchBar";
 import {
   abrirConSistema,
@@ -471,15 +472,70 @@ function EditorTexto({
 }
 
 /**
- * PDF: se lo entrega al visor del propio webview con un `<iframe>` sobre la URL
- * `asset:`. Es lo que da la paginación, la búsqueda y el zoom sin sumar un
- * motor de PDF al bundle — y como el protocolo responde a `Range`, el documento
- * se lee por partes en vez de cargarse entero.
+ * PDF: se lo entrega al visor del propio webview con un `<iframe>`. Es lo que da
+ * la paginación, la búsqueda y el zoom sin sumar un motor de PDF al bundle.
+ *
+ * > [!warning] El iframe nunca carga la URL `asset:` del archivo
+ * > El protocolo `asset:` elige el tipo por el **contenido** (un `.pdf` que
+ * > adentro es HTML sale como `text/html`, sin `nosniff`), y enmarcarlo
+ * > ejecutaría como página lo que un vault ajeno trajo con extensión de PDF.
+ * > Por eso se leen los bytes, se comprueba la firma `%PDF-` (si no está, se
+ * > avisa «no es un PDF válido») y se enmarca un `blob:` con el tipo **forzado**
+ * > a `application/pdf`: lo que llega al iframe solo lo puede abrir el visor de
+ * > PDF, sea lo que sea que traiga. El precio: el documento se lee entero en vez
+ * > de por partes (`Range`). Sin `sandbox`: el visor de PDF de Chromium no carga
+ * > dentro de un iframe aislado.
  */
 function VisorPdf({ ruta, vault }: { ruta: string; vault: string | null }) {
-  const url = useMemo(() => (vault ? urlDeArchivo(vault, ruta) : ""), [vault, ruta]);
-  if (url === "") return <p className={styles.cargando}>Abriendo el documento…</p>;
-  return <iframe className={styles.pdf} src={url} title={nombreDeRuta(ruta)} />;
+  const [estado, setEstado] = useState<{ url: string } | { error: string } | null>(null);
+
+  useEffect(() => {
+    if (!vault) return;
+    let vivo = true;
+    let blobUrl = "";
+    setEstado(null);
+    void (async () => {
+      try {
+        const r = await fetch(urlDeArchivo(vault, ruta));
+        if (!r.ok) throw new Error(`estado ${r.status}`);
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        if (!vivo) return;
+        if (!tieneFirmaPdf(bytes)) {
+          setEstado({ error: "no-pdf" });
+          return;
+        }
+        blobUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        setEstado({ url: blobUrl });
+      } catch {
+        if (vivo) setEstado({ error: "lectura" });
+      }
+    })();
+    return () => {
+      vivo = false;
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [vault, ruta]);
+
+  if (estado === null) return <p className={styles.cargando}>Abriendo el documento…</p>;
+  if ("error" in estado) {
+    const abrirFuera = () => {
+      if (vault) void abrirConSistema(vault, ruta).catch(() => {});
+    };
+    return estado.error === "no-pdf" ? (
+      <Aviso
+        titulo="No es un PDF válido"
+        detalle="El archivo tiene extensión de PDF pero su contenido no lo es, así que Mycelium no lo muestra."
+        onAbrirFuera={abrirFuera}
+      />
+    ) : (
+      <Aviso
+        titulo="No se pudo leer el documento"
+        detalle="Puede haberse movido o borrado. Se puede intentar abrir con la aplicación del sistema."
+        onAbrirFuera={abrirFuera}
+      />
+    );
+  }
+  return <iframe className={styles.pdf} src={estado.url} title={nombreDeRuta(ruta)} />;
 }
 
 /** Pasos de zoom de la imagen, en fracción del tamaño original. */

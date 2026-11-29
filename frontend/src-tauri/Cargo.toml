@@ -136,6 +136,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Threading",
   # El árbol de procesos de una sesión del panel de Claude (src/panel_claude/arbol.rs).
   "Win32_System_JobObjects",
+  # Restaurar de la papelera sin pisar lo que ocupa el destino (src/vault_fs.rs).
+  "Win32_Storage_FileSystem",
   "Win32_System_LibraryLoader",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",

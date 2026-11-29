@@ -20,7 +20,8 @@ que lo resume, mirar una imagen, consultar un archivo de configuración o retoca
    la [búsqueda global](ayuda:enlazar-y-organizar/busqueda). Se abre según su tipo:
    - **Texto y código**: con números de línea, colores según el lenguaje y un buscador.
    - **PDF**: el documento, paginado. Mientras tiene el foco, sus teclas son del visor: **F6**, **Esc** y
-     **F10** no llegan a Mycelium; **Tab** recorre sus botones y, al terminar, vuelve.
+     **F10** no llegan a Mycelium; **Tab** recorre sus botones y, al terminar, vuelve. Si el
+     archivo se llama `.pdf` pero no es un PDF de verdad, el visor lo dice y no lo muestra.
    - **Imágenes**: con zoom desde los botones **−** y **+**, o con el **pellizco del touchpad**:
      separar dos dedos acerca y juntarlos aleja, hacia el punto que está bajo el puntero
      (**Ctrl+rueda** del mouse hace lo mismo). Con la imagen ampliada, arrástrala para moverte;

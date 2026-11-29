@@ -322,6 +322,7 @@ pub fn run() {
             vault_fs::mover_ruta,
             vault_fs::crear_directorio,
             vault_fs::copiar_archivo,
+            vault_fs::crear_nota,
             vault_fs::borrar_a_papelera,
             vault_fs::restaurar_de_papelera,
             vault_fs::borrar_definitivo,

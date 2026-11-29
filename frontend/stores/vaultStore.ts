@@ -172,7 +172,8 @@ type VaultState = {
   deleteNota: (id: string) => Promise<void>;
   duplicateNota: (id: string) => Promise<void>;
   moveNota: (id: string, destinoId: string | null) => Promise<ResultadoMover>;
-  restoreNota: (id: string) => Promise<void>;
+  /** Devuelve la ruta donde quedó: otra, si el destino estaba ocupado en el disco. */
+  restoreNota: (id: string) => Promise<string>;
   deleteNotaForever: (id: string) => Promise<void>;
   /**
    * Recupera varias de la papelera de una vez (`FUN-S-04`). Sigue con las demás si
@@ -726,9 +727,10 @@ export const useVaultStore = create<VaultState>()(
       },
 
       async restoreNota(id) {
-        await api(`/notas/${encodeURIComponent(id)}/recuperar`, { method: "POST", token: token() });
+        const r = await api<{ id?: string }>(`/notas/${encodeURIComponent(id)}/recuperar`, { method: "POST", token: token() });
         await Promise.all([get().loadPapelera(), get().loadTree(get().vaultId!)]);
         markGraphStale();
+        return r?.id ?? id;
       },
 
       async deleteNotaForever(id) {

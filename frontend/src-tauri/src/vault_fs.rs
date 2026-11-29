@@ -278,15 +278,58 @@ pub(crate) fn crear_directorio_en(vault_ruta: String, ruta_rel: String) -> Resul
         .map_err(|e| format!("No se pudo crear {}: {e}", destino.display()))
 }
 
+/// Mensaje de `crear_nota` y `copiar_archivo` cuando el destino ya existe. El
+/// frontend lo reconoce por el prefijo.
+const YA_EXISTE: &str = "Ya existe un archivo con ese nombre";
+
+/// Abre `destino` para escribir **solo si no existe** (`create_new`): la
+/// comprobación y la creación son una sola operación del sistema, así que nada
+/// se cuela entre medio. En Windows y macOS, «existe» incluye el mismo nombre
+/// con otras mayúsculas.
+fn crear_nuevo(destino: &Path, destino_rel: &str) -> Result<std::fs::File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destino)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("{YA_EXISTE}: {destino_rel}")
+            } else {
+                format!("No se pudo crear {destino_rel}: {e}")
+            }
+        })
+}
+
+/// Crea una nota **nueva y vacía** en `ruta_rel` y devuelve su `mtime` (como
+/// `escribir_nota`). A diferencia de `escribir_nota`, que guarda y por eso
+/// reemplaza, esta nunca escribe sobre un archivo que ya está: si el nombre
+/// elegido por el frontend resultó ocupado en el disco (otra nota con otras
+/// mayúsculas, un archivo que el índice todavía no vio), falla con `YA_EXISTE`
+/// y el archivo existente queda intacto.
+pub(crate) fn crear_nota_en(vault_ruta: String, ruta_rel: String) -> Result<i64, String> {
+    let base = base_vault(&vault_ruta)?;
+    let destino = ruta_segura(&base, &ruta_rel)?;
+    asegurar_padre(&destino)?;
+    let archivo = crear_nuevo(&destino, &ruta_rel)?;
+    Ok(archivo.metadata().map(|m| crate::archivos::mtime_ms(&m)).unwrap_or(0))
+}
+
 /// Copia un archivo dentro del vault (para duplicar notas). Crea el padre.
+/// Como `crear_nota`, nunca reemplaza un archivo que ya ocupa el destino.
 pub(crate) fn copiar_archivo_en(vault_ruta: String, origen_rel: String, destino_rel: String) -> Result<(), String> {
     let base = base_vault(&vault_ruta)?;
     let origen = ruta_segura(&base, &origen_rel)?;
     let destino = ruta_segura(&base, &destino_rel)?;
+    let mut entrada =
+        std::fs::File::open(&origen).map_err(|e| format!("No se pudo copiar {origen_rel} → {destino_rel}: {e}"))?;
     asegurar_padre(&destino)?;
-    std::fs::copy(&origen, &destino)
-        .map(|_| ())
-        .map_err(|e| format!("No se pudo copiar {origen_rel} → {destino_rel}: {e}"))
+    let mut salida = crear_nuevo(&destino, &destino_rel)?;
+    if let Err(e) = std::io::copy(&mut entrada, &mut salida) {
+        drop(salida);
+        let _ = std::fs::remove_file(&destino); // no dejar una copia a medias
+        return Err(format!("No se pudo copiar {origen_rel} → {destino_rel}: {e}"));
+    }
+    Ok(())
 }
 
 /// Mueve un archivo o carpeta a la papelera del vault
@@ -314,21 +357,115 @@ pub(crate) fn borrar_a_papelera_en(vault_ruta: String, ruta_rel: String) -> Resu
     Ok(papelera_rel)
 }
 
-/// Restaura un elemento de la papelera a `destino_rel` dentro del vault.
+/// La raíz de la papelera del vault: `<vault>/.mycelium/.trash`.
+fn raiz_papelera(base: &Path) -> PathBuf {
+    base.join(".mycelium").join(".trash")
+}
+
+/// `ruta` (ya pasada por `ruta_segura`) ¿está **dentro** de la papelera, sin ser
+/// su raíz? Lo que restaura o borra para siempre sale solo de ahí: con la ruta de
+/// una nota viva, «restaurar» sería un mover sin las salvaguardas de `mover_ruta`
+/// y «borrar definitivo», un borrado que se salta la papelera de Mycelium.
+fn en_la_papelera(base: &Path, ruta: &Path) -> bool {
+    let tope = raiz_papelera(base);
+    ruta != tope && ruta.starts_with(&tope)
+}
+
+/// Renombra `origen` a `destino` **sin reemplazar** nada: si `destino` existe,
+/// falla con `AlreadyExists` y no toca ninguno de los dos. `std::fs::rename`
+/// reemplaza el destino en silencio (en Windows, con `MOVEFILE_REPLACE_EXISTING`).
+#[cfg(windows)]
+fn renombrar_sin_pisar(origen: &Path, destino: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+    let ancho = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+    let (o, d) = (ancho(origen), ancho(destino));
+    // Sin `MOVEFILE_REPLACE_EXISTING` ni `MOVEFILE_COPY_ALLOWED`: dentro del mismo
+    // volumen, y si el destino existe, `ERROR_ALREADY_EXISTS`/`ERROR_FILE_EXISTS`.
+    unsafe { MoveFileExW(PCWSTR(o.as_ptr()), PCWSTR(d.as_ptr()), MOVE_FILE_FLAGS(0)) }
+        .map_err(|e| std::io::Error::from_raw_os_error((e.code().0 & 0xFFFF) as i32))
+}
+
+/// Fuera de Windows: un archivo se engancha con `link` (falla si el destino
+/// existe) y se suelta el nombre viejo; una carpeta no admite `link`, y `rename`
+/// solo reemplazaría una carpeta **vacía**, así que basta mirar antes.
+#[cfg(not(windows))]
+fn renombrar_sin_pisar(origen: &Path, destino: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(destino).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    if origen.is_file() {
+        match std::fs::hard_link(origen, destino) {
+            Ok(()) => return std::fs::remove_file(origen),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {} // un sistema de archivos sin enlaces duros: como una carpeta
+        }
+    }
+    std::fs::rename(origen, destino)
+}
+
+/// `true` si el error de `renombrar_sin_pisar` es «el destino ya existe».
+fn es_ocupado(e: &std::io::Error) -> bool {
+    // 80 = ERROR_FILE_EXISTS, 183 = ERROR_ALREADY_EXISTS (Windows).
+    e.kind() == std::io::ErrorKind::AlreadyExists || (cfg!(windows) && matches!(e.raw_os_error(), Some(80) | Some(183)))
+}
+
+/// `Carpeta/nota.md` → `Carpeta/nota 1.md` (`n` = 1, 2…), el mismo sufijo que
+/// `desambiguar` del frontend. Una carpeta o un archivo sin extensión llevan el
+/// número al final.
+fn candidato_libre(destino_rel: &str, n: u32) -> String {
+    let (dir, nombre) = match destino_rel.rfind('/') {
+        Some(i) => (&destino_rel[..=i], &destino_rel[i + 1..]),
+        None => ("", destino_rel),
+    };
+    match nombre.rfind('.') {
+        Some(i) if i > 0 => format!("{dir}{} {n}{}", &nombre[..i], &nombre[i..]),
+        _ => format!("{dir}{nombre} {n}"),
+    }
+}
+
+/// Restaura un elemento de la papelera a `destino_rel` dentro del vault y
+/// devuelve la ruta relativa donde **quedó**.
+///
+/// Nunca reemplaza lo que ocupa el destino: una nota creada después en la misma
+/// ruta (por otro programa, o la homónima de la raíz cuando la carpeta original
+/// ya no existe) se conserva, y lo restaurado queda al lado con el primer nombre
+/// libre (`nota 1.md`, `nota 2.md`…). El rename no pisa (`renombrar_sin_pisar`):
+/// no hay hueco entre mirar el destino y ocuparlo.
+///
+/// El origen tiene que estar dentro de `.mycelium/.trash`, y el destino fuera.
 pub(crate) fn restaurar_de_papelera_en(
     vault_ruta: String,
     ruta_papelera_rel: String,
     destino_rel: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let base = base_vault(&vault_ruta)?;
     let origen = ruta_segura(&base, &ruta_papelera_rel)?;
     let destino = ruta_segura(&base, &destino_rel)?;
+    if !en_la_papelera(&base, &origen) {
+        return Err(format!("«{ruta_papelera_rel}» no está en la papelera de Mycelium."));
+    }
+    if destino.starts_with(raiz_papelera(&base)) {
+        return Err(format!("No se puede restaurar dentro de la papelera: {destino_rel}"));
+    }
     if !origen.exists() {
         return Err(format!("No existe en la papelera: {ruta_papelera_rel}"));
     }
     asegurar_padre(&destino)?;
-    std::fs::rename(&origen, &destino)
-        .map_err(|e| format!("No se pudo restaurar {ruta_papelera_rel} → {destino_rel}: {e}"))
+    let mut rel = destino_rel.clone();
+    let mut ruta = destino;
+    for n in 1..=1000u32 {
+        match renombrar_sin_pisar(&origen, &ruta) {
+            Ok(()) => return Ok(rel),
+            Err(e) if es_ocupado(&e) => {
+                rel = candidato_libre(&destino_rel, n);
+                ruta = ruta_segura(&base, &rel)?;
+            }
+            Err(e) => return Err(format!("No se pudo restaurar {ruta_papelera_rel} → {rel}: {e}")),
+        }
+    }
+    Err(format!("No hay un nombre libre para restaurar {destino_rel}."))
 }
 
 /// Elimina los directorios ANCESTROS de `desde` que hayan quedado vacíos, sin
@@ -382,6 +519,10 @@ fn a_papelera_del_sistema(destino: &Path) -> std::io::Result<()> {
 pub(crate) fn borrar_definitivo_en(vault_ruta: String, ruta_papelera_rel: String) -> Result<(), String> {
     let base = base_vault(&vault_ruta)?;
     let destino = ruta_segura(&base, &ruta_papelera_rel)?;
+    // Solo lo que está en la papelera: el resto del vault se borra pasando por ella.
+    if !en_la_papelera(&base, &destino) {
+        return Err(format!("«{ruta_papelera_rel}» no está en la papelera de Mycelium."));
+    }
     if !destino.exists() {
         return Ok(()); // ya no está: nada que borrar (idempotente)
     }
@@ -389,8 +530,7 @@ pub(crate) fn borrar_definitivo_en(vault_ruta: String, ruta_papelera_rel: String
         .map_err(|e| format!("No se pudo borrar {ruta_papelera_rel}: {e}"))?;
 
     // Poda de subcarpetas vacías dentro de la papelera (no toca nada fuera de ella).
-    let tope = base.join(".mycelium").join(".trash");
-    podar_ancestros_vacios(&destino, &tope);
+    podar_ancestros_vacios(&destino, &raiz_papelera(&base));
     Ok(())
 }
 
@@ -493,19 +633,60 @@ fn pide_confirmacion(ruta: &Path) -> bool {
 /// > sistema **ejecutándolo**. Como desde la webview se puede escribir un
 /// > archivo cualquiera en el vault (`escribir_nota`), abrir eso era ejecutar
 /// > lo que un XSS escribió. Para esos tipos queda «Mostrar en el explorador».
+///
+/// > [!warning] Decide con el archivo **resuelto**, no con el texto pedido
+/// > Windows abre el mismo archivo con nombres que no se le parecen: `x.bat.`
+/// > (el punto final se recorta), `x.bat::$DATA` (el flujo principal), un
+/// > nombre corto 8.3, un enlace simbólico con otra extensión. Leer la extensión
+/// > del texto dejaba pasar todos. `ruta_segura` rechaza los dos primeros, y
+/// > esto canonicaliza la ruta y mira la extensión del archivo al que llega,
+/// > que es también lo que se le pasa al sistema para abrir.
 pub(crate) fn abrir_con_sistema_en(vault_ruta: String, ruta_rel: String) -> Result<(), String> {
-    use std::process::Command;
     let base = base_vault(&vault_ruta)?;
-    let destino = ruta_segura(&base, &ruta_rel)?;
+    let real = resolver_para_abrir(&base, &ruta_rel)?;
+    lanzar_con_sistema(&real)
+}
+
+/// La ruta real (canonicalizada) que abriría `abrir_con_sistema`, o el motivo
+/// para no abrirla: no existe, cae fuera del vault (un enlace que sale) o es un
+/// programa (`es_ejecutable`, con la extensión del archivo resuelto).
+pub(crate) fn resolver_para_abrir(base: &Path, ruta_rel: &str) -> Result<PathBuf, String> {
+    let destino = ruta_segura(base, ruta_rel)?;
     if !destino.exists() {
         return Err(format!("No existe en disco: {ruta_rel}"));
     }
-    if destino.is_file() && es_ejecutable(&destino) {
+    let real = std::fs::canonicalize(&destino).map_err(|e| format!("No se pudo resolver {ruta_rel}: {e}"))?;
+    let base_real = std::fs::canonicalize(base).map_err(|e| format!("No se pudo resolver el vault: {e}"))?;
+    if !real.starts_with(&base_real) {
+        return Err(format!("«{ruta_rel}» apunta fuera del vault: Mycelium no lo abre."));
+    }
+    let real = sin_prefijo_literal(real);
+    let nombre_raro = real.file_name().is_some_and(crate::archivos::segmento_ambiguo);
+    if nombre_raro || (real.is_file() && es_ejecutable(&real)) {
         return Err(format!(
             "«{ruta_rel}» se ejecutaría al abrirlo: Mycelium no lo abre. Usa «Mostrar en el explorador»."
         ));
     }
+    Ok(real)
+}
 
+/// `\\?\C:\x` → `C:\x` y `\\?\UNC\srv\x` → `\\srv\x`: la forma que devuelve
+/// `canonicalize` en Windows, que explorer no entiende.
+fn sin_prefijo_literal(ruta: PathBuf) -> PathBuf {
+    let texto = ruta.to_string_lossy();
+    if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{resto}"));
+    }
+    if let Some(resto) = texto.strip_prefix(r"\\?\") {
+        return PathBuf::from(resto);
+    }
+    ruta
+}
+
+/// Le pasa `destino` (ya resuelto y aprobado) al programa que el SO tenga
+/// asociado a su tipo.
+fn lanzar_con_sistema(destino: &Path) -> Result<(), String> {
+    use std::process::Command;
     #[cfg(target_os = "windows")]
     {
         // `explorer.exe <archivo>` delega en el handler por defecto del tipo, sin
@@ -692,6 +873,12 @@ pub fn crear_directorio(ventana: tauri::Window, vault_ruta: String, ruta_rel: St
     crear_directorio_en(base(&ventana, &vault_ruta)?, ruta_rel)
 }
 
+/// Ver `crear_nota_en`.
+#[tauri::command(async)]
+pub fn crear_nota(ventana: tauri::Window, vault_ruta: String, ruta_rel: String) -> Result<i64, String> {
+    crear_nota_en(base(&ventana, &vault_ruta)?, ruta_rel)
+}
+
 /// Ver `copiar_archivo_en`.
 #[tauri::command(async)]
 pub fn copiar_archivo(ventana: tauri::Window, vault_ruta: String, origen_rel: String, destino_rel: String) -> Result<(), String> {
@@ -711,7 +898,7 @@ pub fn restaurar_de_papelera(
     vault_ruta: String,
     ruta_papelera_rel: String,
     destino_rel: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     restaurar_de_papelera_en(base(&ventana, &vault_ruta)?, ruta_papelera_rel, destino_rel)
 }
 
@@ -744,7 +931,9 @@ pub fn ia_borrar_anterior(ventana: tauri::Window, vault_ruta: String, ruta_rel: 
 #[tauri::command]
 pub async fn abrir_con_sistema(ventana: tauri::Window, vault_ruta: String, ruta_rel: String) -> Result<(), String> {
     let vault = base(&ventana, &vault_ruta)?;
-    if pide_confirmacion(Path::new(&ruta_rel)) {
+    // Lo que se abre y lo que decide si se pregunta es el archivo resuelto.
+    let real = resolver_para_abrir(&base_vault(&vault)?, &ruta_rel)?;
+    if pide_confirmacion(&real) {
         use tauri::Manager;
         use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
         let nombre = Path::new(&ruta_rel)
@@ -770,7 +959,7 @@ pub async fn abrir_con_sistema(ventana: tauri::Window, vault_ruta: String, ruta_
             return Ok(());
         }
     }
-    abrir_con_sistema_en(vault, ruta_rel)
+    lanzar_con_sistema(&real)
 }
 
 /// Ver `revelar_en_sistema_en`.
@@ -1107,6 +1296,163 @@ mod tests {
         assert_eq!(nombres, vec!["n.md".to_string()], "sobraron temporales");
         assert!(!candados().lock().unwrap().contains_key(&base.join("n.md")));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Abrir decide con el archivo que el sistema abriría, no con el texto: en
+    /// Windows, `x.bat.` y `x.bat::$DATA` son `x.bat`.
+    #[test]
+    fn abrir_con_sistema_no_ejecuta_formas_equivalentes() {
+        let base = tmp_vault("equivalentes");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "marca.bat".into(), "rem".into()).unwrap();
+        for pedido in ["marca.bat", "marca.bat.", "marca.bat ", "marca.bat::$DATA", "marca.bat:flujo", "MARCA.BAT"] {
+            assert!(abrir_con_sistema_en(v.clone(), pedido.into()).is_err(), "{pedido}");
+        }
+        // Lo normal se resuelve a sí mismo, sin el prefijo `\\?\` de Windows.
+        escribir_nota_en(v.clone(), "informe.pdf".into(), "%PDF-".into()).unwrap();
+        let real = resolver_para_abrir(&base, "informe.pdf").unwrap();
+        assert!(real.ends_with("informe.pdf"));
+        assert!(!real.to_string_lossy().starts_with(r"\\?\"), "{}", real.display());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Un enlace simbólico con extensión de documento que apunta a un programa
+    /// se juzga por su destino. Crear enlaces en Windows pide privilegios: si no
+    /// se puede, la prueba no dice nada.
+    #[test]
+    fn abrir_con_sistema_juzga_el_destino_de_un_enlace() {
+        let base = tmp_vault("enlace-abrir");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "x.bat".into(), "rem".into()).unwrap();
+        #[cfg(windows)]
+        let hecho = std::os::windows::fs::symlink_file(base.join("x.bat"), base.join("doc.pdf")).is_ok();
+        #[cfg(unix)]
+        let hecho = std::os::unix::fs::symlink(base.join("x.bat"), base.join("doc.pdf")).is_ok();
+        if hecho {
+            assert!(abrir_con_sistema_en(v.clone(), "doc.pdf".into()).is_err());
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ruta_segura_rechaza_flujos_y_nombres_recortados() {
+        let base = tmp_vault("flujos");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "fuente.md".into(), "marca".into()).unwrap();
+        escribir_nota_en(v.clone(), "portadora.md".into(), "visible".into()).unwrap();
+        assert!(copiar_archivo_en(v.clone(), "fuente.md".into(), "portadora.md:flujo".into()).is_err());
+        assert!(leer_archivo_texto_en(v.clone(), "portadora.md:flujo".into()).is_err());
+        assert!(escribir_nota_en(v.clone(), "Carpeta:x/nota.md".into(), "x".into()).is_err());
+        assert!(escribir_nota_en(v.clone(), "nota.md.".into(), "x".into()).is_err());
+        assert!(escribir_nota_en(v.clone(), "Carpeta /nota.md".into(), "x".into()).is_err());
+        // Lo legítimo sigue pasando: puntos y espacios en medio, carpetas con punto inicial.
+        assert!(escribir_nota_en(v.clone(), "Mi carpeta/v1.2 final.md".into(), "x".into()).is_ok());
+        assert!(copiar_archivo_en(v.clone(), "fuente.md".into(), ".mycelium/copia.md".into()).is_ok());
+        assert_eq!(std::fs::read_to_string(base.join("portadora.md")).unwrap(), "visible");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn borrar_definitivo_solo_dentro_de_la_papelera() {
+        let base = tmp_vault("definitivo-fuera");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "viva.md".into(), "viva".into()).unwrap();
+        escribir_nota_en(v.clone(), ".mycelium/otro.json".into(), "{}".into()).unwrap();
+        assert!(borrar_definitivo_en(v.clone(), "viva.md".into()).is_err());
+        assert!(borrar_definitivo_en(v.clone(), ".mycelium/otro.json".into()).is_err());
+        assert!(borrar_definitivo_en(v.clone(), ".mycelium/.trash".into()).is_err());
+        assert!(base.join("viva.md").exists());
+        assert!(base.join(".mycelium/otro.json").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn restaurar_solo_desde_la_papelera_y_hacia_fuera() {
+        let base = tmp_vault("restaurar-fuera");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "origen.md".into(), "marca".into()).unwrap();
+        assert!(restaurar_de_papelera_en(v.clone(), "origen.md".into(), "destino.md".into()).is_err());
+        assert!(base.join("origen.md").exists());
+        assert!(!base.join("destino.md").exists());
+        let rel = borrar_a_papelera_en(v.clone(), "origen.md".into()).unwrap();
+        assert!(restaurar_de_papelera_en(v.clone(), rel.clone(), ".mycelium/.trash/otra.md".into()).is_err());
+        assert!(base.join(&rel).exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Una nota recreada en la ruta original después de mandarla a la papelera
+    /// no se pisa: lo restaurado queda al lado con el primer nombre libre.
+    #[test]
+    fn restaurar_no_pisa_una_nota_recreada() {
+        let base = tmp_vault("restaurar-ocupado");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "Plan.md".into(), "VIEJO".into()).unwrap();
+        let rel = borrar_a_papelera_en(v.clone(), "Plan.md".into()).unwrap();
+        escribir_nota_en(v.clone(), "Plan.md".into(), "NUEVO".into()).unwrap();
+        escribir_nota_en(v.clone(), "Plan 1.md".into(), "OTRO".into()).unwrap();
+        let quedo = restaurar_de_papelera_en(v.clone(), rel.clone(), "Plan.md".into()).unwrap();
+        assert_eq!(quedo, "Plan 2.md");
+        assert_eq!(std::fs::read_to_string(base.join("Plan.md")).unwrap(), "NUEVO");
+        assert_eq!(std::fs::read_to_string(base.join("Plan 1.md")).unwrap(), "OTRO");
+        assert_eq!(std::fs::read_to_string(base.join("Plan 2.md")).unwrap(), "VIEJO");
+        assert!(!base.join(&rel).exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// La caída a la raíz (la carpeta original ya no existe) no reemplaza la
+    /// homónima de la raíz; tampoco una carpeta restaurada pisa otra.
+    #[test]
+    fn restaurar_a_la_raiz_no_pisa_la_homonima() {
+        let base = tmp_vault("restaurar-raiz");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "Proyectos/Plan.md".into(), "CAIDA".into()).unwrap();
+        escribir_nota_en(v.clone(), "Plan.md".into(), "VICTIMA".into()).unwrap();
+        let rel = borrar_a_papelera_en(v.clone(), "Proyectos/Plan.md".into()).unwrap();
+        std::fs::remove_dir(base.join("Proyectos")).unwrap();
+        let quedo = restaurar_de_papelera_en(v.clone(), rel, "Plan.md".into()).unwrap();
+        assert_eq!(quedo, "Plan 1.md");
+        assert_eq!(std::fs::read_to_string(base.join("Plan.md")).unwrap(), "VICTIMA");
+        assert_eq!(std::fs::read_to_string(base.join("Plan 1.md")).unwrap(), "CAIDA");
+
+        escribir_nota_en(v.clone(), "Sub/a.md".into(), "a-vieja".into()).unwrap();
+        let rel = borrar_a_papelera_en(v.clone(), "Sub".into()).unwrap();
+        escribir_nota_en(v.clone(), "Sub/b.md".into(), "b-nueva".into()).unwrap();
+        let quedo = restaurar_de_papelera_en(v.clone(), rel, "Sub".into()).unwrap();
+        assert_eq!(quedo, "Sub 1");
+        assert_eq!(std::fs::read_to_string(base.join("Sub/b.md")).unwrap(), "b-nueva");
+        assert_eq!(std::fs::read_to_string(base.join("Sub 1/a.md")).unwrap(), "a-vieja");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Crear una nota nueva o duplicar nunca reemplaza un archivo existente;
+    /// en Windows, tampoco el mismo nombre con otras mayúsculas.
+    #[test]
+    fn crear_y_copiar_no_pisan_un_archivo_existente() {
+        let base = tmp_vault("crear-nuevo");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "sin título.md".into(), "VICTIMA".into()).unwrap();
+        let e = crear_nota_en(v.clone(), "sin título.md".into()).unwrap_err();
+        assert!(e.starts_with(YA_EXISTE), "{e}");
+        #[cfg(windows)]
+        assert!(crear_nota_en(v.clone(), "Sin título.md".into()).is_err());
+        assert_eq!(std::fs::read_to_string(base.join("sin título.md")).unwrap(), "VICTIMA");
+
+        assert!(crear_nota_en(v.clone(), "Sub/nueva.md".into()).is_ok());
+        assert_eq!(std::fs::read_to_string(base.join("Sub/nueva.md")).unwrap(), "");
+
+        escribir_nota_en(v.clone(), "otra.md".into(), "OTRA".into()).unwrap();
+        assert!(copiar_archivo_en(v.clone(), "otra.md".into(), "sin título.md".into()).is_err());
+        assert_eq!(std::fs::read_to_string(base.join("sin título.md")).unwrap(), "VICTIMA");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn candidato_libre_numera_antes_de_la_extension() {
+        assert_eq!(candidato_libre("a/Plan.md", 1), "a/Plan 1.md");
+        assert_eq!(candidato_libre("Plan.tar.gz", 2), "Plan.tar 2.gz");
+        assert_eq!(candidato_libre("Carpeta", 1), "Carpeta 1");
+        assert_eq!(candidato_libre(".oculto", 1), ".oculto 1");
     }
 
     #[test]

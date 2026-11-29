@@ -19,7 +19,7 @@ import {
   basenameDe,
   conNombreReservado,
   copiarArchivo,
-  escribirNota,
+  crearNotaVacia,
   extDe,
   extDeTipo,
   moverRuta,
@@ -72,7 +72,13 @@ export async function crearNota(
     const elegido = await nombreNotaLibre(carpetaId, base, extDeTipo(t));
     // El `mtime` real del archivo, no `Date.now()` (`FUN-M-38`): si difieren, el
     // próximo reindexado incremental relee la nota recién creada sin motivo.
-    const mtime = await escribirNota(vault, elegido.id, "");
+    // `crearNotaVacia` y no `escribirNota`: crear nunca reemplaza un archivo que
+    // el índice no vio (o vio con otras mayúsculas).
+    const mtime = await crearNotaVacia(vault, elegido.id).catch((e: unknown) => {
+      throw String(e).includes("Ya existe un archivo")
+        ? new DbError(409, `Ya hay un archivo «${elegido.id}» en el disco que Mycelium todavía no muestra.`)
+        : e;
+    });
     await execute(
       "INSERT INTO notas (id, vault_id, carpeta_id, titulo, tipo, tamano_bytes, mtime, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)",
       [elegido.id, vaultId, carpetaId, elegido.titulo, t, mtime, now, now],
