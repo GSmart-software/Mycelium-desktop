@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa]
+sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa, adjuntar, adjuntos, pegar imagen, captura de pantalla, ctrl+v]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -71,7 +71,8 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   herramienta de un servidor MCP. Si no se puede armar la vista previa de un cambio, lo dice.
   - **Permitir… en esta sesión** aparece solo cuando se puede acotar, y su texto dice qué cubre:
     las ediciones **dentro del vault** (nunca los archivos de configuración), un **sitio web**,
-    la lectura de **una carpeta** del vault, o **ese mismo comando** con las mismas opciones.
+    la lectura de **una carpeta** del vault, la de tus **capturas de pantalla** (para las que
+    pegas con Ctrl+V), o **ese mismo comando** con las mismas opciones.
     Lo demás —lo de fuera del vault, las herramientas MCP— se pregunta cada vez.
   - **Alt+P** permite y **Alt+N** niega la compuerta que tiene el foco o que está a la vista. Si
     no se ve ninguna, la primera tecla te lleva a ella sin responder.
@@ -82,6 +83,14 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   debajo su salida, plegada si es larga. Si el comando abre un diálogo en la terminal, la
   conversación te avisa para que lo respondas allí. El modelo se cambia con el selector de la
   cabecera, no con `/model`.
+- **Adjuntar**: suelta en el campo una nota del explorador, una pestaña o un enlace, o escribe
+  `@` y elige una nota: queda como un chip y va con el mensaje. Con una **imagen** en el
+  portapapeles —una captura con **Win+Shift+S**, una imagen copiada de Paint o del navegador— o
+  con **archivos copiados** en el Explorador de Windows, **Ctrl+V** los adjunta igual, y Claude
+  los lee (una imagen la ve como imagen). Si la imagen es una captura que Windows acaba de
+  guardar en tu carpeta de **Capturas de pantalla**, se adjunta ese archivo; si no, se guarda una
+  copia en `.mycelium/pegados/`, que se borra sola a los 7 días. Leer la carpeta de capturas pide
+  permiso, y la compuerta ofrece **Permitir leer tus capturas de pantalla en esta sesión**.
 - **Modo `!`**: escribe `!` y un comando para correrlo sin pasar por Claude, como en la consola
   (`!git status`, `!npm test`). Se ve como tu mensaje y debajo su salida; la salida queda en el
   contexto de la sesión, igual que en la consola. Funciona con la sesión quieta (si Claude está

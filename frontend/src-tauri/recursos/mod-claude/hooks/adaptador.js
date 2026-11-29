@@ -147,6 +147,8 @@ const st = {
   /** La carpeta del vault (`MYCELIUM_PANEL_VAULT`) y el cwd de Claude, para el alcance de los permisos. */
   vault: "",
   cwd: "",
+  /** La carpeta de capturas de pantalla (`MYCELIUM_PANEL_CAPTURAS`, `FUN-S-48`): leerla tiene «siempre». */
+  capturas: "",
   /** Pasos que negó el usuario, para marcar `negado` en su `paso_fin`. */
   negados: new Set(),
   /** Subagentes conocidos: agentId → { padre, turno, inicio, pasos }. */
@@ -455,7 +457,7 @@ export const register = (on) => {
     if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
     const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
     const { paso, exacto } = buscarPasoPendiente(herramienta, args, e.agent_id);
-    const ctx = { vault: st.vault, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
+    const ctx = { vault: st.vault, capturas: st.capturas, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
     // El alcance del «siempre» lo decide el adaptador (conoce el vault): fuera de
     // él no se ofrece, y lo ya permitido solo cubre lo que cae dentro.
     const alcance = alcanceSiempre(herramienta, args, ctx);
@@ -701,6 +703,7 @@ async function arrancar($, e) {
   const arranque = await $.env.get("MYCELIUM_PANEL_TOKEN");
   const sesion = await $.env.get("MYCELIUM_PANEL_SESION");
   const vault = await $.env.get("MYCELIUM_PANEL_VAULT");
+  const capturas = await $.env.get("MYCELIUM_PANEL_CAPTURAS");
   if (!url || !arranque || !sesion) return;
   // El token de arranque sale del entorno antes que nada: lo que Claude Code
   // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
@@ -717,6 +720,7 @@ async function arrancar($, e) {
   st.sesion = sesion;
   st.relativa = crearRelativizador(vault || e.cwd);
   st.vault = vault || "";
+  st.capturas = capturas || "";
   st.cwd = typeof e.cwd === "string" ? e.cwd : "";
   st.canal = crearCanal($, { url, token, sesion }, (orden) => manejarOrden($, orden));
   st.activo = true;
@@ -1107,10 +1111,27 @@ function textoAviso(texto) {
   ].join("\n");
 }
 
-function textoConAdjuntos(texto, adjuntos) {
+/**
+ * El texto con los adjuntos: las notas del vault (rutas relativas) como
+ * menciones `@ruta`; lo pegado del portapapeles (`FUN-S-48`: una captura de la
+ * carpeta de capturas, una copia en `.mycelium/pegados/`, archivos copiados en
+ * el Explorador) llega con su ruta **absoluta**, que puede llevar espacios
+ * («Capturas de pantalla») y una mención se partiría: va en una lista aparte
+ * para que Claude lo lea con Read, que le muestra las imágenes como imágenes.
+ */
+export function textoConAdjuntos(texto, adjuntos) {
   if (!Array.isArray(adjuntos) || adjuntos.length === 0) return texto;
-  const menciones = adjuntos.map((a) => `@${String(a).replace(/\\/g, "/")}`).join(" ");
-  return texto ? `${texto}\n\n${menciones}` : menciones;
+  const rutas = adjuntos.map((a) => String(a).replace(/\\/g, "/"));
+  const absoluta = (a) => /^[A-Za-z]:\//.test(a) || a.startsWith("/");
+  const relativas = rutas.filter((a) => !absoluta(a));
+  const absolutas = rutas.filter(absoluta);
+  const partes = [];
+  if (texto) partes.push(texto);
+  if (relativas.length) partes.push(relativas.map((a) => `@${a}`).join(" "));
+  if (absolutas.length) {
+    partes.push(["Archivos adjuntos (léelos con Read; las imágenes se ven así):", ...absolutas.map((a) => `- ${a}`)].join("\n"));
+  }
+  return partes.join("\n\n");
 }
 
 function esperarQuieta($) {

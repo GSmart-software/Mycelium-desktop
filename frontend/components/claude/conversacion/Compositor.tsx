@@ -12,14 +12,18 @@
  *   Tab completan, Esc cierra.
  * - Se le sueltan notas del árbol, pestañas, archivos y enlaces: «Suelta para
  *   adjuntar» y un chip. Al enviar, los chips van en `adjuntos`.
+ * - Ctrl+V con una imagen o con archivos copiados (sin texto) los adjunta
+ *   igual (`FUN-S-48`, `lib/pegarPortapapeles.ts`).
  */
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import { CircleStop, FileText, Send, X } from "lucide-react";
+import { CircleStop, FileText, Image as ImagenIco, Send, X } from "lucide-react";
 import type { ComandoDisponible } from "@/lib/ia/sesion/protocolo";
 import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { estaOcupada, horaEnPalabras, nombreVentana, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { ATRIBUTO_SOLTAR, useClaudeDestino } from "@/lib/ia/sesion/soltar";
 import { rutaDeArrastreInterno } from "@/lib/consolaSoltar";
+import { esRutaDeImagen, rutasDelPegado } from "@/lib/pegarPortapapeles";
+import { avisarFallo } from "@/stores/avisosStore";
 import { opcionesWikilink } from "@/lib/wikilinks";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { useVaultStore } from "@/stores/vaultStore";
@@ -203,6 +207,14 @@ export const Compositor = memo(function Compositor({ vista, campoRef }: { vista:
     st().adjuntar(sesion, ruta);
   };
 
+  // ── Pegar una imagen o archivos (`FUN-S-48`) ──
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (deshabilitado) return;
+    const rutas = rutasDelPegado(e.nativeEvent);
+    if (!rutas) return; // trae texto: el pegado de siempre
+    void rutas.then((r) => r.forEach((ruta) => st().adjuntar(sesion, ruta))).catch(avisarFallo("pegar la imagen"));
+  };
+
   // ── La nota bajo el campo ──
   let nota = "";
   let tono = "";
@@ -298,7 +310,7 @@ export const Compositor = memo(function Compositor({ vista, campoRef }: { vista:
             <div className={s.chips}>
               {borrador.adjuntos.map((r) => (
                 <span key={r} className={s.chip} title={r}>
-                  <FileText className={s.ico} aria-hidden="true" />
+                  {esRutaDeImagen(r) ? <ImagenIco className={s.ico} aria-hidden="true" /> : <FileText className={s.ico} aria-hidden="true" />}
                   <span>{tituloDeRuta(r)}</span>
                   <button aria-label={`Quitar ${tituloDeRuta(r)}`} onClick={() => st().quitarAdjunto(sesion, r)}>
                     <X className={s.ico} aria-hidden="true" />
@@ -327,6 +339,7 @@ export const Compositor = memo(function Compositor({ vista, campoRef }: { vista:
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             onBlur={() => setCerrado(true)}
             onFocus={() => setCerrado(false)}
           />

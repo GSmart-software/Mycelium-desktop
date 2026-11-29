@@ -93,6 +93,7 @@ dependencies = [
  "mycelium-vault",
  "notify-debouncer-full",
  "percent-encoding",
+ "png 0.18.1",
  "portable-pty",
  "reqwest",
  "rustls",

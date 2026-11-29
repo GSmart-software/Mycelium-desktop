@@ -11,6 +11,9 @@
  *   `AGENTS.md`).
  * - WebFetch: el host de la dirección.
  * - Read, Glob, Grep: la carpeta (y lo que tiene adentro), dentro del vault.
+ * - Read de un archivo **directamente** en la carpeta de capturas de pantalla
+ *   (`ctx.capturas`, `FUN-S-48`): lo que se pega con Ctrl+V en el panel puede
+ *   ser una captura de ahí. Solo leer, solo esa carpeta (ni sus subcarpetas).
  * - Bash y PowerShell: el objeto entero de argumentos (no solo `command`).
  * - MCP y las herramientas que no se conocen: sin «siempre».
  *
@@ -181,7 +184,7 @@ function firma(valor) {
 
 /**
  * El alcance del «siempre» de un pedido: `{ tipo, valor, etiqueta }`, o `null`
- * si no se ofrece. `ctx` = `{ vault, cwd }`.
+ * si no se ofrece. `ctx` = `{ vault, cwd, capturas? }`.
  */
 export function alcanceSiempre(herramienta, args, ctx) {
   try {
@@ -199,6 +202,13 @@ export function alcanceSiempre(herramienta, args, ctx) {
       if ((u.protocol !== "https:" && u.protocol !== "http:") || !u.hostname || u.username || u.password) return null;
       const host = u.host.toLowerCase();
       return { tipo: "web", valor: `${u.protocol}//${host}`, etiqueta: `Permitir ${host} en esta sesión` };
+    }
+    if (herramienta === "Read" && ctx.capturas) {
+      const capturas = normalizarRuta(ctx.capturas);
+      const n = normalizarRuta(rutaDe(herramienta, args), ctx.cwd);
+      if (capturas && capturas.partes.length > 0 && n && n.partes.length === capturas.partes.length + 1 && estaDentro(n, capturas)) {
+        return { tipo: "leer", valor: capturas, etiqueta: "Permitir leer tus capturas de pantalla en esta sesión" };
+      }
     }
     if (LECTURA.has(herramienta)) {
       if (!vault) return null;

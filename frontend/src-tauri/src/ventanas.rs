@@ -331,6 +331,8 @@ pub fn registrar_vault(
         .lock()
         .map_err(|_| "Registro de ventanas no disponible".to_string())?
         .insert(propia.clone(), ruta.clone());
+    // Las imágenes pegadas de hace más de una semana (`FUN-S-48`), en otro hilo.
+    crate::pegar::al_abrir_vault(&ruta);
     // Las DevTools de esta ventana, según lo que esta máquina decidió para ESTE
     // vault (`devtools.rs`): encendidas en otro vault no cuentan acá.
     let devtools = crate::config_local::de_ventana(ventana.app_handle(), &propia).devtools;
