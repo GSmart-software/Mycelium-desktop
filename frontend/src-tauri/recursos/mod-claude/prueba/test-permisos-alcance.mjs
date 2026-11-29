@@ -83,6 +83,48 @@ test("WebFetch por host, Read/Glob/Grep por carpeta del vault, consola por argum
   assert.ok(!cubre(b, alcanceSiempre("PowerShell", { command: "npm test" }, CTX)));
 });
 
+test("capturas de pantalla (FUN-S-48): siempre para leer un archivo de la carpeta, y nada más", () => {
+  const CAP = "C:\\Users\\ana\\OneDrive\\Imágenes\\Capturas de pantalla";
+  const ctx = { ...CTX, capturas: CAP };
+  const a = alcanceSiempre("Read", { file_path: `${CAP}\\Captura de pantalla 2026-11-29 140322.png` }, ctx);
+  assert.equal(a.tipo, "leer");
+  assert.equal(a.etiqueta, "Permitir leer tus capturas de pantalla en esta sesión");
+  assert.ok(cubre(a, alcanceSiempre("Read", { file_path: "c:/users/ana/onedrive/imágenes/capturas de pantalla/otra.png" }, ctx)), "mayúsculas y /");
+  assert.ok(!cubre(a, alcanceSiempre("Read", { file_path: `${VAULT}\\notas\\a.md` }, ctx)), "no cubre el vault");
+  for (const ruta of [
+    `${CAP}\\..\\secreto.txt`,
+    `${CAP}\\..\\..\\.ssh\\id_rsa`,
+    `${CAP}\\sub\\x.png`,
+    `${CAP}2\\x.png`,
+    `${CAP}\\x.png:oculto`,
+    "C:/Users/ana/secreto.txt",
+  ]) {
+    assert.equal(alcanceSiempre("Read", { file_path: ruta }, ctx), null, ruta);
+  }
+  // Solo leer: ni editar ni escribir ni buscar en la carpeta.
+  assert.equal(alcanceSiempre("Write", { file_path: `${CAP}\\x.png`, content: "x" }, ctx), null);
+  assert.equal(alcanceSiempre("Edit", { file_path: `${CAP}\\x.png` }, ctx), null);
+  assert.equal(alcanceSiempre("Grep", { pattern: "x", path: CAP }, ctx), null);
+  assert.equal(alcanceSiempre("Glob", { pattern: "*", path: CAP }, ctx), null);
+  // Sin la variable (fuera de Windows), nada.
+  assert.equal(alcanceSiempre("Read", { file_path: `${CAP}\\x.png` }, CTX), null);
+  assert.equal(alcanceSiempre("Read", { file_path: "C:/x.png" }, { ...CTX, capturas: "C:/" }), null, "la raíz del disco no es una carpeta de capturas");
+});
+
+test("adjuntos: las notas como menciones, lo pegado con su ruta absoluta en una lista (FUN-S-48)", async () => {
+  const { textoConAdjuntos } = await import(`../hooks/adaptador.js?v=${Math.random()}`);
+  assert.equal(textoConAdjuntos("hola", []), "hola");
+  assert.equal(textoConAdjuntos("hola", ["notas/a.md", "b.md"]), "hola\n\n@notas/a.md @b.md");
+  assert.equal(
+    textoConAdjuntos("mira", ["a.md", "C:\\Users\\ana\\Capturas de pantalla\\c 1.png"]),
+    "mira\n\n@a.md\n\nArchivos adjuntos (léelos con Read; las imágenes se ven así):\n- C:/Users/ana/Capturas de pantalla/c 1.png",
+  );
+  assert.equal(
+    textoConAdjuntos("", ["/home/ana/x.png"]),
+    "Archivos adjuntos (léelos con Read; las imágenes se ven así):\n- /home/ana/x.png",
+  );
+});
+
 test("MCP y las herramientas que no se conocen: sin siempre", () => {
   assert.equal(alcanceSiempre("mcp__github__create_issue", { title: "x" }, CTX), null);
   assert.equal(alcanceSiempre("WebSearch", { query: "x" }, CTX), null);

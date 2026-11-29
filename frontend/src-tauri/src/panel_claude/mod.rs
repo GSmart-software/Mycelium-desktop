@@ -661,6 +661,8 @@ pub async fn claude_sesion_crear(
     cmd.env("MYCELIUM_PANEL_TOKEN", &token);
     cmd.env("MYCELIUM_PANEL_SESION", &id);
     cmd.env("MYCELIUM_PANEL_VAULT", &vault);
+    // La carpeta de capturas, para el «siempre» de leerlas (`FUN-S-48`, `permisos.js`).
+    if let Some(c) = crate::pegar::carpeta_capturas() { cmd.env("MYCELIUM_PANEL_CAPTURAS", c); }
     // Con qué acción del motor (y su atajo) se pulsan los botones de otros mods.
     let atajos = pulsar::leer_atajos(proyectos::dir_claude().as_deref());
     cmd.env("MYCELIUM_PANEL_ATAJOS", pulsar::atajos_para_entorno(atajos.as_ref()));

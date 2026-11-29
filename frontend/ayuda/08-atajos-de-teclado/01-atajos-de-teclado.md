@@ -424,7 +424,7 @@ página del panel de Claude):
 | Atajo | Qué hace |
 |---|---|
 | **Ctrl+C** | Con texto seleccionado, lo copia; sin selección, interrumpe el programa, como siempre. |
-| **Ctrl+V** | Pega. |
+| **Ctrl+V** | Pega. Con una imagen o archivos copiados (sin texto), escribe su ruta. |
 | **F6** / **Shift+F6** | Sale de la consola a la sección siguiente / anterior. |
 | **Ctrl+Num 1** … **Ctrl+Num 5** | Sale de la consola a esa sección. |
 

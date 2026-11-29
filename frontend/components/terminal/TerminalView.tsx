@@ -17,7 +17,9 @@ import {
   rutasDeArchivosExternos,
   useConsolaDestino,
 } from "@/lib/consolaSoltar";
+import { rutasDelPegado } from "@/lib/pegarPortapapeles";
 import { autoFocoPermitido } from "@/lib/teclado/focoDom";
+import { avisarFallo } from "@/stores/avisosStore";
 import { useTabsStore } from "@/stores/tabsStore";
 import { useTerminalStore } from "@/stores/terminalStore";
 import styles from "./TerminalView.module.css";
@@ -98,9 +100,16 @@ export function TerminalView({ termId }: { termId: string }) {
     // Va en el contenedor de React y no en `term.element`, que sobrevive a los
     // remounts: ahí el manejador se acumularía uno por montaje, que es el mismo
     // pegado múltiple por otra puerta.
+    //
+    // Sin texto, una imagen o archivos copiados (`FUN-S-48`): se escribe su
+    // ruta, igual que al soltarlos (`lib/pegarPortapapeles.ts`).
     const alPegar = (ev: ClipboardEvent) => {
       const texto = ev.clipboardData?.getData("text");
-      if (texto === undefined || texto === "") return;
+      if (texto === undefined || texto === "") {
+        const rutas = rutasDelPegado(ev);
+        if (rutas) void rutas.then((r) => escribirRutas(termId, r)).catch(avisarFallo("pegar la imagen"));
+        return;
+      }
       ev.preventDefault();
       ev.stopPropagation();
       inst.term.paste(texto);

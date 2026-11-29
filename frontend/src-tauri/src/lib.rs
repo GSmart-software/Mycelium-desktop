@@ -19,6 +19,7 @@ mod marco;
 mod mycignore;
 mod navegacion;
 mod panel_claude;
+mod pegar;
 mod pellizco;
 mod prefs_vault;
 mod recordatorios;
@@ -294,6 +295,8 @@ pub fn run() {
             dialogos::elegir_zip,
             exportaciones::elegir_destino_exportacion,
             exportaciones::escribir_exportacion,
+            pegar::portapapeles_archivos,
+            pegar::pegar_imagen,
             exportaciones::revelar_exportacion,
             indice::abrir_indice_vault,
             indice::reconstruir_indice_vault,
