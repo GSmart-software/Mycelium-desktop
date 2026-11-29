@@ -220,11 +220,8 @@
 
 .sec h3 {
   margin: 0 -10px 6px;
-  padding: 7px 10px;
+  padding: 0;
   border-radius: 9px 9px 0 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -232,6 +229,63 @@
   color: var(--sec-tx);
   background: color-mix(in srgb, var(--sec) 13%, var(--mic-bg-surface));
   border-bottom: 1px solid color-mix(in srgb, var(--sec) 28%, var(--mic-border));
+}
+
+/* La cabecera entera es el botón que pliega y despliega la sección. */
+.secBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.secBtn:hover {
+  background: color-mix(in srgb, var(--sec) 8%, transparent);
+}
+
+.secBtn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--mic-focus);
+}
+
+.chev {
+  flex: none;
+  margin-left: -2px;
+}
+
+.chevPlegado {
+  transform: rotate(-90deg);
+}
+
+.nvSec {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--tb-ia);
+}
+
+/* Plegada: solo la cabecera, redondeada y sin la raya de abajo. */
+.secPlegada {
+  padding-bottom: 0;
+}
+
+.secPlegada h3 {
+  margin-bottom: 0;
+  border-radius: 9px;
+  border-bottom-color: transparent;
+}
+
+/* Al desplegarse, el cuerpo entra una vez (180 ms). */
+.secCuerpo {
+  animation: entrar 180ms ease-out;
 }
 
 .sec h3 small {

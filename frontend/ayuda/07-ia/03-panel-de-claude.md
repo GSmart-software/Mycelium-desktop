@@ -86,6 +86,8 @@ una nota, copiar su id y terminarla.
 A la derecha, el **tablero** es la memoria de trabajo de la sesión: decisiones, anotaciones y
 lo que se fijó. Lo que deba durar, llévalo al vault. Se pliega a una tira; en una pestaña
 angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl+Shift+B**).
+Cada sección se pliega y despliega con un clic en su cabecera (o **Enter** con el foco en ella):
+plegada sigue mostrando su número y lo nuevo, y Mycelium recuerda cuáles dejaste plegadas.
 
 **Por decidir**, arriba de todo y en ámbar, junta las decisiones que Claude dejó para ti: las
 preguntas de sus respuestas que no detienen la sesión («¿uso X o Y?», «¿lo publico ya?») y que

@@ -77,6 +77,8 @@ export function SeccionPorDecidir({
   // Las descartadas no se muestran: el usuario ya dijo que no hacía falta.
   const cerradas = items.filter((p) => p.estado === "respondida" || p.estado === "resuelta").reverse();
   const nuevos = abiertas.filter((p) => !p.visto).length + cerradas.filter((p) => !p.visto).length;
+  // Una que Claude cerró y todavía no viste se muestra, aunque las cerradas estén ocultas.
+  const mostrarCerradas = verCerradas || cerradas.some((p) => !p.visto);
 
   return (
     <section className={cx(styles.sec, styles.secPd, plegada && styles.secPlegada)} aria-labelledby={`tb-pd-${sesion}`}>
@@ -88,7 +90,7 @@ export function SeccionPorDecidir({
         nuevos,
       )}
       {!plegada && (
-        <>
+        <div id={`tb-pd-${sesion}-cuerpo`} className={styles.secCuerpo}>
           {abiertas.length === 0 && <p className={styles.vacio}>Las decisiones que Claude deje para ti aparecen aquí.</p>}
           {abiertas.length > 0 && (
             <ul className={styles.lista}>
@@ -99,10 +101,10 @@ export function SeccionPorDecidir({
           )}
           {cerradas.length > 0 && (
             <>
-              <button type="button" className={styles.verCerradas} aria-expanded={verCerradas} onClick={() => setVerCerradas(!verCerradas)}>
-                {verCerradas ? "Ocultar" : "Ver"} {cerradas.length === 1 ? "1 cerrada" : `${cerradas.length} cerradas`}
+              <button type="button" className={styles.verCerradas} aria-expanded={mostrarCerradas} onClick={() => setVerCerradas(!mostrarCerradas)}>
+                {mostrarCerradas ? "Ocultar" : "Ver"} {cerradas.length === 1 ? "1 cerrada" : `${cerradas.length} cerradas`}
               </button>
-              {verCerradas && (
+              {mostrarCerradas && (
                 <ul className={cx(styles.lista, styles.cerradas)}>
                   {cerradas.map((p) => (
                     <ItemCerrado key={p.id} sesion={sesion} p={p} />
@@ -111,7 +113,7 @@ export function SeccionPorDecidir({
               )}
             </>
           )}
-        </>
+        </div>
       )}
     </section>
   );
