@@ -29,7 +29,7 @@ type Props = {
   vista: VistaSesion;
   origen: Origen;
   /** El botón «Tablero»: solo cuando el tablero no es columna (ancho < 900px). */
-  tablero: { visible: boolean; nuevos: number; abierto: boolean; alternar: () => void } | null;
+  tablero: { visible: boolean; nuevos: number; abierto: boolean; alternar: () => void; porDecidir?: number } | null;
   ventanaPropia: boolean;
   onDesprender: () => void;
   onVolver: () => void;
@@ -37,6 +37,12 @@ type Props = {
   /** Es una sesión de ejemplo: sin proceso detrás. */
   demo: boolean;
 };
+
+/** «3 nuevos · 2 por decidir», con su separador delante (o nada). */
+function textoTablero(nuevos: number, porDecidir: number, sep: string): string {
+  const partes = [nuevos ? `${nuevos} ${nuevos === 1 ? "nuevo" : "nuevos"}` : "", porDecidir ? `${porDecidir} por decidir` : ""].filter(Boolean);
+  return partes.length ? `${sep}${partes.join(" · ")}` : "";
+}
 
 export function CabeceraChat({ vista, tablero, ventanaPropia, onDesprender, onVolver, navegar, demo }: Props) {
   const estado = estadoEnPalabras(vista);
@@ -122,12 +128,16 @@ export function CabeceraChat({ vista, tablero, ventanaPropia, onDesprender, onVo
           type="button"
           className={styles.icbtn}
           aria-pressed={tablero.abierto}
-          title={`Tablero de la sesión${tablero.nuevos ? `: ${tablero.nuevos} ${tablero.nuevos === 1 ? "nuevo" : "nuevos"}` : ""} (Ctrl+Shift+B)`}
-          aria-label={`Tablero${tablero.nuevos ? `, ${tablero.nuevos} ${tablero.nuevos === 1 ? "nuevo" : "nuevos"}` : ""}`}
+          title={`Tablero de la sesión${textoTablero(tablero.nuevos, tablero.porDecidir ?? 0, ": ")} (Ctrl+Shift+B)`}
+          aria-label={`Tablero${textoTablero(tablero.nuevos, tablero.porDecidir ?? 0, ", ")}`}
           onClick={tablero.alternar}
         >
           <PanelRight size={16} aria-hidden />
-          {tablero.nuevos > 0 && <span className={styles.badge}>{tablero.nuevos > 9 ? "9+" : tablero.nuevos}</span>}
+          {(tablero.porDecidir ?? 0) > 0 ? (
+            <span className={`${styles.badge} ${styles.badgeDecidir}`}>{tablero.porDecidir! > 9 ? "9+" : tablero.porDecidir}</span>
+          ) : (
+            tablero.nuevos > 0 && <span className={styles.badge}>{tablero.nuevos > 9 ? "9+" : tablero.nuevos}</span>
+          )}
         </button>
       )}
       <button

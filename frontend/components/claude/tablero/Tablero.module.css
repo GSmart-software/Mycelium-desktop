@@ -125,6 +125,99 @@
   --sec: var(--mic-accent);
 }
 
+/* «Por decidir»: el color de aviso (ámbar), mezclado con la tinta como los demás. */
+.secPd {
+  --sec: var(--mic-callout-warning-border);
+  --sec-tx: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--sec) var(--tb-tinta), var(--mic-text-primary)));
+}
+
+.pregunta {
+  display: block;
+  font-weight: 600;
+}
+
+.opciones {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.opcion {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--mic-text-primary);
+  border: 1px solid color-mix(in srgb, var(--sec) 35%, var(--mic-border));
+  background: var(--mic-bg-surface);
+}
+
+.opcion:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sec) 10%, var(--mic-bg-surface));
+}
+
+.opcion:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.opcion small {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--sec-tx);
+}
+
+.recomendada {
+  border-color: var(--sec-tx);
+  box-shadow: inset 2px 0 0 var(--sec-tx);
+}
+
+.responder {
+  margin-top: 6px;
+}
+
+.responder input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--mic-text-primary);
+  font-family: inherit;
+  background: var(--mic-bg-canvas);
+  border: 1px solid var(--mic-border);
+}
+
+.responder input:focus-visible {
+  outline: none;
+  border-color: var(--mic-focus);
+}
+
+.responder input::placeholder {
+  color: var(--tb-tenue);
+}
+
+.verCerradas {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--tb-tenue);
+}
+
+.verCerradas:hover {
+  color: var(--mic-text-primary);
+  text-decoration: underline;
+}
+
+/* Las cerradas, tenues: ya no esperan a nadie. */
+.cerradas {
+  opacity: 0.75;
+}
+
 .sec h3 {
   margin: 0 -10px 6px;
   padding: 7px 10px;
@@ -674,6 +767,10 @@
 
 .tiraFij {
   color: color-mix(in srgb, var(--mic-accent) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraPd {
+  color: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--mic-callout-warning-border) var(--tb-tinta), var(--mic-text-primary)));
 }
 
 @keyframes entrar {

@@ -589,3 +589,12 @@
 .lejos p {
   margin: 0;
 }
+
+/* El botón Tablero con decisiones de «Por decidir» esperando: el número en ámbar. */
+.badgeDecidir {
+  background: var(--mic-claude-aviso-texto);
+  color: var(--mic-bg-canvas);
+}
+:global(:root:not([data-dark="true"])) .badgeDecidir {
+  color: var(--mic-bg-canvas);
+}

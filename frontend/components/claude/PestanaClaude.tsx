@@ -290,6 +290,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const tableroPlegado = useClaudeUi((s) => s.tableroPlegado);
   const anchoTablero = useClaudeUi((s) => s.anchoTablero);
   const nuevosTablero = useTablero((s) => s.nuevos(sesion));
+  const porDecidirTablero = useTablero((s) => s.porDecidir(sesion));
   const vistaDerecha = useClaudeUi((s) => s.vistaDerecha);
   const panelesMods = usePanelClaude((s) => s.mods[sesion]?.paneles.length ?? 0);
   // La vista «Mods» se ofrece si la sesión tiene la capacidad y algún mod dibuja
@@ -591,7 +592,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
 
   const terminada = fase === "sesion" && vista?.estado === "terminada" && !demo;
   const derecha = hayMods ? vistaDerecha : "tablero";
-  const selector = hayMods ? <SelectorDerecho actual={derecha} paneles={panelesMods} /> : undefined;
+  const selector = hayMods ? <SelectorDerecho actual={derecha} paneles={panelesMods} porDecidir={porDecidirTablero} /> : undefined;
   const tira = izqPlegado || ancho === "angosto";
   // El panel derecho: lo guardado, acotado a lo que entra. En columna, que el
   // chat conserve `ANCHO_CHAT_MIN` junto al panel izquierdo (224px o su tira
@@ -634,7 +635,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
               origen={origen}
               demo={demo}
               ventanaPropia={ventanaPropia}
-              tablero={{ visible: ancho !== "ancho", nuevos: nuevosTablero, abierto: cajon, alternar: alternarTablero }}
+              tablero={{ visible: ancho !== "ancho", nuevos: nuevosTablero, abierto: cajon, alternar: alternarTablero, porDecidir: porDecidirTablero }}
               onDesprender={() => void desprender(sesion, origen)}
               onVolver={() => void volverAMycelium()}
               navegar={navegar}

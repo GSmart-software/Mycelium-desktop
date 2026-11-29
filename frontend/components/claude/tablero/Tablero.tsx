@@ -1,7 +1,8 @@
 "use client";
 /**
  * El tablero de la sesión (`FUN-XL-06`, spec § 5): la memoria de trabajo de
- * corto plazo. Una línea fija, tres secciones en sus cajas (Decisiones,
+ * corto plazo. Una línea fija, «Por decidir» (lo que Claude deja para que el
+ * usuario decida, `PorDecidir.tsx`) y tres secciones en sus cajas (Decisiones,
  * Anotaciones, Fijados), lo nuevo marcado hasta que se ve, el campo del pie para
  * que el usuario escriba, Exportar a una nota y «Llevar al vault».
  *
@@ -9,7 +10,7 @@
  * novedades; en cajón (< 900px) lleva su ×. El estado vive en
  * `stores/tableroStore.ts`; el cascarón lo monta con `PropsTablero`.
  */
-import { FileOutput, Flag, Leaf, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
+import { FileOutput, Flag, Leaf, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { abrirNota } from "@/lib/comandos/navegar";
@@ -25,6 +26,7 @@ import { estadoDeRuta, useTablero } from "@/stores/tableroStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import { horaCorta, useVistoAlVer } from "./comun";
 import LlevarAlVault, { type InicialLlevar } from "./LlevarAlVault";
+import { SeccionPorDecidir } from "./PorDecidir";
 import styles from "./Tablero.module.css";
 
 export type PropsTablero = {
@@ -59,12 +61,15 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
   const ano = useMemo(() => (tablero?.anotaciones ?? []).filter(vivo), [tablero]);
   const fij = useMemo(() => (tablero?.fijados ?? []).filter(vivo), [tablero]);
   const pro = useMemo(() => (tablero?.propuestas ?? []).filter(vivo), [tablero]);
+  const pd = useMemo(() => tablero?.porDecidir ?? [], [tablero]);
+  const pdAbiertas = pd.filter((p) => p.estado === "abierta").length;
+  const nPd = pd.filter((p) => !p.visto && p.estado !== "descartada").length;
   const nuevosDe = (xs: { visto: boolean }[]) => xs.filter((x) => !x.visto).length;
   const propuestasNuevas = nuevosDe(pro);
   const nDec = nuevosDe(dec);
   const nAno = nuevosDe(ano);
   const nFij = nuevosDe(fij);
-  const nuevos = nDec + nAno + nFij + propuestasNuevas;
+  const nuevos = nDec + nAno + nFij + propuestasNuevas + nPd;
 
   const enviar = () => {
     const t = borrador.trim();
@@ -110,6 +115,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
           </button>
         </div>
         <div className={styles.tira}>
+          {pd.length > 0 && boton(styles.tiraPd, MessageCircleQuestion, pdAbiertas, "Por decidir")}
           {boton(styles.tiraDec, Flag, nDec + propuestasNuevas, "Decisiones")}
           {boton(styles.tiraAno, Leaf, nAno, "Anotaciones")}
           {boton(styles.tiraFij, Pin, nFij, "Fijados")}
@@ -150,6 +156,16 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
         </span>
       </p>
       <div className={styles.cuerpo}>
+        <SeccionPorDecidir
+          sesion={sesion}
+          items={pd}
+          plegada={false}
+          cabecera={(titulo, numero) => (
+            <h3 id={`tb-pd-${sesion}`}>
+              {titulo} <small>{numero}</small>
+            </h3>
+          )}
+        />
         <section className={cx(styles.sec, styles.secDec)} aria-labelledby={`tb-dec-${sesion}`}>
           <h3 id={`tb-dec-${sesion}`}>
             <Flag size={14} aria-hidden /> Decisiones <small>{dec.length}</small>
@@ -248,6 +264,7 @@ function ItemNota({
       <Icono aria-hidden />
       <div className={styles.tx}>
         <span>{item.texto}</span>
+        {item.tipo === "decision" && item.pregunta && <span className={styles.porque}>Sobre «{item.pregunta}»</span>}
         {item.tipo === "decision" && item.porque && <span className={styles.porque}>Porque {item.porque}</span>}
         <Autor autor={item.autor} creado={item.creado} nuevo={nuevo} />
         {item.enVault ? (

@@ -531,3 +531,8 @@
   background: var(--mic-callout-warning-border);
   color: #1b1203;
 }
+
+/* «2 por decidir» en la línea de estado de una sesión. */
+.porDecidir {
+  color: var(--mic-claude-aviso-texto);
+}
