@@ -203,6 +203,14 @@
  *
  *   **Patch**: correcciones y dos ajustes de algo que ya existe (la consola).
  *   Ver `docs/estado/Version 2.9.1.md`.
+ * - `2.10.0` — **el panel de Claude Code** (`FUN-XL-06`): una pestaña para trabajar
+ *   con Claude Code dentro de Mycelium, con conversación, permisos, tablero de la
+ *   sesión, decisiones pendientes, los mods del usuario y el modo `!`; la búsqueda
+ *   encuentra por nombre los archivos que no son notas (`FUN-S-47`); y mejoras de
+ *   seguridad (`DEF-189` a `DEF-214`).
+ *
+ *   **Minor**: una capacidad nueva que el usuario cuenta como novedad; no rompe nada
+ *   de lo que existe, así que no es major. Ver `docs/estado/Version 2.10.0.md`.
  *
  * OJO: `FRAMEWORK_IA_VERSION` (`lib/ia/versionFramework.ts`) versiona las instrucciones
  * que se generan en el vault y es INDEPENDIENTE de esta versión. La deuda que
@@ -212,4 +220,4 @@
  * no se edita a mano. Con la `2.3.0` va por **1.7.0**: una skill por
  * herramienta y el MCP de control.
  */
-export const APP_VERSION = "2.9.1";
+export const APP_VERSION = "2.10.0";
