@@ -125,7 +125,10 @@ export function diferenciaDeTextos(ruta, viejo, nuevo) {
     lineas.push({ tipo: l.tipo, texto: l.texto, numero: l.tipo === "-" ? l.viejo : l.nuevo });
   });
 
-  return { ruta, lineas, agregadas, quitadas };
+  // `total`: cuántas líneas tendría la hoja sin el tope, para decir «se muestran 400 de N».
+  let total = 0;
+  for (const c of conservar) total += c;
+  return { ruta, lineas, agregadas, quitadas, ...(total > lineas.length ? { total } : {}) };
 }
 
 /**
