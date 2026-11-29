@@ -343,7 +343,8 @@ fn permitidas<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) -> bool {
 /// módulo): `is_devtools_open` da siempre `false`, así que acá solo se abren.
 ///
 /// `forzar` lo manda solo un comando interno de la paleta, que no depende del
-/// interruptor (no es una frontera: ver el módulo). No cambia el estado: los
+/// interruptor, y Rust lo respeta solo con el modo desarrollador encendido
+/// (que pide confirmación nativa al encenderse). No cambia el estado: los
 /// atajos nativos siguen como estaban.
 #[tauri::command]
 pub fn alternar_devtools(webview: tauri::WebviewWindow, forzar: Option<bool>) -> Result<(), String> {
@@ -351,7 +352,11 @@ pub fn alternar_devtools(webview: tauri::WebviewWindow, forzar: Option<bool>) ->
         webview.close_devtools();
         return Ok(());
     }
-    if !(forzar == Some(true) || permitidas(webview.app_handle(), webview.label())) {
+    // `forzar` vale solo con el modo desarrollador encendido, que se enciende
+    // con una confirmación nativa (`actualizador::updater_set_dev`): sin esto,
+    // un `invoke` con `forzar` saltaba el interruptor del vault.
+    let forzada = forzar == Some(true) && crate::actualizador::modo_dev_activo(webview.app_handle());
+    if !(forzada || permitidas(webview.app_handle(), webview.label())) {
         return Err(
             "Las herramientas de desarrollo están apagadas en este vault. Se encienden en Configuración → Avanzado."
                 .to_string(),

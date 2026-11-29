@@ -172,21 +172,87 @@ fn sha_valido(s: &str) -> bool {
     s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// La URL del manifiesto: la variable de entorno, o `urlManifiesto` en
-/// `config.json`, o la publicada. Una carpeta o ruta local se convierte en
-/// `file://`, y a una carpeta se le agrega `manifiesto.json`.
+/// Orígenes de los que se acepta un manifiesto guardado en `config.json` sin
+/// preguntar: el publicado. Otro origen `https` solo entra con una
+/// confirmación nativa (`diccionarios_config_escribir`); `http`, `file:` y las
+/// rutas locales, nunca desde la configuración (solo con la variable de
+/// entorno, que la webview no puede fijar).
+const ORIGENES_MANIFIESTO: &[&str] = &["https://pub-4a4b6d7b99be4917a2fe0074be9dfa40.r2.dev"];
+
+/// Cómo se admite una `urlManifiesto` que llega por la configuración.
+#[derive(Debug, PartialEq)]
+enum OrigenManifiesto {
+    /// De la lista cerrada: se guarda sin preguntar.
+    Oficial,
+    /// Otro servidor `https`: solo con confirmación nativa. Lleva la URL ya
+    /// normalizada, que es la que se muestra.
+    Ajeno(String),
+}
+
+/// Valida una `urlManifiesto` de la configuración. Pura, testeable.
+fn clasificar_url_config(valor: &str) -> Result<OrigenManifiesto, String> {
+    let valor = valor.trim();
+    let url = tauri::Url::parse(valor)
+        .map_err(|_| "El manifiesto de diccionarios tiene que ser una URL https://.".to_string())?;
+    if url.scheme() != "https" || url.host_str().map_or(true, str::is_empty) {
+        return Err("El manifiesto de diccionarios tiene que ser una URL https:// (no se admiten \
+                    http, file: ni rutas locales)."
+            .into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("La URL del manifiesto no puede llevar usuario ni contraseña.".into());
+    }
+    let origen = url.origin().ascii_serialization();
+    if ORIGENES_MANIFIESTO.contains(&origen.as_str()) {
+        Ok(OrigenManifiesto::Oficial)
+    } else {
+        Ok(OrigenManifiesto::Ajeno(normalizar_url_manifiesto(valor)))
+    }
+}
+
+/// `urlManifiesto` de un `config.json`, si la trae (texto no vacío).
+fn url_de_config(config: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(config)
+        .ok()?
+        .get("urlManifiesto")?
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+/// El manifiesto de desarrollo de la variable de entorno, si hay. Solo con él
+/// se leen `http` y archivos locales.
+fn manifiesto_de_entorno() -> Option<String> {
+    std::env::var(VARIABLE_MANIFIESTO).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// La URL del manifiesto: la variable de entorno (desarrollo: admite una
+/// carpeta o ruta local, que se convierte en `file://`, y a una carpeta se le
+/// agrega `manifiesto.json`), o `urlManifiesto` en `config.json` si es `https`,
+/// o la publicada.
 fn url_manifiesto(config: Option<&str>) -> String {
-    let elegida = std::env::var(VARIABLE_MANIFIESTO)
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| {
-            config
-                .and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok())
-                .and_then(|v| v.get("urlManifiesto").and_then(|u| u.as_str()).map(str::to_string))
-                .filter(|v| !v.trim().is_empty())
-        })
-        .unwrap_or_else(|| MANIFIESTO_DEFECTO.to_string());
-    normalizar_url_manifiesto(elegida.trim())
+    if let Some(entorno) = manifiesto_de_entorno() {
+        return normalizar_url_manifiesto(entorno.trim());
+    }
+    url_manifiesto_de_config(config)
+}
+
+/// La parte de `url_manifiesto` que no depende del entorno. Pura, testeable.
+fn url_manifiesto_de_config(config: Option<&str>) -> String {
+    match config.and_then(url_de_config) {
+        // Una config vieja o escrita a mano con `http`, `file:` o una ruta se
+        // ignora: se usa la publicada.
+        Some(u) if clasificar_url_config(&u).is_ok() => normalizar_url_manifiesto(&u),
+        _ => MANIFIESTO_DEFECTO.to_string(),
+    }
+}
+
+/// ¿Se puede leer esta URL? `https` siempre; `http` y `file:` solo con el
+/// manifiesto de desarrollo de la variable de entorno. Pura, testeable.
+fn esquema_permitido(url: &str, desarrollo: bool) -> bool {
+    url.starts_with("https://")
+        || (desarrollo && (url.starts_with("http://") || url.starts_with("file:")))
 }
 
 fn normalizar_url_manifiesto(valor: &str) -> String {
@@ -218,6 +284,13 @@ enum Fuente {
 
 impl Fuente {
     async fn abrir(url: &str) -> Result<Fuente, String> {
+        // Las URLs de las descargas llegan de la webview: sin este control, un
+        // `file:` copiaba un archivo cualquiera del disco a la carpeta de
+        // diccionarios, de donde `diccionarios_leer` lo devolvía.
+        // En los tests se baja de archivos temporales, como en desarrollo.
+        if !esquema_permitido(url, cfg!(test) || manifiesto_de_entorno().is_some()) {
+            return Err(format!("Origen no admitido para los diccionarios: {url}"));
+        }
         if url.starts_with("file:") {
             let ruta = tauri::Url::parse(url)
                 .ok()
@@ -545,10 +618,35 @@ pub fn diccionarios_config_leer(app: tauri::AppHandle) -> Result<Option<String>,
 }
 
 /// Guarda la configuración (opaca: el esquema lo decide el frontend) y avisa a
-/// las demás ventanas.
+/// las demás ventanas. Lo único que Rust mira es `urlManifiesto`: si cambia a
+/// un origen fuera de la lista cerrada, pide confirmación nativa mostrando la
+/// URL; si no es `https`, se rechaza. Quitarla o volver al oficial no pregunta.
 #[tauri::command]
-pub fn diccionarios_config_escribir(app: tauri::AppHandle, contenido: String) -> Result<(), String> {
+pub async fn diccionarios_config_escribir(ventana: tauri::Window, contenido: String) -> Result<(), String> {
+    let app = ventana.app_handle().clone();
     let dir = base(&app)?;
+    let anterior = std::fs::read_to_string(dir.join(CONFIG)).ok();
+    let pedida = url_de_config(&contenido);
+    if let Some(url) = &pedida {
+        if pedida != anterior.as_deref().and_then(url_de_config) {
+            if let OrigenManifiesto::Ajeno(normalizada) = clasificar_url_config(url)? {
+                let ok = crate::dialogos::confirmar_nativo(
+                    &ventana,
+                    "¿Cambiar el origen de los diccionarios?",
+                    format!(
+                        "Mycelium leerá la lista de diccionarios del corrector desde:\n\n{normalizada}\n\n\
+                         en lugar del servidor oficial, y descargará de ahí los que elijas.\n\n\
+                         Cámbialo solo si lo pediste tú."
+                    ),
+                    "Cambiar",
+                )
+                .await;
+                if !ok {
+                    return Err("No se cambió el origen de los diccionarios.".into());
+                }
+            }
+        }
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
     escribir_atomico(&dir.join(CONFIG), &contenido)?;
     let _ = app.emit(EVENTO_CAMBIOS, ());
@@ -652,12 +750,47 @@ mod tests {
         let dir = temporal("url");
         let u = normalizar_url_manifiesto(&dir.to_string_lossy());
         assert!(u.starts_with("file:///") && u.ends_with("/manifiesto.json"), "{u}");
-        // La del config.json, si no hay variable de entorno.
-        if std::env::var(VARIABLE_MANIFIESTO).is_err() {
-            assert_eq!(url_manifiesto(Some(r#"{"urlManifiesto":"http://h/m.json"}"#)), "http://h/m.json");
-            assert_eq!(url_manifiesto(Some("{}")), MANIFIESTO_DEFECTO);
-            assert_eq!(url_manifiesto(None), MANIFIESTO_DEFECTO);
+        // La del config.json: solo https; lo demás cae en la publicada.
+        assert_eq!(url_manifiesto_de_config(Some(r#"{"urlManifiesto":"https://h.dev/m.json"}"#)), "https://h.dev/m.json");
+        assert_eq!(url_manifiesto_de_config(Some(r#"{"urlManifiesto":"http://h/m.json"}"#)), MANIFIESTO_DEFECTO);
+        assert_eq!(url_manifiesto_de_config(Some(r#"{"urlManifiesto":"file:///C:/x/m.json"}"#)), MANIFIESTO_DEFECTO);
+        assert_eq!(url_manifiesto_de_config(Some(r#"{"urlManifiesto":"C:\\x\\m.json"}"#)), MANIFIESTO_DEFECTO);
+        assert_eq!(url_manifiesto_de_config(Some("{}")), MANIFIESTO_DEFECTO);
+        assert_eq!(url_manifiesto_de_config(None), MANIFIESTO_DEFECTO);
+    }
+
+    #[test]
+    fn el_manifiesto_de_la_config_tiene_lista_cerrada_de_origenes() {
+        assert_eq!(clasificar_url_config(MANIFIESTO_DEFECTO), Ok(OrigenManifiesto::Oficial));
+        assert_eq!(
+            clasificar_url_config("https://otro.dev/dic/"),
+            Ok(OrigenManifiesto::Ajeno("https://otro.dev/dic/manifiesto.json".into()))
+        );
+        // Mismo host con otro puerto: otro origen.
+        assert!(matches!(
+            clasificar_url_config("https://pub-4a4b6d7b99be4917a2fe0074be9dfa40.r2.dev:8443/m.json"),
+            Ok(OrigenManifiesto::Ajeno(_))
+        ));
+        for mal in [
+            "http://pub-4a4b6d7b99be4917a2fe0074be9dfa40.r2.dev/diccionarios/manifiesto.json",
+            "file:///C:/x/manifiesto.json",
+            "C:\\x\\manifiesto.json",
+            "/tmp/manifiesto.json",
+            "redteam-cdp/manifiesto-testigo.json",
+            "https://u:p@otro.dev/m.json",
+        ] {
+            assert!(clasificar_url_config(mal).is_err(), "{mal}");
         }
+    }
+
+    #[test]
+    fn las_descargas_locales_o_en_claro_solo_en_desarrollo() {
+        assert!(esquema_permitido("https://x.dev/a.aff.gz", false));
+        assert!(!esquema_permitido("http://x.dev/a.aff.gz", false));
+        assert!(!esquema_permitido("file:///C:/Users/x/secreto.txt", false));
+        assert!(!esquema_permitido("C:/Users/x/secreto.txt", false));
+        assert!(esquema_permitido("http://localhost:8080/a.aff.gz", true));
+        assert!(esquema_permitido("file:///C:/x/a.aff.gz", true));
     }
 
     #[test]
