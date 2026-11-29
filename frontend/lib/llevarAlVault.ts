@@ -164,8 +164,10 @@ export async function escribirNotaNueva(
   tituloSesion: string,
   tocadas: readonly string[],
 ): Promise<{ ruta: string; mapa: string | null }> {
-  const destino = carpeta.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (destino) await asegurarCarpeta(destino);
+  let destino = carpeta.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  // `asegurarCarpeta` devuelve la ruta real: la carpeta que ya existe, si solo
+  // cambian las mayúsculas.
+  if (destino) destino = await asegurarCarpeta(destino);
   const id = await useVaultStore.getState().createNota(destino || null, "markdown", titulo.trim() || tituloPropuesto(item.texto));
   const final = useVaultStore.getState().notas.find((n) => n.id === id)?.titulo ?? tituloDe(id);
   const espora = esporaPara(item.tipo);

@@ -278,15 +278,58 @@ pub(crate) fn crear_directorio_en(vault_ruta: String, ruta_rel: String) -> Resul
         .map_err(|e| format!("No se pudo crear {}: {e}", destino.display()))
 }
 
+/// Mensaje de `crear_nota` y `copiar_archivo` cuando el destino ya existe. El
+/// frontend lo reconoce por el prefijo.
+const YA_EXISTE: &str = "Ya existe un archivo con ese nombre";
+
+/// Abre `destino` para escribir **solo si no existe** (`create_new`): la
+/// comprobación y la creación son una sola operación del sistema, así que nada
+/// se cuela entre medio. En Windows y macOS, «existe» incluye el mismo nombre
+/// con otras mayúsculas.
+fn crear_nuevo(destino: &Path, destino_rel: &str) -> Result<std::fs::File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destino)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("{YA_EXISTE}: {destino_rel}")
+            } else {
+                format!("No se pudo crear {destino_rel}: {e}")
+            }
+        })
+}
+
+/// Crea una nota **nueva y vacía** en `ruta_rel` y devuelve su `mtime` (como
+/// `escribir_nota`). A diferencia de `escribir_nota`, que guarda y por eso
+/// reemplaza, esta nunca escribe sobre un archivo que ya está: si el nombre
+/// elegido por el frontend resultó ocupado en el disco (otra nota con otras
+/// mayúsculas, un archivo que el índice todavía no vio), falla con `YA_EXISTE`
+/// y el archivo existente queda intacto.
+pub(crate) fn crear_nota_en(vault_ruta: String, ruta_rel: String) -> Result<i64, String> {
+    let base = base_vault(&vault_ruta)?;
+    let destino = ruta_segura(&base, &ruta_rel)?;
+    asegurar_padre(&destino)?;
+    let archivo = crear_nuevo(&destino, &ruta_rel)?;
+    Ok(archivo.metadata().map(|m| crate::archivos::mtime_ms(&m)).unwrap_or(0))
+}
+
 /// Copia un archivo dentro del vault (para duplicar notas). Crea el padre.
+/// Como `crear_nota`, nunca reemplaza un archivo que ya ocupa el destino.
 pub(crate) fn copiar_archivo_en(vault_ruta: String, origen_rel: String, destino_rel: String) -> Result<(), String> {
     let base = base_vault(&vault_ruta)?;
     let origen = ruta_segura(&base, &origen_rel)?;
     let destino = ruta_segura(&base, &destino_rel)?;
+    let mut entrada =
+        std::fs::File::open(&origen).map_err(|e| format!("No se pudo copiar {origen_rel} → {destino_rel}: {e}"))?;
     asegurar_padre(&destino)?;
-    std::fs::copy(&origen, &destino)
-        .map(|_| ())
-        .map_err(|e| format!("No se pudo copiar {origen_rel} → {destino_rel}: {e}"))
+    let mut salida = crear_nuevo(&destino, &destino_rel)?;
+    if let Err(e) = std::io::copy(&mut entrada, &mut salida) {
+        drop(salida);
+        let _ = std::fs::remove_file(&destino); // no dejar una copia a medias
+        return Err(format!("No se pudo copiar {origen_rel} → {destino_rel}: {e}"));
+    }
+    Ok(())
 }
 
 /// Mueve un archivo o carpeta a la papelera del vault
@@ -828,6 +871,12 @@ pub fn mover_ruta(ventana: tauri::Window, vault_ruta: String, origen_rel: String
 #[tauri::command(async)]
 pub fn crear_directorio(ventana: tauri::Window, vault_ruta: String, ruta_rel: String) -> Result<(), String> {
     crear_directorio_en(base(&ventana, &vault_ruta)?, ruta_rel)
+}
+
+/// Ver `crear_nota_en`.
+#[tauri::command(async)]
+pub fn crear_nota(ventana: tauri::Window, vault_ruta: String, ruta_rel: String) -> Result<i64, String> {
+    crear_nota_en(base(&ventana, &vault_ruta)?, ruta_rel)
 }
 
 /// Ver `copiar_archivo_en`.
@@ -1373,6 +1422,28 @@ mod tests {
         assert_eq!(quedo, "Sub 1");
         assert_eq!(std::fs::read_to_string(base.join("Sub/b.md")).unwrap(), "b-nueva");
         assert_eq!(std::fs::read_to_string(base.join("Sub 1/a.md")).unwrap(), "a-vieja");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Crear una nota nueva o duplicar nunca reemplaza un archivo existente;
+    /// en Windows, tampoco el mismo nombre con otras mayúsculas.
+    #[test]
+    fn crear_y_copiar_no_pisan_un_archivo_existente() {
+        let base = tmp_vault("crear-nuevo");
+        let v = base.to_string_lossy().to_string();
+        escribir_nota_en(v.clone(), "sin título.md".into(), "VICTIMA".into()).unwrap();
+        let e = crear_nota_en(v.clone(), "sin título.md".into()).unwrap_err();
+        assert!(e.starts_with(YA_EXISTE), "{e}");
+        #[cfg(windows)]
+        assert!(crear_nota_en(v.clone(), "Sin título.md".into()).is_err());
+        assert_eq!(std::fs::read_to_string(base.join("sin título.md")).unwrap(), "VICTIMA");
+
+        assert!(crear_nota_en(v.clone(), "Sub/nueva.md".into()).is_ok());
+        assert_eq!(std::fs::read_to_string(base.join("Sub/nueva.md")).unwrap(), "");
+
+        escribir_nota_en(v.clone(), "otra.md".into(), "OTRA".into()).unwrap();
+        assert!(copiar_archivo_en(v.clone(), "otra.md".into(), "sin título.md".into()).is_err());
+        assert_eq!(std::fs::read_to_string(base.join("sin título.md")).unwrap(), "VICTIMA");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

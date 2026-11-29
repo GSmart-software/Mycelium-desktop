@@ -453,6 +453,14 @@ function vaultEnMemoria(inicial) {
         mtimes.set(a.destinoRel, mtimes.get(a.origenRel));
         archivos.delete(a.origenRel);
         return null;
+      case "crear_nota":
+        // Como Rust: nunca reemplaza, sin distinguir mayúsculas (Windows).
+        if ([...archivos.keys()].some((k) => k.toLowerCase() === a.rutaRel.toLowerCase())) {
+          throw `Ya existe un archivo con ese nombre: ${a.rutaRel}`;
+        }
+        archivos.set(a.rutaRel, "");
+        mtimes.set(a.rutaRel, ++reloj);
+        return reloj;
       case "copiar_archivo":
         archivos.set(a.destinoRel, archivos.get(a.origenRel));
         mtimes.set(a.destinoRel, ++reloj);
@@ -691,6 +699,18 @@ test("papelera: los enlaces pasan a la homónima o a rotos, y vuelven al recuper
   await papeleraDb.recuperarNota("Plan.md");
   g = await comparar();
   assert.ok(aristasDesde(g, "Zeta/Idea.md").includes("Plan.md"));
+  client.setExecutor(null);
+});
+
+test("crear no reutiliza un nombre ocupado con otras mayúsculas", { skip: sinSqlite }, async () => {
+  const { archivos } = await abrir({ ...VAULT, "sin título.md": "VICTIMA" });
+  const { id } = await notasDb.crearNota(contexto.LOCAL_VAULT_ID, null, "Sin título", "markdown");
+  assert.equal(id, "Sin título 1.md");
+  assert.equal(archivos.get("sin título.md"), "VICTIMA");
+  // Y si el disco tiene uno que el índice no vio, crear falla sin tocarlo.
+  archivos.set("Fantasma.md", "NO TOCAR");
+  await assert.rejects(notasDb.crearNota(contexto.LOCAL_VAULT_ID, null, "fantasma", "markdown"));
+  assert.equal(archivos.get("Fantasma.md"), "NO TOCAR");
   client.setExecutor(null);
 });
 

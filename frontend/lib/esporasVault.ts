@@ -65,8 +65,16 @@ export async function leerEspora(id: string): Promise<string> {
 export async function asegurarCarpeta(ruta: string): Promise<string> {
   let acumulado: string | null = null;
   for (const segmento of ruta.split("/")) {
-    const id: string = acumulado ? `${acumulado}/${segmento}` : segmento;
-    if (!useVaultStore.getState().carpetas.some((c) => c.id === id)) {
+    const pedido: string = acumulado ? `${acumulado}/${segmento}` : segmento;
+    // La carpeta que ya existe con otras mayúsculas ES esta (Windows y macOS no
+    // las distinguen): se usa la del árbol, con su nombre real. Crear otra fila
+    // para el mismo directorio dejaba sus notas fuera de la elección de un
+    // nombre libre, y la nota nueva podía escribir encima de una de ellas.
+    const existente = useVaultStore
+      .getState()
+      .carpetas.find((c) => c.id.toLowerCase() === pedido.toLowerCase())?.id;
+    const id: string = existente ?? pedido;
+    if (existente === undefined) {
       await useVaultStore.getState().createCarpeta(segmento, acumulado);
       if (!useVaultStore.getState().carpetas.some((c) => c.id === id)) {
         throw new Error(
@@ -76,7 +84,7 @@ export async function asegurarCarpeta(ruta: string): Promise<string> {
     }
     acumulado = id;
   }
-  return ruta;
+  return acumulado ?? ruta;
 }
 
 /** Crea la carpeta de Esporas (y los ancestros que falten) si no existe. */
