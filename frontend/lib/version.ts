@@ -212,6 +212,17 @@
  *   **Minor**: una capacidad nueva que el usuario cuenta como novedad; no rompe nada
  *   de lo que existe, así que no es major. Ver `docs/estado/Version 2.10.0.md`.
  *
+ * - `2.10.1` — **ajustes del panel de Claude y del grafo**: las sesiones anteriores de la
+ *   terminal se abren con su conversación y se retoman (`DEF-215`); pegar una imagen o
+ *   archivos con Ctrl+V en la consola y en el panel (`FUN-S-48`); los avisos a la
+ *   derecha (`DEF-218`); los archivos de «Actividad de la IA» se abren con un clic
+ *   (`DEF-219`); los colores del grafo sin trabarse al escribir (`DEF-217`); las
+ *   aristas atenuadas de lejos (`DEF-220`); el tablero (`DEF-216`); Next 16.4.6 y
+ *   dependencias sin avisos.
+ *
+ *   **Patch**: corrige y completa lo que ya existe (pegar completa lo de soltar
+ *   archivos). Ver `docs/estado/Version 2.10.1.md`.
+ *
  * OJO: `FRAMEWORK_IA_VERSION` (`lib/ia/versionFramework.ts`) versiona las instrucciones
  * que se generan en el vault y es INDEPENDIENTE de esta versión. La deuda que
  * anotaba esta nota desde la 1.6.0 —la IA no conocía los `.base` ni los
@@ -220,4 +231,4 @@
  * no se edita a mano. Con la `2.3.0` va por **1.7.0**: una skill por
  * herramienta y el MCP de control.
  */
-export const APP_VERSION = "2.10.0";
+export const APP_VERSION = "2.10.1";
