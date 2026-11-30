@@ -3,7 +3,7 @@
  * Ayudas de la conversación (`FUN-XL-06`): abrir notas desde la pestaña, el
  * markdown de los globos, los enlaces de los pasos y la red de micelio del fondo.
  */
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { renderMarkdown } from "@/lib/markdown";
 import { markMissingWikilinks } from "@/lib/editor/wikilink";
@@ -158,6 +158,38 @@ function cargarExterna(marcador: HTMLElement) {
 }
 
 /**
+ * Cada cuánto, como mucho, se vuelve a armar el markdown de un globo que Claude
+ * está escribiendo (unas 7 veces por segundo). Armarlo con cada delta costaba
+ * ~2 ms por lote con globos largos (`DEF-221`); el ojo no distingue más.
+ */
+export const RITMO_GLOBO_MS = 140;
+
+/**
+ * El texto que se dibuja de un globo: mientras se escribe, el último cada
+ * `ms` como mucho (siempre llega el último, al vencer la espera); terminado,
+ * el texto tal cual, al instante.
+ */
+function useTextoAlRitmo(texto: string, escribiendo: boolean, ms: number): string {
+  const [mostrado, setMostrado] = useState(texto);
+  const ultimo = useRef(0);
+  useEffect(() => {
+    if (!escribiendo || mostrado === texto) return;
+    const falta = ultimo.current + ms - Date.now();
+    const poner = () => {
+      ultimo.current = Date.now();
+      setMostrado(texto);
+    };
+    if (falta <= 0) {
+      poner();
+      return;
+    }
+    const t = setTimeout(poner, falta);
+    return () => clearTimeout(t);
+  }, [texto, escribiendo, mostrado, ms]);
+  return escribiendo ? mostrado : texto;
+}
+
+/**
  * Markdown de un globo con el renderizador de lectura de Mycelium (`renderMarkdown`:
  * `[[enlaces]]`, callouts, código; saneado, `DEF-160`). Los enlaces abren la nota
  * (Ctrl+clic: al lado) y los que no existen se marcan como en la vista de lectura.
@@ -174,7 +206,9 @@ export const Markdown = memo(function Markdown({
   escribiendo?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => renderMarkdown(texto, { imagenesRemotas: false }), [texto]);
+  // Mientras se escribe, al ritmo de `RITMO_GLOBO_MS`; terminado, se arma una sola vez.
+  const visible = useTextoAlRitmo(texto, !!escribiendo, RITMO_GLOBO_MS);
+  const html = useMemo(() => renderMarkdown(visible, { imagenesRemotas: false }), [visible]);
   const notas = useVaultStore((x) => x.notas);
   const carpetas = useVaultStore((x) => x.carpetas);
   useEffect(() => {

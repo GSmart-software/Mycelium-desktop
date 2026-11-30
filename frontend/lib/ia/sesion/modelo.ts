@@ -271,6 +271,12 @@ export type VistaSesion = {
   paraEnviar?: boolean;
   /** Turnos en orden de llegada (para los subagentes recientes). */
   turnos?: IdTurno[];
+  /**
+   * Sube cada vez que cambia un paso de editar o escribir: lo que derivan
+   * «Cambios n» (`cambiosDeSesion`) y las notas tocadas (`notasTocadas`) solo
+   * se recalcula cuando sube, no con cada paso de la sesión.
+   */
+  versionCambios?: number;
 };
 
 /** Una `VistaSesion` nueva, antes de cualquier evento. */

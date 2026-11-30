@@ -17,7 +17,7 @@
  */
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CircleStop, FileText, Image as ImagenIco, Send, X } from "lucide-react";
-import type { ComandoDisponible } from "@/lib/ia/sesion/protocolo";
+import type { ComandoDisponible, IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { estaOcupada, horaEnPalabras, nombreVentana, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { ATRIBUTO_SOLTAR, useClaudeDestino } from "@/lib/ia/sesion/soltar";
@@ -25,7 +25,7 @@ import { rutaDeArrastreInterno } from "@/lib/consolaSoltar";
 import { esRutaDeImagen, rutasDelPegado } from "@/lib/pegarPortapapeles";
 import { avisarFallo } from "@/stores/avisosStore";
 import { opcionesWikilink } from "@/lib/wikilinks";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePanelClaude, useVistaPor } from "@/stores/panelClaudeStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import { notaDeReferencia } from "./util";
 import s from "./Conversacion.module.css";
@@ -42,7 +42,21 @@ type Desplegable = { marca: "/" | "@"; consulta: string; desde: number; grupos: 
 
 const VACIO = { texto: "", adjuntos: [] as string[] };
 
-export const Compositor = memo(function Compositor({ vista, campoRef }: { vista: VistaSesion; campoRef?: React.RefObject<HTMLTextAreaElement | null> }) {
+type RefCampo = React.RefObject<HTMLTextAreaElement | null>;
+
+/**
+ * Los campos de la vista que lee el compositor: se vuelve a dibujar cuando
+ * cambia alguno, no con cada evento de la sesión (`DEF-221`). Un campo nuevo
+ * que lea tiene que estar acá.
+ */
+const CAMPOS: readonly (keyof VistaSesion)[] = ["id", "capacidades", "estado", "permisosPendientes", "comandos", "limite", "turnoActual"];
+
+export const Compositor = memo(function Compositor({ sesion, campoRef }: { sesion: IdSesion; campoRef?: RefCampo }) {
+  const vista = useVistaPor(sesion, CAMPOS);
+  return vista ? <CompositorDe vista={vista} campoRef={campoRef} /> : null;
+});
+
+function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefCampo }) {
   const sesion = vista.id;
   const borrador = usePanelClaude((x) => x.borradores[sesion]) ?? VACIO;
   const error = usePanelClaude((x) => x.errores[sesion]);
@@ -376,7 +390,7 @@ export const Compositor = memo(function Compositor({ vista, campoRef }: { vista:
       {(arrastrando || desdeArbol) && <div className={s.soltar}>Suelta para adjuntar</div>}
     </div>
   );
-});
+}
 
 /** La parte que coincide, resaltada (el filtro busca en todo el nombre). */
 function Resaltado({ texto, q }: { texto: string; q: string }) {

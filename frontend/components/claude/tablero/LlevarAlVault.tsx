@@ -21,7 +21,7 @@ import {
   type Llevable,
 } from "@/lib/llevarAlVault";
 import { avisar } from "@/stores/avisosStore";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePanelClaude, useVista } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import styles from "./Tablero.module.css";
@@ -39,9 +39,11 @@ const TOPE_SUGERENCIAS = 8;
 
 export default function LlevarAlVault({ sesion, item, inicial, onCerrar }: Props) {
   const id = useId();
-  const vista = usePanelClaude((s) => s.sesiones[sesion]);
-  const tituloSesion = vista?.titulo ?? "Nueva sesión";
-  const quieta = vista?.estado === "quieta";
+  // Solo lo que usa: con la vista entera se volvía a dibujar con cada evento (`DEF-221`).
+  const tituloSesion = useVista(sesion, (v) => v.titulo) ?? "Nueva sesión";
+  const quieta = useVista(sesion, (v) => v.estado) === "quieta";
+  const versionCambios = useVista(sesion, (v) => v.versionCambios ?? 0);
+  const creada = useVista(sesion, (v) => v.creada);
   const notas = useVaultStore((s) => s.notas);
   const [modo, setModo] = useState<"nueva" | "agregar">(inicial?.modo ?? "nueva");
   const [titulo, setTitulo] = useState(() => tituloPropuesto(item.texto));
@@ -52,7 +54,11 @@ export default function LlevarAlVault({ sesion, item, inicial, onCerrar }: Props
   const [abierta, setAbierta] = useState(false);
   const [trabajando, setTrabajando] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const tocadas = useMemo(() => notasTocadas(vista), [vista]);
+  // Las notas tocadas cambian con un paso de editar o escribir (`versionCambios`) o con las notas del vault.
+  const tocadas = useMemo(
+    () => notasTocadas(usePanelClaude.getState().sesiones[sesion]),
+    [sesion, versionCambios, creada, notas], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const sugerencias = useMemo(() => {
     const q = busqueda.trim().toLowerCase();

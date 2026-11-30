@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { create } from "zustand";
 import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
@@ -8,6 +9,7 @@ import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
 import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
+import { filasDe, type FilaSesion } from "@/lib/claude/estado";
 
 /**
  * Las sesiones de IA del panel de Claude (`FUN-XL-06`): una `VistaSesion` por
@@ -44,6 +46,14 @@ export type ResultadoEnvio = "enviado" | "en_cola" | "no";
 
 type Estado = {
   sesiones: Record<IdSesion, VistaSesion>;
+  /**
+   * Lo que se dice de cada sesión fuera de su conversación (el panel de
+   * sesiones, el rail, la barra de estado), derivado de `sesiones`: una fila
+   * conserva su identidad mientras no cambie lo que muestra, y el objeto entero
+   * también si no cambió ninguna. Suscribirse a esto, no a `sesiones`, que
+   * cambia con cada evento.
+   */
+  filas: Record<IdSesion, FilaSesion>;
   /** Aplica eventos (en orden) a su sesión, creándola si hace falta. */
   aplicar: (sesion: IdSesion, eventos: EventoSesion[]) => void;
   /** Quita la vista de memoria (no termina el proceso). */
@@ -187,7 +197,15 @@ const MAX_VIGILADAS = 200;
 const miranMods = new Map<IdSesion, Set<string>>();
 const ESPERA_SALIDA_MS = 15_000;
 
-export const usePanelClaude = create<Estado>()((set, get) => {
+export const usePanelClaude = create<Estado>()((setCrudo, get) => {
+  /** El `set` del store, que mantiene `filas` al día cada vez que cambian las vistas. */
+  const set: typeof setCrudo = (parcial, reemplazar?: boolean) =>
+    setCrudo((s) => {
+      const r = typeof parcial === "function" ? parcial(s) : parcial;
+      if (!r || r === s || !("sesiones" in r) || !r.sesiones || r.sesiones === s.sesiones) return r;
+      const filas = filasDe(s.filas, r.sesiones);
+      return filas === s.filas ? r : { ...r, filas };
+    }, reemplazar as false);
   /** Cambia la vista de una sesión (creándola si hace falta) y guarda la cola si cambió. */
   const cambiarVista = (sesion: IdSesion, fn: (v: VistaSesion) => VistaSesion) => {
     let colaCambio = false;
@@ -354,6 +372,7 @@ export const usePanelClaude = create<Estado>()((set, get) => {
 
   const estado: Estado = {
     sesiones: {},
+    filas: {},
     borradores: {},
     demos: {},
     errores: {},
@@ -576,6 +595,50 @@ export const usePanelClaude = create<Estado>()((set, get) => {
   };
   return estado;
 });
+
+// ── Suscribirse a una parte de la vista ─────────────────────────────────────
+//
+// La vista de una sesión cambia con cada evento (un delta de texto, una lectura
+// de consumo). Quien se suscribe a la vista entera se vuelve a dibujar con cada
+// uno; con estos ganchos, solo cuando cambia lo que lee (`DEF-221`).
+
+/**
+ * Una parte de la vista de la sesión: `elegir` devuelve un campo o algo
+ * derivado que conserve su identidad (un texto, un número, un campo de la
+ * vista). `undefined` si la sesión no tiene vista.
+ */
+export function useVista<T>(sesion: IdSesion, elegir: (v: VistaSesion) => T): T | undefined {
+  return usePanelClaude((s) => {
+    const v = s.sesiones[sesion];
+    return v === undefined ? undefined : elegir(v);
+  });
+}
+
+/**
+ * La vista de la sesión, pero renovada solo cuando cambia alguno de `campos`
+ * (o lo que devuelve `clave`, si se da): entre medio se devuelve la anterior,
+ * con los demás campos como estaban. Para quien lee varios campos de la vista
+ * y debe declararlos todos: un campo que lee y no está en la lista se queda viejo.
+ */
+export function useVistaPor(
+  sesion: IdSesion,
+  campos: readonly (keyof VistaSesion)[],
+  clave?: (v: VistaSesion) => unknown,
+): VistaSesion | undefined {
+  const ultima = useRef<{ v: VistaSesion; k: unknown } | undefined>(undefined);
+  return usePanelClaude((s) => {
+    const v = s.sesiones[sesion];
+    if (v === undefined) {
+      ultima.current = undefined;
+      return undefined;
+    }
+    const u = ultima.current;
+    const k = clave?.(v);
+    if (u && (u.v === v || (u.v.id === v.id && Object.is(u.k, k) && campos.every((c) => u.v[c] === v[c])))) return u.v;
+    ultima.current = { v, k };
+    return v;
+  });
+}
 
 // «Mencionar» y soltar desde el explorador llegan por `lib/ia/sesion/soltar.ts`.
 registrarAdjuntarClaude((sesion, ruta) => usePanelClaude.getState().adjuntar(sesion, ruta));

@@ -179,9 +179,14 @@ function ponerPaso(b: Borrador, c: Ctx, p: Paso) {
     b.pasos = { ...b.pasos };
     c.pasos = true;
   }
+  const previo = b.pasos[p.id];
+  if (esDeCambios(p) || (previo && esDeCambios(previo))) b.versionCambios = (b.versionCambios ?? 0) + 1;
   b.pasos[p.id] = p;
   indexarPaso(c.idx, p);
 }
+
+/** Un paso que cuenta para «Cambios n» y las notas tocadas (ver `VistaSesion.versionCambios`). */
+const esDeCambios = (p: Paso) => p.clase === "editar" || p.clase === "escribir";
 
 function agentesPropios(b: Borrador, c: Ctx) {
   if (c.agentes) return;
@@ -233,6 +238,7 @@ export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReducto
     if (evento.sesion !== vista.id) continue;
     // Lo que dibujan los otros mods va aparte (`reducirMods`): no toca la sesión.
     if (evento.tipo === "ui_mod") continue;
+    if (esVacio(b ?? vista, evento)) continue;
     if (!b || !c) {
       b = { ...vista };
       c = { idx: indiceDe(vista), elementos: false, pasos: false, agentes: false, pendientes: false };
@@ -244,6 +250,18 @@ export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReducto
   c.idx.elementos = b.elementos;
   indices.set(b.elementos, c.idx);
   return b;
+}
+
+/**
+ * Un evento que no cambia nada de lo que se ve y se ignora entero (ni siquiera
+ * mueve `actualizada`, así la vista conserva su identidad): «pensando» de un
+ * subagente que ya está pensando. Claude Code lo repite (el 40 % de los
+ * «pensando» de una sesión real con subagentes); «Pensando desde» se queda con
+ * la hora del primero.
+ */
+function esVacio(v: VistaSesion, evento: EventoReductor): boolean {
+  if (evento.tipo !== "pensando" || !evento.agente) return false;
+  return v.agentes[evento.agente]?.actividad?.clase === "pensando";
 }
 
 function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {

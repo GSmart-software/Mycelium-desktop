@@ -9,7 +9,7 @@
  * rail y la barra de estado de Mycelium, para que digan lo mismo.
  */
 import type { Actividad, EstadoSesion, VistaSesion } from "@/lib/ia/sesion/modelo";
-import type { LimiteUso } from "@/lib/ia/sesion/protocolo";
+import type { IdSesion, LimiteUso } from "@/lib/ia/sesion/protocolo";
 
 /** El tono con el que se pinta un estado: el color acompaña a la palabra. */
 export type Tono = "trabaja" | "aviso" | "error" | "quieta";
@@ -105,14 +105,11 @@ export function haceCuanto(ts: number, ahora: number): string {
   return `hace ${Math.round(h / 24)} días`;
 }
 
+const HORA = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hour12: false });
+const HORA_SEGUNDOS = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+
 /** «14:20:52» en hora local. */
-export const horaLocal = (ts: number, conSegundos = false) =>
-  new Date(ts).toLocaleTimeString("es", {
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(conSegundos ? { second: "2-digit" } : {}),
-    hour12: false,
-  });
+export const horaLocal = (ts: number, conSegundos = false) => (conSegundos ? HORA_SEGUNDOS : HORA).format(ts);
 
 /** «9 s», «1 min 20 s». */
 export function duracion(ms: number): string {
@@ -125,20 +122,126 @@ export function duracion(ms: number): string {
 /** El nombre de la pestaña (spec § 3.1): «Claude · Procesar la bandeja». */
 export const nombreDePestana = (titulo: string) => `Claude · ${titulo}`;
 
+// ── El resumen de cada sesión, para lo que está fuera de la conversación ─────
+
+/**
+ * Lo que el panel de sesiones, el rail y la barra de estado dicen de una
+ * sesión, sin la vista entera: cambia solo cuando cambia algo de eso, no con
+ * cada evento (el store lo deriva con `filasDe` y conserva su identidad).
+ *
+ * No lleva `actualizada`, que se mueve con cada evento: lleva `hace` (la hora
+ * del «Lista · hace X», solo mientras la línea lo dice) y `orden` (la hora del
+ * último evento, al minuto: para ordenar la red sin redibujarla por evento).
+ */
+export type FilaSesion = {
+  id: IdSesion;
+  titulo: string;
+  creada: number;
+  estado: EstadoSesion;
+  /** La palabra del estado y su tono (`estadoEnPalabras`). */
+  texto: string;
+  tono: Tono;
+  /** La línea de actividad en una frase (`fraseDeActividad`). */
+  frase: string;
+  /** Cuántos permisos esperan respuesta. */
+  permisos: number;
+  /** La línea dice «Lista · hace X» (`lineaConHace`). */
+  conHace: boolean;
+  /** Desde cuándo cuenta ese «hace X» (la hora del último evento); sin `conHace`, nada. */
+  hace?: number;
+  /** La hora del último evento, redondeada al minuto. */
+  orden: number;
+};
+
+const MINUTO = 60_000;
+
+/** El minuto de una hora (para ordenar por `FilaSesion.orden`). */
+export const alMinuto = (ts: number) => Math.floor(ts / MINUTO) * MINUTO;
+
+const filasPorVista = new WeakMap<VistaSesion, FilaSesion>();
+
+/** La fila de una vista; si dice lo mismo que `previa`, `previa` (misma identidad). */
+export function filaDeVista(v: VistaSesion, previa?: FilaSesion): FilaSesion {
+  const hecha = filasPorVista.get(v);
+  if (hecha && (!previa || hecha === previa)) return hecha;
+  const e = estadoEnPalabras(v);
+  const conHace = lineaConHace(v);
+  const f: FilaSesion = {
+    id: v.id,
+    titulo: v.titulo,
+    creada: v.creada,
+    estado: v.estado,
+    texto: e.texto,
+    tono: e.tono,
+    frase: fraseDeActividad(v.actividad),
+    permisos: v.permisosPendientes.length,
+    conHace,
+    hace: conHace ? v.actualizada : undefined,
+    orden: alMinuto(v.actualizada),
+  };
+  const fila = previa && mismaFila(previa, f) ? previa : f;
+  filasPorVista.set(v, fila);
+  return fila;
+}
+
+function mismaFila(a: FilaSesion, b: FilaSesion): boolean {
+  return (
+    a.id === b.id &&
+    a.titulo === b.titulo &&
+    a.creada === b.creada &&
+    a.estado === b.estado &&
+    a.texto === b.texto &&
+    a.tono === b.tono &&
+    a.frase === b.frase &&
+    a.permisos === b.permisos &&
+    a.conHace === b.conHace &&
+    a.hace === b.hace &&
+    a.orden === b.orden
+  );
+}
+
+/**
+ * Las filas de todas las sesiones. Devuelve `previas` (la misma identidad) si
+ * ninguna cambió; si no, un objeto nuevo donde las que no cambiaron conservan la suya.
+ */
+export function filasDe(
+  previas: Readonly<Record<IdSesion, FilaSesion>>,
+  sesiones: Readonly<Record<IdSesion, VistaSesion>>,
+): Record<IdSesion, FilaSesion> {
+  let cambio = Object.keys(previas).length !== Object.keys(sesiones).length;
+  const filas: Record<IdSesion, FilaSesion> = {};
+  for (const [id, v] of Object.entries(sesiones)) {
+    const f = filaDeVista(v, previas[id]);
+    if (f !== previas[id]) cambio = true;
+    filas[id] = f;
+  }
+  return cambio ? filas : (previas as Record<IdSesion, FilaSesion>);
+}
+
+/** ¿Espera algo del usuario? (El punto ámbar del rail.) Como `esperaAlUsuario`, sobre una fila. */
+export const filaEspera = (f: Pick<FilaSesion, "estado" | "permisos">) =>
+  f.estado === "esperando_permiso" || f.estado === "esperando_terminal" || f.permisos > 0;
+
+/** La línea de estado de una fila: lo mismo que `lineaDeEstado` sobre su vista. */
+export function lineaDeFila(f: FilaSesion, ahora = Date.now()): string {
+  if (trabaja(f) && f.estado !== "sin_conexion" && f.estado !== "arrancando") return f.frase;
+  if (f.conHace && f.hace !== undefined) return `Lista · ${haceCuanto(f.hace, ahora)}`;
+  return f.texto;
+}
+
 /**
  * El resumen de todas las sesiones para la barra de estado de Mycelium (spec
  * § 3.1 y § 4.3): «Claude · 2 trabajan · Spec del calendario espera tu
  * permiso». Con una sola, su línea de actividad. `null` si no hay ninguna viva.
  */
-export function resumenDeSesiones(vistas: readonly VistaSesion[]): { texto: string; tono: Tono } | null {
-  const vivas = vistas.filter((v) => v.estado !== "terminada");
+export function resumenDeSesiones(filas: readonly FilaSesion[]): { texto: string; tono: Tono } | null {
+  const vivas = filas.filter((v) => v.estado !== "terminada");
   if (vivas.length === 0) return null;
-  const esperan = vivas.filter(esperaAlUsuario);
+  const esperan = vivas.filter(filaEspera);
   if (vivas.length === 1) {
     const v = vivas[0];
-    const e = estadoEnPalabras(v);
-    const texto = trabaja(v) ? fraseDeActividad(v.actividad) : e.texto;
-    return { texto: `Claude · ${texto}`, tono: e.tono };
+    const texto = trabaja(v) ? v.frase : v.texto;
+    return { texto: `Claude · ${texto}`, tono: v.tono };
   }
   const partes: string[] = [];
   const nTrabajan = vivas.filter(trabaja).length;
@@ -240,13 +343,17 @@ export function nivelDe(pct: number | undefined): NivelMedida {
   return "normal";
 }
 
+// Los formateadores, una vez: `toLocaleString` arma uno nuevo en cada llamada,
+// y la barra de consumo se dibuja con cada lectura (`DEF-221`).
+const UN_DECIMAL = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
+const DOS_DECIMALES = new Intl.NumberFormat("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 /** «41,2 k». */
 export function tokensEnPalabras(n: number): string {
   if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toLocaleString("es", { maximumFractionDigits: 1 })} k`;
-  return `${(n / 1_000_000).toLocaleString("es", { maximumFractionDigits: 1 })} M`;
+  if (n < 1_000_000) return `${UN_DECIMAL.format(n / 1000)} k`;
+  return `${UN_DECIMAL.format(n / 1_000_000)} M`;
 }
 
 /** «US$ 0,62». */
-export const dolares = (n: number) =>
-  `US$ ${n.toLocaleString("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const dolares = (n: number) => `US$ ${DOS_DECIMALES.format(n)}`;

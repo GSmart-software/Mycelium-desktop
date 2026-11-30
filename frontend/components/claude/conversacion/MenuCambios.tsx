@@ -11,7 +11,7 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import { cambiosDeSesion } from "@/lib/ia/sesion/reductor";
 import { tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { dondeAbrirClic } from "@/lib/enlacesExternos";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePanelClaude, useVista } from "@/stores/panelClaudeStore";
 import { useAbrirNota } from "./util";
 import { navegarMenu, useCerrarFuera } from "./SelectorModelo";
 import s from "./Conversacion.module.css";
@@ -25,7 +25,12 @@ export type PropsMenuCambios = {
 };
 
 export default function MenuCambios({ sesion, paneId, abierto: controlado, onCambiarAbierto }: PropsMenuCambios) {
-  const vista = usePanelClaude((x) => x.sesiones[sesion]);
+  // Solo lo que dibuja: «Cambios n» se recalcula cuando cambia un paso de editar
+  // o escribir (`versionCambios`), no con cada paso de la sesión (`DEF-221`).
+  const hay = useVista(sesion, () => true) ?? false;
+  const conCambios = useVista(sesion, (v) => v.capacidades.includes("cambios")) ?? false;
+  const version = useVista(sesion, (v) => v.versionCambios ?? 0);
+  const creada = useVista(sesion, (v) => v.creada);
   const [propio, setPropio] = useState(false);
   const abierto = controlado ?? propio;
   const fijar = useCallback(
@@ -39,9 +44,11 @@ export default function MenuCambios({ sesion, paneId, abierto: controlado, onCam
   const cerrar = useCallback(() => fijar(false), [fijar]);
   useCerrarFuera(raiz, abierto, cerrar);
   const abrir = useAbrirNota(sesion, paneId);
-  const pasos = vista?.pasos;
-  const cambios = useMemo(() => (vista ? cambiosDeSesion(vista) : []), [pasos]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!vista || (!vista.capacidades.includes("cambios") && cambios.length === 0)) return null;
+  const cambios = useMemo(() => {
+    const vista = usePanelClaude.getState().sesiones[sesion];
+    return vista ? cambiosDeSesion(vista) : [];
+  }, [sesion, version, creada]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!hay || (!conCambios && cambios.length === 0)) return null;
   const n = cambios.length;
 
   return (

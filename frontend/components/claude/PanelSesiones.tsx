@@ -28,10 +28,9 @@ import {
   type Navegar,
   type Origen,
 } from "@/lib/claude/acciones";
-import { estadoEnPalabras, haceCuanto, lineaConHace, lineaDeEstado, type Tono } from "@/lib/claude/estado";
+import { alMinuto, haceCuanto, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
 import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
-import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { useConfirmarStore } from "@/stores/confirmarStore";
@@ -71,9 +70,8 @@ type Fila = {
   relativa?: boolean;
 };
 
-function filaDeVista(v: VistaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
-  const e = estadoEnPalabras(v);
-  return { id: v.id, titulo: v.titulo, linea: lineaDeEstado(v, ahora), tono: e.tono, permisos: v.permisosPendientes.length, relativa: lineaConHace(v) };
+function filaDeVista(v: FilaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
+  return { id: v.id, titulo: v.titulo, linea: lineaDeFila(v, ahora), tono: v.tono, permisos: v.permisos, relativa: v.conHace };
 }
 
 export function PanelSesiones({
@@ -91,7 +89,9 @@ export function PanelSesiones({
   const desprendidas = useClaudeUi((s) => s.desprendidas);
   const lanzadas = useClaudeUi((s) => s.lanzadas);
   const demos = useClaudeUi((s) => s.demos);
-  const vistas = usePanelClaude((s) => s.sesiones);
+  // El resumen de cada sesión, no la vista: cambia cuando cambia lo que dice la
+  // red, no con cada evento (`DEF-221`).
+  const vistas = usePanelClaude((s) => s.filas);
   // «2 por decidir» en la línea de estado: de los tableros cargados en esta ventana.
   const tableros = useTablero((s) => s.tableros);
   const porDecidir = useMemo(() => {
@@ -131,9 +131,11 @@ export function PanelSesiones({
       ...f,
       dondeMas: (desprendidas[f.id] ? "ventana" : f.id !== sesion && abiertaEnOtra(f.id, origen) ? "pestana" : "") as Fila["dondeMas"],
     }));
+    // Por el último evento, al minuto (`FilaSesion.orden`): dos sesiones que
+    // trabajan a la vez no se turnan el primer lugar con cada evento.
     const ordenar = (a: Fila, b: Fila) =>
-      (vistas[b.id]?.actualizada ?? resumenes.find((r) => r.id === b.id)?.actualizada ?? 0) -
-      (vistas[a.id]?.actualizada ?? resumenes.find((r) => r.id === a.id)?.actualizada ?? 0);
+      (vistas[b.id]?.orden ?? alMinuto(resumenes.find((r) => r.id === b.id)?.actualizada ?? 0)) -
+      (vistas[a.id]?.orden ?? alMinuto(resumenes.find((r) => r.id === a.id)?.actualizada ?? 0));
     return {
       vivas: filas.filter((f) => f.viva || f.id === sesion).sort(ordenar),
       anteriores: filas.filter((f) => !f.viva && f.id !== sesion).sort(ordenar),
