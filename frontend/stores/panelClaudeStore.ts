@@ -2,7 +2,8 @@ import { create } from "zustand";
 import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/reductor";
-import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS, type ConClave } from "@/lib/ia/sesion/canal";
+import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS, EVENTO_TAURI_TITULO, type ConClave } from "@/lib/ia/sesion/canal";
+import { useClaudeUi } from "@/stores/claudeUiStore";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
@@ -602,6 +603,16 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
     await ventana.listen<{ sesion: IdSesion; respuestas: RespuestaOrden[] } & ConClave>(EVENTO_TAURI_RESPUESTAS, ({ payload }) => {
       if (payload?.clave !== clave || !payload.sesion || !Array.isArray(payload.respuestas) || vigiladas.size === 0) return;
       usePanelClaude.getState().respuestas(payload.sesion, payload.respuestas);
+    });
+    // El nombre nuevo de una sesión (`DEF-226`), a todas las ventanas: el de la
+    // vista, si esta ventana la tiene, y el de la lista.
+    await ventana.listen<{ sesion: IdSesion; titulo: string } & ConClave>(EVENTO_TAURI_TITULO, ({ payload }) => {
+      if (payload?.clave !== clave || !payload.sesion || typeof payload.titulo !== "string") return;
+      const v = usePanelClaude.getState().sesiones[payload.sesion];
+      if (v && v.titulo !== payload.titulo) {
+        usePanelClaude.getState().aplicar(payload.sesion, [{ tipo: "titulo", sesion: payload.sesion, ts: v.actualizada, titulo: payload.titulo }]);
+      }
+      useClaudeUi.getState().setTituloResumen(payload.sesion, payload.titulo);
     });
     await ventana.listen<{ sesion: IdSesion; codigo?: number | null } & ConClave>(EVENTO_TAURI_FIN, ({ payload }) => {
       if (payload?.clave !== clave || !payload.sesion) return;

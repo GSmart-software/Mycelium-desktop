@@ -1,16 +1,16 @@
 /**
- * El título de una sesión del panel de Claude (`DEF-225`).
+ * El nombre de una sesión del panel de Claude.
  *
- * Vive en dos lugares: en la **vista** (lo que reduce el registro: el evento
- * `titulo` del adaptador con el primer mensaje) y en el **índice** de Rust
- * (`resumenes`), que además guarda lo que el registro no trae: el renombre de
- * la persona (`claude_renombrar` escribe solo el índice; la vista que lo vio lo
- * aplica en local) y el título de una anterior traída de Claude Code.
+ * Desde `DEF-226` el nombre **es el de la sesión de Claude Code** (el que se
+ * ve en `/resume` y en la terminal) y lo decide Rust (`titulo_efectivo` en
+ * `panel_claude/mod.rs`): la vista lo recibe en el registro (`claude_registro`
+ * lo agrega al final), en los lotes del adaptador y, cuando cambia, en
+ * `EVENTO_TAURI_TITULO`, que llega a todas las ventanas; la lista
+ * (`resumenes`) lo trae de `claude_sesiones`. Mycelium no guarda un nombre
+ * propio, así que la vista y la lista dicen lo mismo.
  *
- * Una vista rehecha desde el registro —al volver de la ventana propia, al
- * reabrir una pestaña recordada— pierde ese título y queda con el de una vista
- * vacía. Por eso el índice manda cuando la vista se rehace, y la lista y las
- * pestañas usan el del índice cuando la vista solo tiene el de por defecto.
+ * Lo único que queda por elegir es qué mostrar cuando **no hay vista** (una
+ * fila de la lista que nunca se abrió) o la vista todavía no recibió ninguno.
  *
  * Funciones puras: las prueba `scripts/test-titulo-sesion.mjs`.
  */
@@ -24,20 +24,9 @@ const util = (t: string | null | undefined): string | null => {
 };
 
 /**
- * El título que se muestra: el de la vista, salvo que sea el de por defecto (o
- * no haya vista) y el índice tenga uno.
+ * El título que se muestra: el de la vista; si no hay vista o todavía no tiene
+ * ninguno, el de la lista.
  */
-export function tituloElegido(deVista: string | null | undefined, delIndice: string | null | undefined): string {
-  return util(deVista) ?? util(delIndice) ?? TITULO_POR_DEFECTO;
-}
-
-/**
- * Al rehacer una vista desde su registro: el título que hay que aplicarle para
- * que quede con el del índice, o `null` si ya lo tiene o el índice no sabe
- * ninguno. El índice manda: es lo único que ve un renombre hecho en otra
- * ventana.
- */
-export function tituloQueFalta(deVista: string | null | undefined, delIndice: string | null | undefined): string | null {
-  const indice = util(delIndice);
-  return indice && indice !== deVista ? indice : null;
+export function tituloElegido(deVista: string | null | undefined, deLista: string | null | undefined): string {
+  return util(deVista) ?? util(deLista) ?? TITULO_POR_DEFECTO;
 }

@@ -74,6 +74,12 @@ export const EVENTO_TAURI_FIN = "panel-claude-fin";
  */
 export const EVENTO_TAURI_RESPUESTAS = "panel-claude-respuestas";
 /**
+ * Evento Tauri con el nombre nuevo de una sesión, a **todas** las ventanas con
+ * el panel (`DEF-226`): `{ sesion, titulo }`. El nombre es el de la sesión de
+ * Claude Code; lo decide Rust (`titulo_efectivo`).
+ */
+export const EVENTO_TAURI_TITULO = "panel-claude-titulo";
+/**
  * Id de consola del PTY oculto de una sesión (`claude_terminal_cruda`): la consola
  * de siempre (`lib/terminal.ts`) lo abre con `terminal_abrir`, que en Rust
  * **adjunta** en vez de lanzar, y `terminal_cerrar` lo suelta sin matar a Claude.

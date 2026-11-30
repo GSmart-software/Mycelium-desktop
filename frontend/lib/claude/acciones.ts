@@ -15,7 +15,7 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { esBorrador, esTabClaude, nuevoBorrador, sesionDeTab, tabIdDeSesion } from "@/lib/claude/pestana";
 import { nombreDePestana } from "@/lib/claude/estado";
-import { tituloElegido, tituloQueFalta } from "@/lib/claude/titulo";
+import { tituloElegido } from "@/lib/claude/titulo";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
@@ -107,23 +107,19 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
     // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía.
     usePanelClaude.getState().aplicar(sesion, []);
   }
-  await completarDesdeIndice(sesion, !useClaudeUi.getState().resumenes.length);
+  await marcarSiTermino(sesion, !useClaudeUi.getState().resumenes.length);
 }
 
 /**
- * Lo que una vista rehecha desde su registro no trae y el índice sí
- * (`DEF-225`): el título —un renombre (que solo escribe el índice), el de una
- * anterior— y si el proceso ya no existe. `refrescar` vuelve a pedir la lista
- * antes: la de esta ventana puede ser vieja si la sesión se renombró en otra
- * (la desprendida).
+ * Lo que una vista rehecha desde su registro no trae: si el proceso ya no
+ * existe (según la lista). El nombre ya viene en el registro: Rust le agrega
+ * al final el de la sesión de Claude Code (`DEF-226`). `refrescar` vuelve a
+ * pedir la lista antes: la de esta ventana puede ser vieja.
  */
-export async function completarDesdeIndice(sesion: IdSesion, refrescar: boolean): Promise<void> {
+export async function marcarSiTermino(sesion: IdSesion, refrescar: boolean): Promise<void> {
   if (refrescar) await refrescarSesiones();
   const v = usePanelClaude.getState().sesiones[sesion];
   if (!v) return;
-  const resumen = useClaudeUi.getState().resumenes.find((r) => r.id === sesion);
-  const falta = tituloQueFalta(v.titulo, resumen?.titulo);
-  if (falta) usePanelClaude.getState().aplicar(sesion, [{ tipo: "titulo", sesion, ts: v.actualizada, titulo: falta }]);
   if (v.estado !== "terminada" && !estaViva(sesion)) {
     usePanelClaude.getState().aplicar(sesion, [{ tipo: "chau", sesion, ts: Date.now(), motivo: "sin proceso" }]);
   }
@@ -295,7 +291,13 @@ export async function terminarSesion(sesion: IdSesion) {
   void refrescarSesiones();
 }
 
-/** Renombra la sesión: su pestaña se renombra con ella (spec § 3.1). */
+/**
+ * Renombra la sesión **de Claude Code** (`DEF-226`): el nombre nuevo se ve
+ * también en `/resume` y en la terminal, y su pestaña se renombra con ella
+ * (spec § 3.1). El nombre llega de Rust a todas las ventanas
+ * (`EVENTO_TAURI_TITULO`) cuando Claude Code lo tiene: con la sesión viva,
+ * después de que corre `/rename`.
+ */
 export async function renombrarSesion(sesion: IdSesion, titulo: string) {
   const limpio = titulo.trim();
   if (!limpio) return;
@@ -303,10 +305,7 @@ export async function renombrarSesion(sesion: IdSesion, titulo: string) {
     await panelClaude.renombrar(sesion, limpio);
   } catch (e) {
     avisarFallo("renombrar la sesión")(e);
-    return;
   }
-  usePanelClaude.getState().aplicar(sesion, [{ tipo: "titulo", sesion, ts: Date.now(), titulo: limpio }]);
-  void refrescarSesiones();
 }
 
 /** Lo que dice la confirmación de «Borrar sesión»: exactamente qué se borra. */

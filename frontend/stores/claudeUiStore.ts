@@ -65,6 +65,8 @@ type Estado = {
   alternarSeccion: (s: SeccionTablero) => void;
   setDeteccion: (d: Deteccion | null | "error") => void;
   setResumenes: (r: ResumenSesion[]) => void;
+  /** El nombre nuevo de una sesión de la lista (`DEF-226`, `EVENTO_TAURI_TITULO`). */
+  setTituloResumen: (sesion: IdSesion, titulo: string) => void;
   marcarDesprendida: (sesion: IdSesion, label: string | null) => void;
   marcarLanzada: (sesion: IdSesion) => void;
   setPrimerMensaje: (sesion: IdSesion, m: PrimerMensaje | null) => void;
@@ -111,6 +113,12 @@ export const useClaudeUi = create<Estado>()(
         })),
       setDeteccion: (deteccion) => set({ deteccion }),
       setResumenes: (resumenes) => set({ resumenes }),
+      setTituloResumen: (sesion, titulo) =>
+        set((s) =>
+          s.resumenes.some((r) => r.id === sesion && r.titulo !== titulo)
+            ? { resumenes: s.resumenes.map((r) => (r.id === sesion ? { ...r, titulo } : r)) }
+            : s,
+        ),
       marcarDesprendida: (sesion, label) =>
         set((s) => {
           const { [sesion]: _, ...resto } = s.desprendidas;
