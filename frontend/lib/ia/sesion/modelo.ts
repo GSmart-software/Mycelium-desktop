@@ -62,7 +62,8 @@ export type Paso = {
   /**
    * Un paso que no es una herramienta, sino algo que Mycelium arma con los
    * eventos: el razonamiento («Pensó · 4 s»), un reintento, el plan
-   * («Armó el plan · 3 pasos») o un aviso de la cola («Le avisaste…»).
+   * («Armó el plan · 3 pasos»), un aviso de la cola («Le avisaste…») o el
+   * fin de un subagente («Terminó Explore: …»).
    */
   especial?: EspecialPaso;
   /** El texto de un paso especial: el motivo de un reintento, lo que se avisó. */
@@ -78,7 +79,17 @@ export type Paso = {
 };
 
 /** Lo que no es una herramienta pero va en el rastro (ver `Paso.especial`). */
-export type EspecialPaso = "pensar" | "reintento" | "plan" | "aviso";
+export type EspecialPaso =
+  | "pensar"
+  | "reintento"
+  | "plan"
+  | "aviso"
+  /**
+   * Un subagente terminó (`DEF-222`): «Terminó Explore: <tarea> · 4 pasos · 9 s».
+   * `agentes[0]` es el agente; `texto`, su tipo; `objeto`, su tarea; `resumen`,
+   * sus pasos y su duración.
+   */
+  | "agente_fin";
 
 /** De qué es una marca centrada: decide cómo la arma la interfaz (con la hora local). */
 export type ClaseMarca =

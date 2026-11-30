@@ -636,6 +636,29 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           clase: "devolvio",
         },
       ];
+      // En la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s»
+      // (`DEF-222`). Mientras trabajaba estaba en el bloque «Subagentes» del final.
+      // Lleva lo que muestra (tipo, tarea, pasos, duración) para no depender
+      // del agente, que puede retomarse y cambiar.
+      const id = `fin-agente:${evento.agente}:${evento.ts}`;
+      if (!b.pasos[id]) {
+        const turno = b.turnoActual ?? a.turno ?? b.turnos?.at(-1) ?? "sin-turno";
+        ponerPaso(b, c, {
+          id,
+          turno,
+          herramienta: "",
+          clase: "agente",
+          inicio: evento.ts,
+          fin: evento.ts,
+          estado: evento.ok ? "ok" : "error",
+          especial: "agente_fin",
+          agentes: [evento.agente],
+          texto: a.tipoAgente,
+          objeto: a.tarea || undefined,
+          resumen: `${a.pasos === 1 ? "1 paso" : `${a.pasos} pasos`} · ${duracion(a.duracionMs)}`,
+        });
+        agregarPaso(b, c, turno, id);
+      }
       b.ultimoAvance = evento.ts;
       break;
     }
@@ -1198,17 +1221,6 @@ export function cambiosDeSesion(vista: VistaSesion): CambioDeNota[] {
 export function pasoDelPlan(plan: readonly ItemPlan[]): { indice: number; total: number; item?: ItemPlan; hechos: number } {
   const i = plan.findIndex((x) => x.estado === "en_curso");
   return { indice: i, total: plan.length, item: i >= 0 ? plan[i] : undefined, hechos: plan.filter((x) => x.estado === "hecho").length };
-}
-
-/** Los subagentes «trabajando primero» y los terminados recientes (§ 3.3). */
-export function agentesOrdenados(vista: VistaSesion): { trabajando: VistaAgente[]; recientes: VistaAgente[]; anteriores: VistaAgente[] } {
-  const todos = vista.ordenAgentes.map((id) => vista.agentes[id]).filter(Boolean);
-  const trabajando = todos.filter((a) => a.estado === "trabajando" || a.estado === "esperando_permiso");
-  const ultimos = new Set((vista.turnos ?? []).slice(-2));
-  const terminados = todos.filter((a) => !trabajando.includes(a)).sort((a, b) => (b.fin ?? 0) - (a.fin ?? 0));
-  const recientes = terminados.filter((a) => !a.turno || ultimos.has(a.turno)).slice(0, 5);
-  const anteriores = terminados.filter((a) => !recientes.includes(a));
-  return { trabajando, recientes, anteriores };
 }
 
 /**

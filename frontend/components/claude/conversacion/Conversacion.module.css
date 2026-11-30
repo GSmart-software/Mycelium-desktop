@@ -205,6 +205,27 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .rama b { color: var(--mic-text-primary); font-weight: 600; }
 .rama .ah { color: var(--mic-glow-texto); }
 
+/* El bloque «Subagentes» del final del chat (DEF-222): los que trabajan, uno por
+   fila, colgando de una hifa punteada (la marca de lo que es un subagente). El
+   nodo es fijo: anillo en glow si trabaja, ámbar si espera tu permiso. */
+.subagentes { align-self: stretch; max-width: 680px; margin-top: 4px; padding: 8px 10px 6px; border: 1px dashed color-mix(in srgb, var(--cv-hifa) 45%, var(--mic-border)); border-radius: 12px; background: color-mix(in srgb, var(--cv-hifa) 5%, var(--mic-bg-surface)); }
+.subagentesCab { margin: 0 0 4px; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cv-tenue); }
+.subagentesCab span { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--mic-glow-texto); }
+.subagentesLista { list-style: none; margin: 0; padding: 0 0 0 4px; position: relative; display: flex; flex-direction: column; }
+.subagentesLista::before { content: ''; position: absolute; left: 9px; top: 0; bottom: 14px; border-left: 2px dashed color-mix(in srgb, var(--cv-hifa) 45%, transparent); }
+.subagentes .subagente { position: relative; display: flex; flex-direction: column; width: 100%; text-align: left; padding: 5px 8px 5px 26px; border-radius: 8px; line-height: 1.35; min-width: 0; }
+.subagente:hover:not(:disabled) { background: var(--mic-bg-hover); }
+.subagente:disabled { cursor: default; }
+.subagente::before { content: ''; position: absolute; left: 7px; top: 13px; width: 12px; border-top: 2px dashed color-mix(in srgb, var(--cv-hifa) 45%, transparent); }
+.subagenteNodo { position: absolute; left: 2px; top: 8px; width: 11px; height: 11px; border-radius: 50%; background: var(--mic-bg-surface); border: 2px solid var(--mic-glow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mic-glow) 22%, transparent); }
+.subagente[data-tono='aviso'] .subagenteNodo { border-color: var(--cv-aviso); background: var(--cv-aviso); box-shadow: none; }
+.subagenteL1 { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.subagenteL1 b { font-weight: 600; font-size: 12.5px; color: var(--mic-text-primary); white-space: nowrap; }
+.subagenteL1 small { margin-left: auto; font-size: 11px; color: var(--mic-glow-texto); white-space: nowrap; }
+.subagente[data-tono='aviso'] .subagenteL1 small { color: var(--cv-aviso-txt); }
+.subagenteTarea { font-size: 12px; color: var(--mic-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.subagenteAhora { font-size: 11.5px; color: var(--cv-paso); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* ── La compuerta: elemento propio sobre la hifa ── */
 .compuerta { position: relative; margin: 4px 0; max-width: 560px; background: color-mix(in srgb, var(--cv-aviso) 8%, var(--mic-bg-surface)); border: 1px solid color-mix(in srgb, var(--cv-aviso) 60%, var(--mic-border)); border-left: 3px solid var(--cv-aviso); border-radius: 0 12px 12px 0; padding: 10px 13px; }
 .compuerta::before { content: ''; position: absolute; left: -26px; top: 12px; width: 12px; height: 12px; border-radius: 3px; transform: rotate(45deg); background: var(--cv-aviso); box-shadow: 0 0 0 3px var(--mic-bg-canvas); }

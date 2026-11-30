@@ -33,30 +33,23 @@ con **Retomar**.
 Si alguna sesión espera tu permiso, el botón del rail lleva un punto ámbar, y la barra de
 estado de abajo resume todas: «Claude · 2 trabajan · Spec del calendario espera tu permiso».
 
-## Sesiones y subagentes
+## Sesiones
 
-El panel de la izquierda tiene dos mitades:
+El panel de la izquierda muestra las **sesiones** del vault, como nodos de una red que nace de
+él, con una línea que dice qué hace cada una («Esperando a 2 agentes»). Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
+con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
+conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
+sesión, con lo anterior a la vista.
 
-- **Sesiones**, arriba: las del vault, como nodos de una red que nace de él, con una línea que
-  dice qué hace cada una. Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
-  con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
-  conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
-  sesión, con lo anterior a la vista.
-  - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
-    nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
-  - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y
-    *Borrar sesión*.
-  - **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
-    se va a esa.
-  - **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
-- **Subagentes**, abajo: los agentes que Claude lanzó en esta sesión. Primero los que
-  trabajan, con su tarea y qué hacen ahora; después los terminados. Un clic abre su
-  conversación, en solo lectura; **Esc** vuelve a la sesión.
+- **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
+  nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
+- El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y
+  *Borrar sesión*.
+- **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
+  se va a esa.
+- **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
 
-El **divisor** entre las dos se arrastra, o se mueve con **↑** y **↓** con el foco en él;
-**Inicio** y **Fin** lo llevan a los extremos. Cada mitad se pliega con su flecha. El botón
-**◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión y por subagente
-que trabaja.
+El botón **◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión.
 
 ## La conversación
 
@@ -78,6 +71,12 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
     Lo demás —lo de fuera del vault, las herramientas MCP— se pregunta cada vez.
   - **Alt+P** permite y **Alt+N** niega la compuerta que tiene el foco o que está a la vista. Si
     no se ve ninguna, la primera tecla te lleva a ella sin responder.
+- **Subagentes**: mientras Claude tiene agentes trabajando, al **final** de la conversación hay
+  un bloque **Subagentes** con uno por fila: su tipo, su tarea y qué hace ahora. Lo nuevo de la
+  sesión aparece arriba y el bloque se queda abajo. Cuando un agente termina, sale del bloque y
+  queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Un clic (en la
+  fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
+  resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
 - **Interrumpir**: el botón redondo del campo, o **Esc**.
 - **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno.
 - **Comandos**: escribe `/` para ver la lista, o escribe el comando entero (`/context`,
@@ -240,8 +239,8 @@ Con el foco en la pestaña de Claude:
 | **Ctrl+N** | Sesión nueva en esta pestaña. |
 | **Ctrl+1** … **Ctrl+9** | Ir a la sesión 1 a 9 de la lista. |
 | **Ctrl+L** | Al campo de escribir. |
-| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones y subagentes. |
+| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones. |
 | **Ctrl+Shift+B** | Pliega o despliega el tablero (o abre su cajón). |
 | **Ctrl+Shift+D** | Las notas que cambió la sesión. |
-| **Alt+↑** / **Alt+↓** | Recorre las secciones: sesiones, subagentes, cabecera, conversación, campo de escribir, tablero y consumo. |
+| **Alt+↑** / **Alt+↓** | Recorre las secciones: sesiones, cabecera, conversación, campo de escribir, tablero y consumo. |
 | **Esc** | Interrumpe a Claude; viendo un subagente, vuelve a la sesión. |

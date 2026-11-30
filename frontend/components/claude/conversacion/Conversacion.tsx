@@ -26,6 +26,7 @@ import { Tareas } from "./Tareas";
 import { Cola } from "./Cola";
 import { Compositor } from "./Compositor";
 import { VistaAgente } from "./VistaAgente";
+import { Subagentes } from "./Subagentes";
 import { FondoMicelio, useAbrirNota } from "./util";
 import s from "./Conversacion.module.css";
 
@@ -35,9 +36,10 @@ export type PropsConversacion = {
   agente?: IdAgente | null;
   /** Volver de un subagente a la sesión. */
   onVolver?: () => void;
-  /** Abrir la mitad de subagentes del panel izquierdo (clic en la línea de actividad). */
-  onMostrarAgentes?: () => void;
-  /** Abrir un subagente (desde una rama del rastro). */
+  /**
+   * Abrir un subagente (desde el bloque «Subagentes» del final, una rama o un
+   * «Terminó …» del rastro). Que sea estable: entra en el `memo` de cada turno.
+   */
   onAbrirAgente?: (agente: IdAgente) => void;
 
   // ── Opcionales agregadas por la conversación ──
@@ -59,7 +61,6 @@ export default function Conversacion({
   sesion,
   agente,
   onVolver,
-  onMostrarAgentes,
   onAbrirAgente,
   paneId,
   onTerminalCruda,
@@ -107,23 +108,19 @@ export default function Conversacion({
     [abrir, onAbrirAgente, responderPermiso, onTerminalCruda, onNuevaSesion, onRetomar, ultimoMensaje, sesion, st],
   );
 
-  /** Un clic en la línea de actividad lleva al paso, a la compuerta o a los subagentes. */
-  const irA = useCallback(
-    (destino: Actividad["destino"] | unknown) => {
-      const d = destino as Actividad["destino"];
-      if (!d) return;
-      if (d.tipo === "agentes") {
-        onMostrarAgentes?.();
-        return;
-      }
-      const el = raiz.current?.querySelector<HTMLElement>(`[data-paso="${CSS.escape(d.id)}"]`);
-      if (!el) return;
-      el.scrollIntoView({ block: "center" });
-      const foco = el.matches("[data-nav]") ? el : el.querySelector<HTMLElement>("[data-nav]");
-      foco?.focus({ preventScroll: true });
-    },
-    [onMostrarAgentes],
-  );
+  /** Un clic en la línea de actividad lleva al paso, a la compuerta o al bloque «Subagentes» del final. */
+  const irA = useCallback((destino: Actividad["destino"] | unknown) => {
+    const d = destino as Actividad["destino"];
+    if (!d) return;
+    const el =
+      d.tipo === "agentes"
+        ? raiz.current?.querySelector<HTMLElement>("[data-subagentes]")
+        : raiz.current?.querySelector<HTMLElement>(`[data-paso="${CSS.escape(d.id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: d.tipo === "agentes" ? "end" : "center" });
+    const foco = el.matches("[data-nav]") ? el : el.querySelector<HTMLElement>("[data-nav]");
+    foco?.focus({ preventScroll: true });
+  }, []);
 
   // Un permiso nuevo se anuncia sin mover el foco (§ 8): el texto de la región
   // `assertive` cambia cuando cambia el primer permiso pendiente.
@@ -203,7 +200,12 @@ export default function Conversacion({
         <>
           <div className={s.hiloWrap}>
             <FondoMicelio />
-            <Hilo vista={vista} acciones={acciones} etiqueta="Conversación" />
+            <Hilo
+              vista={vista}
+              acciones={acciones}
+              etiqueta="Conversación"
+              final={<Subagentes sesion={sesion} onAbrirAgente={onAbrirAgente} />}
+            />
           </div>
           {conTareas && <Tareas sesion={sesion} plan={vista.plan} vivo={estaOcupada(vista.estado)} angosto={angosto} />}
           {!terminada && (

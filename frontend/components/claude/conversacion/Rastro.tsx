@@ -152,6 +152,7 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
   const esEdicion = (p.clase === "editar" || p.clase === "escribir") && !!p.diferencia;
   const [abierto, setAbierto] = useState(() => esEdicion && ctx.primerasEdiciones.has(p.id));
   const nodo = nodoDePaso(p);
+  if (p.especial === "agente_fin") return <FinDeAgente p={p} nodo={nodo} onAbrirAgente={ctx.onAbrirAgente} />;
   const Icono =
     p.especial === "pensar"
       ? Sprout
@@ -365,6 +366,46 @@ export function HojaDiferencias({ dif }: { dif: Diferencia }) {
         <div className={s.conflicto} role="note">
           <TriangleAlert className={s.ico} aria-hidden="true" />
           <span>Tienes cambios sin guardar en esta nota: al guardar, pisarás los de Claude.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Un subagente que terminó, en el lugar de la conversación donde terminó
+ * (`DEF-222`): «Terminó Explore: <tarea> · 4 pasos · 9 s». Abre su
+ * conversación (§ 4.11). Lee solo el paso, que trae todo lo que muestra.
+ */
+function FinDeAgente({
+  p,
+  nodo,
+  onAbrirAgente,
+}: {
+  p: Paso;
+  nodo: ReturnType<typeof nodoDePaso>;
+  onAbrirAgente?: (agente: string) => void;
+}) {
+  const id = p.agentes?.[0];
+  const fallo = p.estado === "error";
+  const verbo = `${fallo ? "Falló" : "Terminó"} ${p.texto ?? "un subagente"}${p.objeto ? ":" : ""}`;
+  const contenido = (
+    <>
+      {fallo ? <TriangleAlert className={s.ico} aria-hidden="true" /> : <GitFork className={s.ico} aria-hidden="true" />}
+      <span className={s.verbo}>{verbo}</span>
+      {p.objeto && <span className={s.obj}>{p.objeto}</span>}
+      {p.resumen && <span className={s.meta}>{p.resumen}</span>}
+    </>
+  );
+  return (
+    <div className={`${s.paso} ${NODO_CLASE[nodo]}`} data-paso={p.id}>
+      {id && onAbrirAgente ? (
+        <button data-nav="" className={s.lin} title="Ver la conversación del subagente" onClick={() => onAbrirAgente(id)}>
+          {contenido}
+        </button>
+      ) : (
+        <div data-nav="" className={s.lin} tabIndex={-1}>
+          {contenido}
         </div>
       )}
     </div>

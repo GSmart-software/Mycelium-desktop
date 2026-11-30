@@ -11,25 +11,19 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
  *
  * Lo de la sesión en sí (eventos, conversación, consumo) vive en
  * `panelClaudeStore`; esto es solo de la pestaña. Se persiste lo que es
- * preferencia de forma (proporción del divisor, ancho del panel derecho,
+ * preferencia de forma (ancho del panel derecho,
  * paneles plegados); lo que es de
  * esta corrida —detección, lista, ventanas desprendidas— no, porque al
  * reiniciar no vale (las ventanas y los procesos no sobreviven).
  */
-
-/** Qué mitades del panel izquierdo están plegadas (spec § 3.3). */
-export type MitadesPlegadas = "" | "ses" | "ag" | "ambas";
 
 /** Lo que espera una sesión recién creada para mandarlo cuando diga `hola`. */
 export type PrimerMensaje = { texto: string; adjuntos: string[] };
 
 type Estado = {
   // ── Preferencias de forma (persistidas) ──
-  /** Proporción de la mitad de sesiones, 20–80 (%). */
-  divisor: number;
   /** El panel izquierdo oculto en su tira de 48px. */
   izqPlegado: boolean;
-  mitades: MitadesPlegadas;
   /** El tablero plegado a su tira de 44px. */
   tableroPlegado: boolean;
   /**
@@ -61,9 +55,7 @@ type Estado = {
   /** Sesiones de demostración cargadas en esta corrida (modo desarrollo). */
   demos: Record<IdSesion, true>;
 
-  setDivisor: (pct: number) => void;
   setIzqPlegado: (v: boolean) => void;
-  setMitades: (m: MitadesPlegadas) => void;
   setTableroPlegado: (v: boolean) => void;
   setAnchoTablero: (px: number) => void;
   setUltimaPestana: (tabId: string | null) => void;
@@ -82,8 +74,6 @@ type Estado = {
 /** Las secciones del tablero que se pliegan. */
 export type SeccionTablero = "por_decidir" | "decisiones" | "anotaciones" | "fijados";
 
-const acotar = (pct: number) => Math.min(80, Math.max(20, Math.round(pct)));
-
 /** El ancho mínimo (y por defecto) del panel derecho, en px. */
 export const ANCHO_TABLERO_MIN = 280;
 /** Lo mínimo que se le deja al chat al ensanchar el panel derecho, en px. */
@@ -94,9 +84,7 @@ const ANCHO_TABLERO_TECHO = 2000;
 export const useClaudeUi = create<Estado>()(
   persist(
     (set) => ({
-      divisor: 54,
       izqPlegado: false,
-      mitades: "",
       tableroPlegado: false,
       anchoTablero: ANCHO_TABLERO_MIN,
       ultimaPestana: null,
@@ -110,9 +98,7 @@ export const useClaudeUi = create<Estado>()(
       primerMensaje: {},
       demos: {},
 
-      setDivisor: (pct) => set({ divisor: acotar(pct) }),
       setIzqPlegado: (izqPlegado) => set({ izqPlegado }),
-      setMitades: (mitades) => set({ mitades }),
       setTableroPlegado: (tableroPlegado) => set({ tableroPlegado }),
       setAnchoTablero: (px) =>
         set({ anchoTablero: Number.isFinite(px) ? Math.min(ANCHO_TABLERO_TECHO, Math.max(ANCHO_TABLERO_MIN, Math.round(px))) : ANCHO_TABLERO_MIN }),
@@ -142,9 +128,7 @@ export const useClaudeUi = create<Estado>()(
       name: "mycelium-claude-ui",
       version: 1,
       partialize: (s) => ({
-        divisor: s.divisor,
         izqPlegado: s.izqPlegado,
-        mitades: s.mitades,
         tableroPlegado: s.tableroPlegado,
         anchoTablero: s.anchoTablero,
         ultimaPestana: s.ultimaPestana,

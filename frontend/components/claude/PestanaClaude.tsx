@@ -563,12 +563,9 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
           sesion={sesion}
           agente={agente}
           onVolver={() => setAgente(null)}
-          onMostrarAgentes={() => {
-            plegarIzq(false);
-            const m = useClaudeUi.getState().mitades;
-            if (m === "ag" || m === "ambas") useClaudeUi.getState().setMitades(m === "ambas" ? "ses" : "");
-          }}
-          onAbrirAgente={(a) => setAgente(a)}
+          // Estable (el `set` de React): entra en el `memo` de cada turno de la
+          // conversación; una función nueva por evento los volvía a dibujar todos.
+          onAbrirAgente={setAgente}
         />
       );
       break;
