@@ -40,7 +40,7 @@ import {
   abiertaAlLado,
   asegurarVista,
   detectarClaude,
-  estaViva,
+  sesionViva,
   iniciarSesionEnTerminal,
   lanzarSesion,
   cargarSesionDeEjemplo,
@@ -288,7 +288,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const deteccion = useClaudeUi((s) => s.deteccion);
   const desprendida = useClaudeUi((s) => s.desprendidas[sesion]);
   const lanzada = useClaudeUi((s) => s.lanzadas[sesion]);
-  const demo = useClaudeUi((s) => s.demos[sesion] === true);
+  const demo = usePanelClaude((s) => s.demos[sesion] === true);
   const izqGlobal = useClaudeUi((s) => s.izqPlegado);
   const tableroPlegado = useClaudeUi((s) => s.tableroPlegado);
   const anchoTablero = useClaudeUi((s) => s.anchoTablero);
@@ -646,7 +646,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
                 <b>La sesión terminó.</b> La conversación y el tablero quedan a la vista.
               </span>
               <span className={styles.acc}>
-                {estaViva(sesion) ? null : (
+                {sesionViva(sesion) ? null : (
                   <button type="button" className={`${styles.btn} ${styles.chico} ${styles.prim}`} onClick={() => void retomar(sesion)}>
                     Retomar
                   </button>

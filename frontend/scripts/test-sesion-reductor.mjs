@@ -1014,3 +1014,14 @@ test("el primer mensaje es un mensaje en cola: espera el saludo y la capacidad `
   // Si la sesión termina antes de saludar, queda «No se envió».
   assert.deepEqual(C.queSale(R.reducir(nueva(), { tipo: "chau", sesion: "s1", ts: T0 + 1 }), [primero]), { tipo: "no_enviados" });
 });
+
+test("¿está viva? Una sola regla para la pestaña, el panel de sesiones y soltar el vault", () => {
+  const base = { lanzada: false, demo: false, enLista: false };
+  assert.equal(E.estaViva(base), false, "ni lanzada, ni demo, ni viva en la lista");
+  assert.equal(E.estaViva({ ...base, lanzada: true }), true, "recién lanzada, aún sin vista");
+  assert.equal(E.estaViva({ ...base, demo: true, estado: "quieta" }), true);
+  assert.equal(E.estaViva({ ...base, enLista: true, estado: "pensando" }), true);
+  for (const k of ["lanzada", "demo", "enLista"]) {
+    assert.equal(E.estaViva({ ...base, [k]: true, estado: "terminada" }), false, `terminada gana a ${k}`);
+  }
+});

@@ -57,7 +57,11 @@ type Estado = {
   filas: Record<IdSesion, FilaSesion>;
   /** Aplica eventos (en orden) a su sesión, creándola si hace falta. */
   aplicar: (sesion: IdSesion, eventos: EventoSesion[]) => void;
-  /** Quita la vista de memoria (no termina el proceso). La cola se conserva. */
+  /**
+   * Quita de memoria la vista de la sesión y lo que cuelga de ella (borrador,
+   * error, mods, si era demostración). No termina el proceso. La cola se
+   * conserva: la vista se rehace al recuperar una sesión desprendida.
+   */
   olvidar: (sesion: IdSesion) => void;
   /** «Borrar sesión»: quita su cola. */
   olvidarCola: (sesion: IdSesion) => void;
@@ -73,7 +77,7 @@ type Estado = {
    * Leerla con `useCola`.
    */
   colas: Record<IdSesion, readonly MensajeEnCola[]>;
-  /** Sesiones de demostración: sus órdenes se simulan. */
+  /** Sesiones de demostración (modo desarrollo): sus órdenes se simulan. El único registro de cuáles son. */
   demos: Record<IdSesion, true>;
   /** El último error al mandar una orden, por sesión (se muestra al pie del compositor). */
   errores: Record<IdSesion, string | undefined>;
@@ -149,6 +153,14 @@ function leerTareas(): boolean {
 
 const nuevoId = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+/** El registro sin la sesión; el mismo si no la tenía (no despierta a nadie). */
+function sin<T>(r: Record<IdSesion, T>, sesion: IdSesion): Record<IdSesion, T> {
+  if (!(sesion in r)) return r;
+  const copia = { ...r };
+  delete copia[sesion];
+  return copia;
+}
 
 /** La cola vacía, con una sola identidad (para los selectores). */
 export const SIN_COLA: readonly MensajeEnCola[] = Object.freeze([]) as readonly MensajeEnCola[];
@@ -396,13 +408,13 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
     olvidarCola: (sesion) => fijarCola(sesion, () => []),
     olvidar: (sesion) => {
       saliendo.delete(sesion);
-      set((s) => {
-        const resto = { ...s.sesiones };
-        delete resto[sesion];
-        const mods = { ...s.mods };
-        delete mods[sesion];
-        return { sesiones: resto, mods };
-      });
+      set((s) => ({
+        sesiones: sin(s.sesiones, sesion),
+        mods: sin(s.mods, sesion),
+        borradores: sin(s.borradores, sesion),
+        errores: sin(s.errores, sesion),
+        demos: sin(s.demos, sesion),
+      }));
     },
 
     redibujar: async (sesion) => {

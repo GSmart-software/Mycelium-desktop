@@ -14,7 +14,7 @@ import { panelClaude } from "@/lib/ia/sesion/comandos";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import { todosLosPasos, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { esBorrador, esTabClaude, nuevoBorrador, sesionDeTab, tabIdDeSesion } from "@/lib/claude/pestana";
-import { nombreDePestana } from "@/lib/claude/estado";
+import { estaViva, nombreDePestana } from "@/lib/claude/estado";
 import { tituloElegido } from "@/lib/claude/titulo";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useAuthStore } from "@/stores/authStore";
@@ -77,11 +77,16 @@ export async function refrescarSesiones(): Promise<void> {
   }
 }
 
-/** ¿La sesión tiene proceso en esta app (según la última lista)? */
-export function estaViva(sesion: IdSesion): boolean {
+/** ¿La sesión tiene proceso en esta app (según la última lista)? Ver `estaViva` de `estado.ts`. */
+export function sesionViva(sesion: IdSesion): boolean {
   const ui = useClaudeUi.getState();
-  if (ui.lanzadas[sesion]) return usePanelClaude.getState().sesiones[sesion]?.estado !== "terminada";
-  return ui.resumenes.find((r) => r.id === sesion)?.viva === true;
+  const panel = usePanelClaude.getState();
+  return estaViva({
+    estado: panel.sesiones[sesion]?.estado,
+    lanzada: ui.lanzadas[sesion] !== undefined,
+    demo: panel.demos[sesion] === true,
+    enLista: ui.resumenes.some((r) => r.id === sesion && r.viva),
+  });
 }
 
 const rehidratadas = new Set<IdSesion>();
@@ -95,7 +100,7 @@ export const olvidarRehidratadas = () => rehidratadas.clear();
  * proceso no sobrevive al reinicio (spec § 3.1).
  */
 export async function asegurarVista(sesion: IdSesion): Promise<void> {
-  if (esBorrador(sesion) || useClaudeUi.getState().demos[sesion]) return;
+  if (esBorrador(sesion) || usePanelClaude.getState().demos[sesion]) return;
   const panel = usePanelClaude.getState();
   if (panel.sesiones[sesion] || rehidratadas.has(sesion)) return;
   rehidratadas.add(sesion);
@@ -120,7 +125,7 @@ export async function marcarSiTermino(sesion: IdSesion, refrescar: boolean): Pro
   if (refrescar) await refrescarSesiones();
   const v = usePanelClaude.getState().sesiones[sesion];
   if (!v) return;
-  if (v.estado !== "terminada" && !estaViva(sesion)) {
+  if (v.estado !== "terminada" && !sesionViva(sesion)) {
     usePanelClaude.getState().aplicar(sesion, [{ tipo: "chau", sesion, ts: Date.now(), motivo: "sin proceso" }]);
   }
 }
@@ -479,17 +484,9 @@ export function enfocarCompositor() {
   requestAnimationFrame(() => intentar(10));
 }
 
-/** ¿Hay alguna sesión que espere al usuario? (El punto ámbar del rail.) */
-export function sesionesQueEsperan(vistas: Record<IdSesion, VistaSesion>): VistaSesion[] {
-  return Object.values(vistas).filter(
-    (v) => v.estado === "esperando_permiso" || v.estado === "esperando_terminal" || v.permisosPendientes.length > 0,
-  );
-}
-
 /** Modo desarrollo: carga la sesión de ejemplo en esta pestaña. */
 export function cargarSesionDeEjemplo(origen: Origen, navegar?: Navegar) {
   const sesion = `demo-${crypto.randomUUID().slice(0, 8)}`;
-  useClaudeUi.getState().marcarDemo(sesion);
   usePanelClaude.getState().cargarDemo(sesion);
   useTabsStore.getState().cambiarNotaDePestana(origen.paneId, origen.tabId, tabIdDeSesion(sesion));
   sincronizar(navegar);

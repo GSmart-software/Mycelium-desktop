@@ -47,8 +47,6 @@ type Estado = {
   desprendidas: Record<IdSesion, string>;
   /** Cuándo se lanzó cada sesión de esta corrida (para «El complemento no respondió»). */
   lanzadas: Record<IdSesion, number>;
-  /** Sesiones de demostración cargadas en esta corrida (modo desarrollo). */
-  demos: Record<IdSesion, true>;
 
   setIzqPlegado: (v: boolean) => void;
   setTableroPlegado: (v: boolean) => void;
@@ -64,7 +62,6 @@ type Estado = {
   setTituloResumen: (sesion: IdSesion, titulo: string) => void;
   marcarDesprendida: (sesion: IdSesion, label: string | null) => void;
   marcarLanzada: (sesion: IdSesion) => void;
-  marcarDemo: (sesion: IdSesion) => void;
 };
 
 /** Las secciones del tablero que se pliegan. */
@@ -91,7 +88,6 @@ export const useClaudeUi = create<Estado>()(
       resumenes: [],
       desprendidas: {},
       lanzadas: {},
-      demos: {},
 
       setIzqPlegado: (izqPlegado) => set({ izqPlegado }),
       setTableroPlegado: (tableroPlegado) => set({ tableroPlegado }),
@@ -118,7 +114,6 @@ export const useClaudeUi = create<Estado>()(
           return { desprendidas: label ? { ...resto, [sesion]: label } : resto };
         }),
       marcarLanzada: (sesion) => set((s) => ({ lanzadas: { ...s.lanzadas, [sesion]: Date.now() } })),
-      marcarDemo: (sesion) => set((s) => ({ demos: { ...s.demos, [sesion]: true } })),
     }),
     {
       name: "mycelium-claude-ui",
