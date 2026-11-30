@@ -216,7 +216,23 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
     if (enviadoEn !== undefined && Date.now() - enviadoEn < ESPERA_SALIDA_MS) return;
     saliendo.set(sesion, Date.now());
     fijarCola(sesion, (c) => c.filter((m) => m.id !== primero.id));
-    void ordenar(sesion, { orden: "enviar", id: nuevoId(), texto: primero.texto, adjuntos: primero.adjuntos });
+    // Si no sale, el texto vuelve al compositor con el motivo al pie (`ordenar`):
+    // ya no está en la cola y no se pierde. Así también el primer mensaje de una
+    // sesión nueva, que es un mensaje en cola más.
+    void ordenar(sesion, { orden: "enviar", id: nuevoId(), texto: primero.texto, adjuntos: primero.adjuntos }).then((ok) => {
+      if (ok) return;
+      saliendo.delete(sesion);
+      devolverAlCompositor(sesion, primero);
+    });
+  };
+
+  /** Suma un texto y sus adjuntos al borrador del compositor (después de lo que ya tenga). */
+  const devolverAlCompositor = (sesion: IdSesion, m: BorradorClaude) => {
+    const previo = get().borradores[sesion] ?? { texto: "", adjuntos: [] };
+    get().fijarBorrador(sesion, {
+      texto: previo.texto ? `${previo.texto}\n${m.texto}` : m.texto,
+      adjuntos: [...new Set([...previo.adjuntos, ...m.adjuntos])],
+    });
   };
 
   /** Manda una orden (o la simula, en una demostración). Un error queda al pie del compositor. */
@@ -443,11 +459,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
     copiarAlCompositor: (sesion, id) => {
       const m = colaDe(sesion).find((x) => x.id === id);
       if (!m) return;
-      const previo = get().borradores[sesion] ?? { texto: "", adjuntos: [] };
-      get().fijarBorrador(sesion, {
-        texto: previo.texto ? `${previo.texto}\n${m.texto}` : m.texto,
-        adjuntos: [...new Set([...previo.adjuntos, ...m.adjuntos])],
-      });
+      devolverAlCompositor(sesion, m);
       get().quitarDeCola(sesion, id);
     },
 

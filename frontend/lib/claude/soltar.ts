@@ -18,5 +18,5 @@ export async function soltarSesionesDeVault(): Promise<void> {
   );
   for (const id of Object.keys(panel.sesiones)) usePanelClaude.getState().olvidar(id);
   olvidarRehidratadas();
-  useClaudeUi.setState({ resumenes: [], lanzadas: {}, primerMensaje: {}, demos: {} });
+  useClaudeUi.setState({ resumenes: [], lanzadas: {}, demos: {} });
 }

@@ -999,3 +999,18 @@ test("la vista ya no tiene cola: el reductor no la crea ni la arrastra", () => {
   assert.equal("cola" in v, false);
   assert.equal("cola" in nueva(), false);
 });
+
+test("el primer mensaje es un mensaje en cola: espera el saludo y la capacidad `escribir`", () => {
+  const primero = { id: "p", texto: "Revisa la bandeja", adjuntos: ["Bandeja.md"], creado: T0 };
+  // Recién lanzada: la vista existe, sin conexión y sin capacidades.
+  let v = nueva();
+  assert.equal(C.queSale(v, [primero]), null);
+  // Saluda con `escribir`: queda quieta y sale, con sus adjuntos.
+  v = R.reducir(v, { ...hola(), capacidades: ["conversacion", "escribir"] });
+  assert.equal(v.estado, "quieta");
+  assert.deepEqual(C.queSale(v, [primero]), { tipo: "enviar", mensaje: primero });
+  // Un adaptador sin `escribir` no lo recibe: queda en la cola.
+  assert.equal(C.queSale(R.reducir(nueva(), hola()), [primero]), null);
+  // Si la sesión termina antes de saludar, queda «No se envió».
+  assert.deepEqual(C.queSale(R.reducir(nueva(), { tipo: "chau", sesion: "s1", ts: T0 + 1 }), [primero]), { tipo: "no_enviados" });
+});
