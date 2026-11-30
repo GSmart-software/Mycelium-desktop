@@ -5,6 +5,7 @@ import {
   ALLOW_EDITOR,
   baseDrawio,
   claveAPodar,
+  clavesHuerfanas,
   destinoDeMensajes,
   diagramaInicial,
   esMensajeDeDrawio,
@@ -73,8 +74,19 @@ const GUARDADO_MS = 800;
  */
 const MAX_EDITORES_OCULTOS = 1;
 
-/** Prefijo de las claves que NO son pestañas (el panel lateral anclado). */
-const CLAVE_LATERAL = "sidebar:";
+/**
+ * Cuánto vive un editor **oculto** antes de soltarse (auditoría de eficiencia
+ * del 2026-11-30). El tope de arriba deja siempre uno oculto vivo, y sin límite
+ * de tiempo: abrir un diagrama una vez y pasar a las notas dejaba ~170 MB
+ * retenidos toda la sesión.
+ *
+ * Dos minutos y medio cubren el ir y venir entre un diagrama y una nota sin
+ * recargar; pasado ese rato, volver recarga la webapp (1–2 s), lo mismo que ya
+ * pasa con el que sale por el tope. No se pierde nada: lo sin guardar se
+ * guarda antes de soltar, y si el guardado falla el editor se queda (ver
+ * `caducar`).
+ */
+const OCULTO_MAX_MS = 150_000;
 
 type Instancia = {
   clave: string;
@@ -105,6 +117,10 @@ type Instancia = {
   ancla: HTMLElement | null;
   tema: TemaDrawio;
   temporizador: ReturnType<typeof setTimeout> | null;
+  /** Cuándo se suelta por llevar `OCULTO_MAX_MS` oculto (null = visible). */
+  caducidad: ReturnType<typeof setTimeout> | null;
+  /** El guardado que está viajando, si hay uno: `caducar` lo espera. */
+  enVuelo: Promise<void> | null;
   /** Último rectángulo aplicado, para no tocar el estilo en cada cuadro. */
   rect: { x: number; y: number; w: number; h: number } | null;
   alRecibir: (ev: MessageEvent) => void;
@@ -197,13 +213,23 @@ function guardar(inst: Instancia): Promise<void> {
   // lo que encuentre en disco es esto, y no hay que recargarlo.
   inst.conocido = xml;
   useSyncStore.getState().setSyncState(inst.notaId, "syncing");
-  return api(`/notas/${encodeURIComponent(inst.notaId)}/contenido`, {
+  const viaje = api(`/notas/${encodeURIComponent(inst.notaId)}/contenido`, {
     method: "PUT",
     token: useAuthStore.getState().accessToken,
     body: { contenido: xml },
   })
     .then(() => useSyncStore.getState().setSyncState(inst.notaId, "synced"))
-    .catch(() => useSyncStore.getState().setSyncState(inst.notaId, "error"));
+    .catch(() => {
+      // Lo que no llegó al disco sigue solo en este editor: vuelve a contar
+      // como sin guardar, para que ni la poda ni la caducidad lo suelten.
+      inst.sucio = true;
+      useSyncStore.getState().setSyncState(inst.notaId, "error");
+    })
+    .finally(() => {
+      if (inst.enVuelo === viaje) inst.enVuelo = null;
+    });
+  inst.enVuelo = viaje;
+  return viaje;
 }
 
 function programarGuardado(inst: Instancia) {
@@ -261,6 +287,8 @@ function crear(clave: string, notaId: string, tema: TemaDrawio): Instancia {
     ancla: null,
     tema,
     temporizador: null,
+    caducidad: null,
+    enVuelo: null,
     rect: null,
     alRecibir: () => {},
   };
@@ -386,6 +414,7 @@ function soltar(clave: string) {
   const inst = instancias.get(clave);
   if (!inst) return;
   instancias.delete(clave);
+  cancelarCaducidad(inst);
   void volcar(inst);
   // La vista que lo mostraba (si queda alguna) deja de ver el aviso.
   if (inst.ilegible !== null) notificar(clave);
@@ -413,6 +442,37 @@ function podar() {
     if (victima === null) return;
     soltar(victima);
   }
+}
+
+// ── Caducidad de los ocultos ──────────────────────────────────────────────────
+
+function cancelarCaducidad(inst: Instancia) {
+  if (inst.caducidad) clearTimeout(inst.caducidad);
+  inst.caducidad = null;
+}
+
+function programarCaducidad(inst: Instancia) {
+  cancelarCaducidad(inst);
+  inst.caducidad = setTimeout(() => void caducar(inst), OCULTO_MAX_MS);
+}
+
+/**
+ * Suelta un editor que lleva `OCULTO_MAX_MS` oculto. Antes guarda lo que tenga
+ * pendiente y espera el guardado que esté viajando: si algo no llegó al disco
+ * (`sucio` sigue en true), no se suelta y se vuelve a intentar en otra vuelta.
+ */
+async function caducar(inst: Instancia): Promise<void> {
+  inst.caducidad = null;
+  const sigueOculto = () => instancias.get(inst.clave) === inst && inst.ancla === null;
+  if (!sigueOculto()) return;
+  await volcar(inst);
+  if (inst.enVuelo) await inst.enVuelo;
+  if (!sigueOculto()) return;
+  if (inst.sucio) {
+    programarCaducidad(inst);
+    return;
+  }
+  soltar(inst.clave);
 }
 
 // ── Posicionar sobre el pane ──────────────────────────────────────────────────
@@ -551,6 +611,7 @@ export function adjuntar(
   }
   inst.ancla = ancla;
   inst.rect = null;
+  cancelarCaducidad(inst);
   aplicarTema(clave, tema);
   podar();
   programarSincronizacion();
@@ -571,6 +632,7 @@ export function desadjuntar(clave: string): void {
   inst.iframe.style.display = "none";
   instancias.delete(clave);
   instancias.set(clave, inst);
+  programarCaducidad(inst);
   // Diferida a la próxima tarea: un remontaje (mover la pestaña de pane, el
   // doble efecto de React en desarrollo) desadjunta y vuelve a adjuntar en el
   // mismo commit, y podar en el medio soltaría al OTRO oculto por un instante
@@ -636,6 +698,9 @@ export function vivos(): number {
  * Se mira el árbol de panes en vez de pedirle a la vista que avise al cerrarse,
  * porque la vista **no puede distinguir** un cierre de un cambio de pestaña: en
  * los dos casos se desmonta igual. Quién sabe la diferencia es el store.
+ *
+ * Qué se suelta lo decide `clavesHuerfanas` (`lib/drawio.ts`), la versión con
+ * tests; antes había acá una copia a mano de la misma regla.
  */
 function barrerPestanasCerradas() {
   if (instancias.size === 0) return;
@@ -643,10 +708,7 @@ function barrerPestanasCerradas() {
   for (const hoja of allLeaves(useTabsStore.getState().root)) {
     for (const t of hoja.tabs) abiertas.add(t.id);
   }
-  for (const clave of [...instancias.keys()]) {
-    if (clave.startsWith(CLAVE_LATERAL)) continue;
-    if (!abiertas.has(clave)) soltar(clave);
-  }
+  for (const clave of clavesHuerfanas([...instancias.keys()], abiertas)) soltar(clave);
 }
 
 if (typeof window !== "undefined") {

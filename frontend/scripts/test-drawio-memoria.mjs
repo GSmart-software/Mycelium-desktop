@@ -11,6 +11,8 @@
 // - un oculto con cambios sin guardar no se suelta, y sale cuando se guarda;
 // - el iframe renderizador de los embeds se suelta tras el tiempo ocioso y se
 //   recrea en el próximo pedido, sin tocar un pedido en vuelo;
+// - un editor oculto se suelta tras un rato (2026-11-30), guardando antes lo
+//   pendiente, y no se suelta si el guardado falla;
 // - la caché devuelve el mismo SVG para el mismo XML sin despertar al iframe.
 //
 //   node --test scripts/test-drawio-memoria.mjs
@@ -91,7 +93,10 @@ function crearIframe() {
       }
       if (accion.action === "export") {
         setTimeout(
-          () => mandarAlHost(marco, { event: "export", data: `data:svg,${marco._xml.length}:${marco._xml}` }),
+          () => mandarAlHost(marco, {
+            event: "export",
+            data: `data:image/svg+xml,${encodeURIComponent(`<svg>${marco._xml}</svg>`)}`,
+          }),
           marco._lento ?? 5,
         );
       }
@@ -112,10 +117,11 @@ const ancla = () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 4
 
 // ── Dobles ───────────────────────────────────────────────────────────────────
 const DIAG = (n) => `<mxfile host="test"><diagram name="${n}"></diagram></mxfile>`;
-const G = (globalThis.__drawio = { puts: [], lecturas: 0 });
+const G = (globalThis.__drawio = { puts: [], lecturas: 0, fallar: new Set() });
 const STUB = {
   api: aUrl(`export async function api(ruta, opts = {}) {
     const id = decodeURIComponent(ruta.split("/")[2]);
+    if (opts.method === "PUT" && globalThis.__drawio.fallar.has(id)) throw new Error("disco lleno");
     if (opts.method === "PUT") { globalThis.__drawio.puts.push({ id, xml: opts.body.contenido }); return {}; }
     globalThis.__drawio.lecturas++;
     return { contenido: '<mxfile host="test"><diagram name="' + id + '"></diagram></mxfile>' };
@@ -128,14 +134,21 @@ const STUB = {
   pendiente: aUrl(`export const registrarGuardadoPendiente = () => {}; export const olvidarGuardadoPendiente = () => {};`),
   auth: aUrl(`export const useAuthStore = { getState: () => ({ accessToken: null }) };`),
   sync: aUrl(`export const useSyncStore = { getState: () => ({ setSyncState() {} }) };`),
+  foco: aUrl(`export const registrarMarcos = () => {}; export const salirDeMarco = () => {};`),
+  pistas: aUrl(`export const pistasDesdeMarco = () => {};`),
   tabs: aUrl(`export const allLeaves = () => []; export const useTabsStore = { getState: () => ({ root: null }), subscribe: () => () => {} };`),
   wikilink: aUrl(`export const resolveWikilink = () => undefined;`),
   vault: aUrl(`export const useVaultStore = { getState: () => ({ notas: [], carpetas: [] }) };`),
 };
 const DRAWIO = await fuente("../lib/drawio.ts");
 
+// Dos minutos y medio no caben en un test: se acorta la vida de un oculto. Tiene
+// que pasar los ~900 ms que esperan los tests del guardado.
+const OCULTO_TEST_MS = 1200;
 const inst = await import(
-  await fuente("../lib/drawioInstancias.ts", {
+  await fuente(
+    "../lib/drawioInstancias.ts",
+    {
     "@/lib/api": STUB.api,
     "@/lib/archivosIlegibles": STUB.ilegibles,
     "@/lib/drawio": DRAWIO,
@@ -145,7 +158,11 @@ const inst = await import(
     "@/stores/authStore": STUB.auth,
     "@/stores/syncStore": STUB.sync,
     "@/stores/tabsStore": STUB.tabs,
-  })
+    "@/lib/teclado/focoDom": STUB.foco,
+    "@/lib/teclado/pistasDom": STUB.pistas,
+    },
+    [["const OCULTO_MAX_MS = 150_000;", `const OCULTO_MAX_MS = ${OCULTO_TEST_MS};`]],
+  )
 );
 
 const OCIOSO_TEST_MS = 60;
@@ -301,12 +318,68 @@ test("un mensaje de otro origen, aunque venga de la ventana del iframe, se ignor
   await espera(20);
 });
 
+test("un oculto se suelta tras el plazo y se recrea al volver", async () => {
+  const hueco = ancla();
+  inst.adjuntar("tab-K", "K.drawio", hueco, "claro");
+  await espera(20);
+  inst.desadjuntar("tab-K");
+  await espera(20);
+  assert.ok(marcoDe("K.drawio"), "recién oculto, sigue vivo");
+  await espera(OCULTO_TEST_MS + 50);
+  assert.equal(marcoDe("K.drawio"), undefined, "pasado el plazo, se soltó");
+  assert.equal(inst.vivos(), 0, "no queda ningún editor oculto");
+
+  const lecturasAntes = G.lecturas;
+  inst.adjuntar("tab-K", "K.drawio", hueco, "claro");
+  await espera(20);
+  assert.equal(G.lecturas, lecturasAntes + 1, "volver lo crea de nuevo desde el disco");
+  assert.ok(marcoDe("K.drawio"));
+  inst.desadjuntar("tab-K");
+  await espera(OCULTO_TEST_MS + 50);
+  assert.equal(inst.vivos(), 0);
+});
+
+test("volver antes del plazo cancela la caducidad", async () => {
+  const hueco = ancla();
+  inst.adjuntar("tab-V", "V.drawio", hueco, "claro");
+  await espera(20);
+  inst.desadjuntar("tab-V");
+  await espera(OCULTO_TEST_MS / 2);
+  inst.adjuntar("tab-V", "V.drawio", hueco, "claro");
+  await espera(OCULTO_TEST_MS);
+  assert.ok(marcoDe("V.drawio"), "visible, no se suelta");
+  inst.desadjuntar("tab-V");
+  await espera(OCULTO_TEST_MS + 50);
+  assert.equal(marcoDe("V.drawio"), undefined);
+});
+
+test("un oculto cuyo guardado falla no se suelta; sale cuando el guardado entra", async () => {
+  const hueco = ancla();
+  G.fallar.add("F.drawio");
+  inst.adjuntar("tab-F", "F.drawio", hueco, "claro");
+  await espera(20);
+  mandarAlHost(marcoDe("F.drawio"), { event: "autosave", xml: DIAG("F-editado") });
+  inst.desadjuntar("tab-F");
+  await espera(OCULTO_TEST_MS + 100);
+  assert.ok(marcoDe("F.drawio"), "lo editado no llegó al disco: el editor se queda");
+  assert.equal(inst.vivos(), 1);
+
+  G.fallar.delete("F.drawio");
+  await espera(OCULTO_TEST_MS + 100);
+  assert.deepEqual(
+    G.puts.filter((p) => p.id === "F.drawio").map((p) => p.xml),
+    [DIAG("F-editado")],
+    "en la vuelta siguiente se guardó",
+  );
+  assert.equal(marcoDe("F.drawio"), undefined, "y recién entonces se soltó");
+});
+
 // ── Renderizador de embeds ───────────────────────────────────────────────────
 
 test("la caché devuelve el mismo SVG para el mismo XML sin despertar al iframe", async () => {
   const xml = DIAG("embed-1");
   const a = await render.diagramaASvg(xml);
-  assert.match(a, /^data:svg,/);
+  assert.match(a, /^data:image\/svg\+xml/);
   const marco = renderizadoresEnDocumento()[0];
   const pedidosAntes = (recibidos.get(marco) ?? []).length;
   const b = await render.diagramaASvg(xml);
