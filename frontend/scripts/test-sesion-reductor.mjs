@@ -429,11 +429,11 @@ test("reducir dos veces la misma vista vieja (una rama) da lo correcto en las do
 
 test("una vista armada a mano (spread de otra) se sigue reduciendo bien", () => {
   const v = aplicar(sesionLarga());
-  const copia = { ...v, cola: [{ id: "m", texto: "x", adjuntos: [], creado: T0 }] };
+  const copia = { ...v, extra: [{ id: "m" }] };
   const w = R.reducir(copia, { tipo: "turno_fin", sesion: "s1", ts: T0 + 19, turno: "t2", motivo: "terminado" });
   assert.equal(w.elementos.filter((e) => e.tipo === "ia" && !e.completo).length, 0);
   assert.equal(w.estado, "quieta");
-  assert.equal(w.cola, copia.cola);
+  assert.equal(w.extra, copia.extra);
 });
 
 test("los bloques: un delta solo cambia el bloque del turno en curso", () => {
@@ -579,11 +579,12 @@ test("el modo !: qué texto del compositor es un comando de consola y cuándo se
   assert.match(Bash.textoBash("!ls\nrm x").error, /una sola línea/);
   assert.match(Bash.textoBash("!echo \u001b[2J").error, /control/);
   assert.match(Bash.textoBash("!" + "x".repeat(Bash.TOPE_COMANDO_BASH + 1)).error, /largo/);
-  const v = { capacidades: ["escribir", "bash"], estado: "quieta", cola: [] };
-  assert.equal(Bash.bashNoAhora(v), null);
-  assert.match(Bash.bashNoAhora({ ...v, estado: "trabajando" }), /sesión quieta/);
-  assert.match(Bash.bashNoAhora({ ...v, cola: [{}] }), /sesión quieta/);
-  assert.match(Bash.bashNoAhora({ ...v, capacidades: ["escribir"] }), /sesión nueva/);
+  const v = { capacidades: ["escribir", "bash"], estado: "quieta" };
+  assert.equal(Bash.bashNoAhora(v, []), null);
+  assert.match(Bash.bashNoAhora({ ...v, estado: "trabajando" }, []), /sesión quieta/);
+  assert.match(Bash.bashNoAhora(v, [{}]), /sesión quieta/);
+  assert.equal(Bash.bashNoAhora(v, [{ noEnviado: true }]), null, "lo que no se envió no cuenta");
+  assert.match(Bash.bashNoAhora({ ...v, capacidades: ["escribir"] }, []), /sesión nueva/);
 });
 
 test("un ! se ve como se escribió, con su salida, y su error no se repite", () => {
@@ -965,4 +966,36 @@ test("la primera edición de cada turno: con la caché, lo mismo que sin ella (D
     assert.equal(conCache, sinCache, `tras ${e.tipo} ${e.paso ?? ""}`);
   }
   assert.equal(B.clavesDeEdiciones(v.elementos, v.pasos, v.versionesRastro, cache), "e1");
+});
+
+// ── La cola (§ 4.9): vive en el store, aparte de la vista ───────────────────
+const C = await import(await fuente("../lib/ia/sesion/cola.ts"));
+
+test("la cola: el primero sale con la sesión quieta y que puede escribir", () => {
+  const m = (id, extra = {}) => ({ id, texto: id, adjuntos: [], creado: T0, ...extra });
+  const quieta = { estado: "quieta", capacidades: ["escribir"] };
+  assert.equal(C.queSale(quieta, []), null);
+  assert.deepEqual(C.queSale(quieta, [m("a"), m("b")]), { tipo: "enviar", mensaje: m("a") });
+  assert.deepEqual(C.queSale(quieta, [m("a", { noEnviado: true }), m("b")]).mensaje.id, "b", "lo no enviado no sale solo");
+  assert.equal(C.queSale({ ...quieta, estado: "trabajando" }, [m("a")]), null);
+  assert.equal(C.queSale({ ...quieta, capacidades: [] }, [m("a")]), null, "sin `escribir` espera");
+  assert.deepEqual(C.queSale({ ...quieta, estado: "terminada" }, [m("a")]), { tipo: "no_enviados" });
+  assert.equal(C.queSale({ ...quieta, estado: "terminada" }, [m("a", { noEnviado: true })]), null);
+  assert.equal(C.hayEnCola([m("a", { noEnviado: true })]), false);
+  assert.equal(C.hayEnCola([m("a")]), true);
+});
+
+test("la cola: reordenar devuelve la misma cola si no se puede", () => {
+  const cola = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.deepEqual(C.moverEnCola(cola, "b", -1).map((x) => x.id), ["b", "a", "c"]);
+  assert.deepEqual(C.moverEnCola(cola, "b", 1).map((x) => x.id), ["a", "c", "b"]);
+  assert.equal(C.moverEnCola(cola, "a", -1), cola);
+  assert.equal(C.moverEnCola(cola, "c", 1), cola);
+  assert.equal(C.moverEnCola(cola, "x", 1), cola);
+});
+
+test("la vista ya no tiene cola: el reductor no la crea ni la arrastra", () => {
+  const v = aplicar(sesionDemo("s1"), nueva());
+  assert.equal("cola" in v, false);
+  assert.equal("cola" in nueva(), false);
 });

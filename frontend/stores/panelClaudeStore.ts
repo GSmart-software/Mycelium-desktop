@@ -8,6 +8,7 @@ import { useClaudeUi } from "@/stores/claudeUiStore";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
+import { hayEnCola, moverEnCola, queSale } from "@/lib/ia/sesion/cola";
 import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
 import { filasDe, type FilaSesion } from "@/lib/claude/estado";
 
@@ -20,11 +21,11 @@ import { filasDe, type FilaSesion } from "@/lib/claude/estado";
  * - **El borrador** del compositor de cada sesión (texto y notas adjuntas), así
  *   «Mencionar en el mensaje» del explorador puede sumarle una nota aunque la
  *   pestaña no esté a la vista, y el texto sobrevive a cambiar de sesión.
- * - **La cola** (spec § 4.9). Claude Code solo acepta un pedido con la sesión
- *   quieta; la cola es de Mycelium y decide qué sale y cuándo: el primero sale
- *   **solo** cuando la sesión queda quieta. Se guarda por sesión en
- *   `localStorage` (sobrevive a cerrar la pestaña y a reiniciar la app; las
- *   sesiones son uuid, así que no chocan entre vaults).
+ * - **La cola** (`colas`, spec § 4.9). Claude Code solo acepta un pedido con
+ *   la sesión quieta; la cola es de Mycelium y decide qué sale y cuándo: el
+ *   primero sale **solo** cuando la sesión queda quieta. Vive aparte de la
+ *   vista, como el borrador: el reductor no la toca, `olvidar` la conserva y
+ *   reordenarla no redibuja la conversación.
  * - **Tareas abierto o cerrado** (§ 4.10), que Mycelium recuerda.
  * - **Lo que dibujan los otros mods** (`mods`, spec § 10.1), aparte de la vista:
  *   cambia cada pocos segundos y no debe redibujar la conversación. Solo llega
@@ -56,13 +57,22 @@ type Estado = {
   filas: Record<IdSesion, FilaSesion>;
   /** Aplica eventos (en orden) a su sesión, creándola si hace falta. */
   aplicar: (sesion: IdSesion, eventos: EventoSesion[]) => void;
-  /** Quita la vista de memoria (no termina el proceso). */
+  /** Quita la vista de memoria (no termina el proceso). La cola se conserva. */
   olvidar: (sesion: IdSesion) => void;
-  /** «Borrar sesión»: quita su cola (en memoria). */
+  /** «Borrar sesión»: quita su cola. */
   olvidarCola: (sesion: IdSesion) => void;
 
   // ── Agregado por la conversación ──
   borradores: Record<IdSesion, BorradorClaude>;
+  /**
+   * La cola de cada sesión (§ 4.9), en memoria de esta ventana. La cola sale
+   * sola hacia Claude cuando termina el turno, así que solo puede escribirla
+   * esta ventana: no va a `localStorage`, que comparten todas las ventanas de
+   * la app. Sobrevive a cerrar la pestaña («se guarda con ella») pero no a
+   * cerrar la ventana o reiniciar, cuando la sesión termina de todos modos.
+   * Leerla con `useCola`.
+   */
+  colas: Record<IdSesion, readonly MensajeEnCola[]>;
   /** Sesiones de demostración: sus órdenes se simulan. */
   demos: Record<IdSesion, true>;
   /** El último error al mandar una orden, por sesión (se muestra al pie del compositor). */
@@ -127,43 +137,7 @@ type Estado = {
   respuestas: (sesion: IdSesion, respuestas: RespuestaOrden[]) => void;
 };
 
-// ── La cola, en memoria de esta ventana ─────────────────────────────────────
-//
-// La cola sale sola hacia Claude cuando termina el turno, así que solo puede
-// escribirla esta ventana. Vivía en `localStorage`, que comparten todas las
-// ventanas de la app (otro vault, la captura rápida): cualquiera de ellas podía
-// dejar ahí un mensaje que esta mandaba sola al retomar la sesión. Ahora vive
-// en memoria: sobrevive a cerrar la pestaña (spec § 4.9, «se guarda con ella»)
-// pero no a cerrar la ventana o reiniciar, cuando la sesión termina de todos
-// modos. Lo que haya quedado de antes en `localStorage` se borra sin leerlo.
-
-const PREFIJO_COLA_VIEJA = "mycelium.panelClaude.cola.";
 const CLAVE_TAREAS = "mycelium.panelClaude.tareas";
-const colas = new Map<IdSesion, MensajeEnCola[]>();
-
-function leerCola(sesion: IdSesion): MensajeEnCola[] {
-  return colas.get(sesion) ?? [];
-}
-
-function guardarCola(sesion: IdSesion, cola: MensajeEnCola[]) {
-  if (cola.length) colas.set(sesion, cola);
-  else colas.delete(sesion);
-}
-
-/** Borra las colas que se guardaban en `localStorage` (sin usarlas). */
-function borrarColasViejas() {
-  try {
-    const viejas: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k?.startsWith(PREFIJO_COLA_VIEJA)) viejas.push(k);
-    }
-    for (const k of viejas) localStorage.removeItem(k);
-  } catch {
-    // sin almacenamiento no hay nada que borrar
-  }
-}
-if (typeof window !== "undefined") borrarColasViejas();
 
 function leerTareas(): boolean {
   try {
@@ -176,10 +150,8 @@ function leerTareas(): boolean {
 const nuevoId = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-/** Una vista nueva, con su cola guardada. */
-function vistaNueva(sesion: IdSesion): VistaSesion {
-  return { ...vistaVacia(sesion, Date.now()), cola: leerCola(sesion) };
-}
+/** La cola vacía, con una sola identidad (para los selectores). */
+export const SIN_COLA: readonly MensajeEnCola[] = Object.freeze([]) as readonly MensajeEnCola[];
 
 /** Sesiones a las que ya se les mandó el primero de la cola y todavía no arrancaron. */
 const saliendo = new Map<IdSesion, number>();
@@ -206,36 +178,40 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       const filas = filasDe(s.filas, r.sesiones);
       return filas === s.filas ? r : { ...r, filas };
     }, reemplazar as false);
-  /** Cambia la vista de una sesión (creándola si hace falta) y guarda la cola si cambió. */
+  /** Cambia la vista de una sesión (creándola si hace falta). */
   const cambiarVista = (sesion: IdSesion, fn: (v: VistaSesion) => VistaSesion) => {
-    let colaCambio = false;
-    let nueva: VistaSesion | undefined;
-    set((s) => {
-      const previa = s.sesiones[sesion] ?? vistaNueva(sesion);
-      nueva = fn(previa);
-      colaCambio = nueva.cola !== previa.cola;
-      return { sesiones: { ...s.sesiones, [sesion]: nueva } };
-    });
-    if (colaCambio && nueva) guardarCola(sesion, nueva.cola);
+    set((s) => ({ sesiones: { ...s.sesiones, [sesion]: fn(s.sesiones[sesion] ?? vistaVacia(sesion, Date.now())) } }));
     despuesDeCambiar(sesion);
   };
 
-  const fijarCola = (sesion: IdSesion, fn: (c: MensajeEnCola[]) => MensajeEnCola[]) =>
-    cambiarVista(sesion, (v) => ({ ...v, cola: fn(v.cola) }));
+  const colaDe = (sesion: IdSesion): readonly MensajeEnCola[] => get().colas[sesion] ?? SIN_COLA;
+
+  /** Cambia la cola de una sesión (sin tocar su vista). Una cola vacía se quita. */
+  const fijarCola = (sesion: IdSesion, fn: (c: readonly MensajeEnCola[]) => readonly MensajeEnCola[]) => {
+    const previa = colaDe(sesion);
+    const nueva = fn(previa);
+    if (nueva === previa || (nueva.length === 0 && previa.length === 0)) return;
+    set((s) => {
+      const colas = { ...s.colas };
+      if (nueva.length) colas[sesion] = nueva;
+      else delete colas[sesion];
+      return { colas };
+    });
+    despuesDeCambiar(sesion);
+  };
 
   /** Tras cada cambio: la cola sale sola con la sesión quieta; si la sesión terminó, queda «No se envió». */
   const despuesDeCambiar = (sesion: IdSesion) => {
     const v = get().sesiones[sesion];
     if (!v) return;
-    if (v.estado !== "quieta") {
-      if (v.turnoActual) saliendo.delete(sesion);
-      if (v.estado === "terminada" && v.cola.some((m) => !m.noEnviado)) {
-        fijarCola(sesion, (c) => c.map((m) => ({ ...m, noEnviado: true })));
-      }
+    if (v.estado !== "quieta" && v.turnoActual) saliendo.delete(sesion);
+    const sale = queSale(v, colaDe(sesion));
+    if (!sale) return;
+    if (sale.tipo === "no_enviados") {
+      fijarCola(sesion, (c) => c.map((m) => ({ ...m, noEnviado: true })));
       return;
     }
-    const primero = v.cola.find((m) => !m.noEnviado);
-    if (!primero || !v.capacidades.includes("escribir")) return;
+    const primero = sale.mensaje;
     const enviadoEn = saliendo.get(sesion);
     if (enviadoEn !== undefined && Date.now() - enviadoEn < ESPERA_SALIDA_MS) return;
     saliendo.set(sesion, Date.now());
@@ -340,7 +316,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       quitarDelBorrador(sesion);
       return { texto: b.texto.trim(), adjuntos: b.adjuntos };
     }
-    const m = get().sesiones[sesion]?.cola.find((x) => x.id === id);
+    const m = colaDe(sesion).find((x) => x.id === id);
     if (!m) return null;
     fijarCola(sesion, (c) => c.filter((x) => x.id !== id));
     return { texto: m.texto, adjuntos: m.adjuntos };
@@ -354,7 +330,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
     // sesión ocupada no se encola: se dice por qué y el texto queda en el compositor.
     const bash = textoBash(texto, adjuntos);
     if (bash) {
-      const motivo = "error" in bash ? bash.error : bashNoAhora(v);
+      const motivo = "error" in bash ? bash.error : bashNoAhora(v, colaDe(sesion));
       if (motivo !== null || !("comando" in bash)) {
         get().aplicarLocal(sesion, [{ tipo: "local_orden_fallida", sesion, ts: Date.now(), orden: `bash-${nuevoId()}`, error: motivo ?? undefined }]);
         return "no";
@@ -362,7 +338,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       const ok = await ordenar(sesion, { orden: "bash", id: nuevoId(), comando: bash.comando });
       return ok ? "enviado" : "no";
     }
-    if (v.estado === "quieta" && !v.cola.some((m) => !m.noEnviado)) {
+    if (v.estado === "quieta" && !hayEnCola(colaDe(sesion))) {
       const ok = await ordenar(sesion, { orden: "enviar", id: nuevoId(), texto, adjuntos });
       return ok ? "enviado" : "no";
     }
@@ -374,6 +350,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
     sesiones: {},
     filas: {},
     borradores: {},
+    colas: {},
     demos: {},
     errores: {},
     tareasAbiertas: typeof window === "undefined" ? false : leerTareas(),
@@ -400,7 +377,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       }
     },
     aplicarLocal: (sesion, eventos) => cambiarVista(sesion, (v) => reducirTodos(v, eventos)),
-    olvidarCola: (sesion) => guardarCola(sesion, []),
+    olvidarCola: (sesion) => fijarCola(sesion, () => []),
     olvidar: (sesion) => {
       saliendo.delete(sesion);
       set((s) => {
@@ -416,7 +393,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       const eventos = await panelClaude.registro(sesion);
       set((s) => {
         // Redibujar es lineal: los eventos se aplican sobre un borrador y sale una sola vista.
-        const v = reducirTodos(vistaNueva(sesion), eventos);
+        const v = reducirTodos(vistaVacia(sesion, Date.now()), eventos);
         return { sesiones: { ...s.sesiones, [sesion]: v } };
       });
       despuesDeCambiar(sesion);
@@ -424,7 +401,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
 
     cargarDemo: (sesion) => {
       set((s) => {
-        const v = reducirTodos({ ...vistaVacia(sesion, Date.now()), cola: [] as MensajeEnCola[] }, sesionDemo(sesion));
+        const v = reducirTodos(vistaVacia(sesion, Date.now()), sesionDemo(sesion));
         return { sesiones: { ...s.sesiones, [sesion]: v }, demos: { ...s.demos, [sesion]: true } };
       });
     },
@@ -460,18 +437,11 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       fijarCola(sesion, (c) => [...c, { id: nuevoId(), texto, adjuntos, creado: Date.now() }]),
     quitarDeCola: (sesion, id) => fijarCola(sesion, (c) => c.filter((m) => m.id !== id)),
     moverEnCola: (sesion, id, delta) =>
-      fijarCola(sesion, (c) => {
-        const i = c.findIndex((m) => m.id === id);
-        const j = i + delta;
-        if (i < 0 || j < 0 || j >= c.length) return c;
-        const copia = c.slice();
-        [copia[i], copia[j]] = [copia[j], copia[i]];
-        return copia;
-      }),
+      fijarCola(sesion, (c) => moverEnCola(c, id, delta)),
     editarEnCola: (sesion, id, texto) =>
       fijarCola(sesion, (c) => c.map((m) => (m.id === id ? { ...m, texto } : m))),
     copiarAlCompositor: (sesion, id) => {
-      const m = get().sesiones[sesion]?.cola.find((x) => x.id === id);
+      const m = colaDe(sesion).find((x) => x.id === id);
       if (!m) return;
       const previo = get().borradores[sesion] ?? { texto: "", adjuntos: [] };
       get().fijarBorrador(sesion, {
@@ -595,6 +565,11 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
   };
   return estado;
 });
+
+/** La cola de una sesión (§ 4.9), con un selector estrecho: no cambia con la vista. */
+export function useCola(sesion: IdSesion): readonly MensajeEnCola[] {
+  return usePanelClaude((s) => s.colas[sesion] ?? SIN_COLA);
+}
 
 // ── Suscribirse a una parte de la vista ─────────────────────────────────────
 //

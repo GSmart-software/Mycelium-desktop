@@ -36,9 +36,12 @@ function esControl(c: string): boolean {
   return n < 0x20 || (n >= 0x7f && n <= 0x9f) || n === 0x2028 || n === 0x2029;
 }
 
-/** Por qué no se corre ahora, según la sesión (o `null` si se puede). */
-export function bashNoAhora(v: { capacidades: readonly string[]; estado: string; cola: readonly { noEnviado?: boolean }[] }): string | null {
+/** Por qué no se corre ahora, según la sesión y su cola (o `null` si se puede). */
+export function bashNoAhora(
+  v: { capacidades: readonly string[]; estado: string },
+  cola: readonly { noEnviado?: boolean }[],
+): string | null {
   if (!v.capacidades.includes("bash")) return "Esta sesión no sabe correr comandos con !: empieza una sesión nueva para usarlo.";
-  if (v.estado !== "quieta" || v.cola.some((m) => !m.noEnviado)) return "Claude está trabajando: el modo ! se usa con la sesión quieta.";
+  if (v.estado !== "quieta" || cola.some((m) => !m.noEnviado)) return "Claude está trabajando: el modo ! se usa con la sesión quieta.";
   return null;
 }

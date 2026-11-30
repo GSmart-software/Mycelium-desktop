@@ -64,7 +64,7 @@ export type PropsConversacion = {
 /**
  * Lo que la conversación (los turnos, los rastros, las compuertas) lee de la
  * vista. `HiloDeSesion` se vuelve a dibujar solo cuando cambia alguno: una
- * lectura de consumo o un cambio de la cola no lo tocan (`DEF-221`). Un campo
+ * lectura de consumo no lo toca, y la cola ni siquiera está en la vista (`DEF-221`). Un campo
  * nuevo que lea un turno tiene que estar acá (ver también `turnoIgual`).
  */
 const CAMPOS_HILO: readonly (keyof VistaSesion)[] = [
@@ -112,7 +112,6 @@ export default function Conversacion({
   const hay = useVista(sesion, () => true) ?? false;
   const estado = useVista(sesion, (v) => v.estado);
   const capacidades = useVista(sesion, (v) => v.capacidades);
-  const cola = useVista(sesion, (v) => v.cola);
   const plan = useVista(sesion, (v) => v.plan);
   const actividad = useVista(sesion, (v) => v.actividad);
   const conPermiso = useVista(sesion, (v) => v.permisosPendientes.length > 0) ?? false;
@@ -173,10 +172,10 @@ export default function Conversacion({
       <>
         <Subagentes sesion={sesion} onAbrirAgente={abrirAgente} />
         {/* La cola, debajo de los subagentes: lo último del chat (`DEF-224`). */}
-        <Cola sesion={sesion} cola={cola ?? SIN_COLA} puedeAvisar={puedeAvisar} conPermiso={conPermisoVivo} />
+        <Cola sesion={sesion} puedeAvisar={puedeAvisar} conPermiso={conPermisoVivo} />
       </>
     ),
-    [sesion, abrirAgente, cola, puedeAvisar, conPermisoVivo],
+    [sesion, abrirAgente, puedeAvisar, conPermisoVivo],
   );
   const onTareas = useCallback(() => st().alternarTareas(), [st]);
 
@@ -278,7 +277,6 @@ export default function Conversacion({
   );
 }
 
-const SIN_COLA: VistaSesion["cola"] = [];
 
 /** La conversación de la sesión: se suscribe a lo que dibuja (`CAMPOS_HILO`) y a nada más. */
 const HiloDeSesion = memo(function HiloDeSesion({

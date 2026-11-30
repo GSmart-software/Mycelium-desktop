@@ -12,30 +12,30 @@
  * avisar · Enter editar · Supr quitar · Ctrl+Shift+↑/↓ reordenar. Las ↑ ↓ de
  * la conversación también se detienen en cada uno (`data-nav`).
  *
- * Barato por evento: es un `memo` y la cola conserva su identidad mientras no
- * cambie (el reductor no la toca).
+ * Barato por evento: es un `memo` y lee la cola del store (`useCola`), que vive
+ * aparte de la vista: los eventos de la sesión no la tocan, y reordenarla
+ * redibuja solo esto, no la conversación.
  */
 import { memo, useState } from "react";
 import { ArrowDown, ArrowUp, FileText } from "lucide-react";
 import type { MensajeEnCola } from "@/lib/ia/sesion/modelo";
 import { tituloDeRuta } from "@/lib/ia/sesion/formato";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { useCola, usePanelClaude } from "@/stores/panelClaudeStore";
 import s from "./Conversacion.module.css";
 
 export const Cola = memo(function Cola({
   sesion,
-  cola,
   puedeAvisar,
   conPermiso,
 }: {
   sesion: string;
-  cola: MensajeEnCola[];
   puedeAvisar: boolean;
   /** Hay un permiso pendiente: cortar el turno es negarlo. */
   conPermiso: boolean;
 }) {
   const [editando, setEditando] = useState<string | null>(null);
   const [texto, setTexto] = useState("");
+  const cola = useCola(sesion);
   const st = usePanelClaude.getState;
   if (!cola.length) return null;
   const vivos = cola.filter((m) => !m.noEnviado);

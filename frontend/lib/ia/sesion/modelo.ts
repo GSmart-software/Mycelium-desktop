@@ -246,7 +246,6 @@ export type VistaSesion = {
   permisosPendientes: IdPermiso[];
   actividad: Actividad;
   consumo: Consumo;
-  cola: MensajeEnCola[];
   turnoActual?: IdTurno;
   ultimoTurnoMs?: number;
   creada: number;
@@ -370,7 +369,6 @@ export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
     permisosPendientes: [],
     actividad: { verbo: "Conectando", desde: ahora, tono: "quieta" },
     consumo: { limites: [] },
-    cola: [],
     creada: ahora,
     actualizada: ahora,
   };
