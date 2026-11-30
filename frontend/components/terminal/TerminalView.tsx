@@ -9,6 +9,7 @@ import {
   fueTocadaEstaCorrida,
   getInstancia,
   ocultarPestanas,
+  volcarSalidaPendiente,
 } from "@/lib/terminal";
 import {
   puedeSoltarExternos,
@@ -69,6 +70,8 @@ export function TerminalView({ termId }: { termId: string }) {
     } else {
       inst.term.open(cont);
     }
+    // Lo que el shell escribió mientras la consola estaba oculta (`lib/terminal.ts`).
+    volcarSalidaPendiente(termId);
 
     // Ajuste al tamaño del pane; sincroniza el PTY cuando cambian cols/rows.
     let cols = inst.term.cols;
