@@ -594,3 +594,27 @@ test("una anterior de Claude Code (DEF-215): su conversación traducida, y despu
   assert.deepEqual(usuario, ["Lee a.md", "¿Y el color?"]);
   assert.deepEqual(v.elementos.filter((e) => e.tipo === "ia").map((e) => e.texto), ["Es azul.", "Azul."]);
 });
+
+test("el aviso del motor de que terminó un subagente no es un globo del usuario (DEF-223)", () => {
+  const s = "s1";
+  const aviso =
+    "<task-notification>\n<task-id>a65d</task-id>\n<status>completed</status>\n<summary>Agent \"Atlas\" finished</summary>\n</task-notification>";
+  const v = aplicar([
+    hola(s),
+    { tipo: "mensaje_usuario", sesion: s, ts: T0 + 1, turno: "t1", texto: "Reparte el trabajo" },
+    { tipo: "turno_inicio", sesion: s, ts: T0 + 1, turno: "t1" },
+    { tipo: "agente_inicio", sesion: s, ts: T0 + 2, agente: "a1", tipo_agente: "Explore", tarea: "Atlas" },
+    { tipo: "agente_fin", sesion: s, ts: T0 + 9000, agente: "a1", ok: true, pasos: 3 },
+    // Llega dentro del turno en curso (prompt.submit con turnId) …
+    { tipo: "mensaje_usuario", sesion: s, ts: T0 + 9001, turno: "t1", texto: aviso },
+    { tipo: "turno_fin", sesion: s, ts: T0 + 9500, turno: "t1", motivo: "terminado" },
+    // … o abre un turno propio, con la sesión quieta.
+    { tipo: "mensaje_usuario", sesion: s, ts: T0 + 10_000, turno: "t2", texto: `  ${aviso}` },
+    { tipo: "turno_inicio", sesion: s, ts: T0 + 10_000, turno: "t2" },
+    { tipo: "texto", sesion: s, ts: T0 + 10_500, turno: "t2", bloque: "b", delta: "Listo.", fin: true },
+  ]);
+  assert.deepEqual(v.elementos.filter((e) => e.tipo === "usuario").map((e) => e.texto), ["Reparte el trabajo"]);
+  assert.equal(v.agentes.a1.estado, "terminado");
+  assert.equal(v.elementos.at(-1).tipo, "ia");
+  assert.equal(R.esAvisoDeTarea("Revisa <task-notification>"), false);
+});

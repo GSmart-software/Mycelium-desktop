@@ -296,6 +296,10 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
 
     case "mensaje_usuario": {
+      // El aviso del motor de que terminó algo en segundo plano no es de la
+      // persona (`DEF-223`). El adaptador ya no lo manda; los registros grabados
+      // antes, sí: su fin ya lo contó `agente_fin`, así que no dibuja nada.
+      if (esAvisoDeTarea(evento.texto)) break;
       const dia = fechaLocal(evento.ts);
       if (b.ultimoDia !== dia) {
         b.ultimoDia = dia;
@@ -858,6 +862,15 @@ export function reducirMods(mods: VistaMods | undefined, evento: EventoReductor)
 }
 
 // ── Ayudas del reductor ─────────────────────────────────────────────────────
+
+/**
+ * El aviso con que Claude Code le cuenta a Claude que terminó un subagente o un
+ * comando en segundo plano: un mensaje `user` que empieza con
+ * `<task-notification>` (`DEF-223`). Es lo mismo que `esAvisoDeTarea` del mod.
+ */
+export function esAvisoDeTarea(texto: string | undefined): boolean {
+  return typeof texto === "string" && /^\s*<task-notification>/.test(texto);
+}
 
 /** Un turno que llega sin `turno_inicio` (una transcripción, un evento perdido) igual abre el turno. */
 function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
