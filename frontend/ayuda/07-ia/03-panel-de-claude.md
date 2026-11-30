@@ -78,7 +78,11 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
   resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
 - **Interrumpir**: el botón redondo del campo, o **Esc**.
-- **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno.
+- **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno al **final** de la
+  conversación, debajo de los subagentes, como un globo tuyo más tenue con «En cola». Lo que
+  Claude haga antes de atenderlo aparece arriba. Puedes **editarlo**, **quitarlo**, cambiar su
+  orden o **enviarlo ahora**, que interrumpe a Claude. Sale solo, en orden, cuando Claude
+  termina, y desde ahí es un mensaje normal en su lugar.
 - **Comandos**: escribe `/` para ver la lista, o escribe el comando entero (`/context`,
   `/compact`, el de un skill o un mod, con sus argumentos) y envíalo. Se ve como tu mensaje, y
   debajo su salida, plegada si es larga. Si el comando abre un diálogo en la terminal, la
