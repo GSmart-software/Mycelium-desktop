@@ -53,7 +53,6 @@ const MOTIVO_GENERICO = "No se pudo renombrar el archivo.";
 const PROHIBIDOS = /[\\/:*?"<>|]/g;
 
 /** Caracteres de control (0x00–0x1F): tampoco valen en un nombre de archivo. */
-// eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x1f]/;
 
 /** Nombres de dispositivo reservados en Windows: `CON.md` también lo es. */

@@ -324,28 +324,13 @@ export function frasesDeArchivo(raw: string, campo: CampoBusqueda = "ambos"): st
 }
 
 /**
- * ¿El nombre de un archivo (con su extensión) coincide con la consulta? Con las
- * mismas reglas que el nombre de una nota en la búsqueda (`buildFtsQuery` con
- * `campo` = nombre): por palabras, sin tildes ni mayúsculas, con prefijo en la
- * última palabra de cada término salvo con «Búsqueda exacta».
- */
-export function coincideNombreArchivo(
-  nombre: string,
-  raw: string,
-  exacto = false,
-  campo: CampoBusqueda = "ambos",
-): boolean {
-  const frases = frasesDeArchivo(raw, campo);
-  if (!frases) return false;
-  const palabras = palabrasDe(nombre);
-  return frases.every((f) => posicionDeFrase(palabras, f, exacto) !== -1);
-}
-
-/**
- * Los archivos no indexados cuyo nombre coincide con la consulta (`FUN-S-47`),
- * ordenados como los títulos de las notas (`DEF-146`): primero los que EMPIEZAN
- * con lo buscado, del nombre más corto al más largo; después el resto, por
- * nombre. Devuelve los primeros `tope` y cuántos coincidieron en total, para el
+ * Los archivos no indexados cuyo nombre (con su extensión) coincide con la
+ * consulta (`FUN-S-47`), con las mismas reglas que el nombre de una nota en la
+ * búsqueda (`buildFtsQuery` con `campo` = nombre): por palabras, sin tildes ni
+ * mayúsculas, con prefijo en la última palabra de cada término salvo con
+ * «Búsqueda exacta». Ordenados como los títulos de las notas (`DEF-146`):
+ * primero los que EMPIEZAN con lo buscado, del nombre más corto al más largo;
+ * después el resto, por nombre. Devuelve los primeros `tope` y cuántos coincidieron en total, para el
  * «y N más» del panel.
  *
  * Corre en el cliente, sobre la lista que el explorador ya tiene en memoria

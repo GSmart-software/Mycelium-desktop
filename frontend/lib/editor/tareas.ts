@@ -9,7 +9,7 @@ import {
   type MarkdownConfig,
 } from "@lezer/markdown";
 import type { EditorView } from "@codemirror/view";
-import { MARCADOR_TAREA_RE, esMarcadorDeTarea } from "@/lib/estadosTarea";
+import { MARCADOR_TAREA_RE, cambiarSimboloEn } from "@/lib/estadosTarea";
 
 /**
  * Listas de tareas con **cualquier símbolo** dentro de los corchetes
@@ -63,11 +63,13 @@ export const GFM_MYCELIUM: MarkdownConfig[] = [Table, ListaDeTareas, Strikethrou
 /**
  * Escribe `nuevo` como símbolo del marcador que empieza en `pos` (su `[`). No
  * hace nada si ahí ya no hay un marcador —el documento cambió desde que se
- * dibujó la casilla—, ni si el símbolo es el mismo.
+ * dibujó la casilla—, ni si el símbolo es el mismo. Quién decide si se puede
+ * es `cambiarSimboloEn` (la regla pura que prueba `test-estados-tarea.mjs`),
+ * sobre los tres caracteres del marcador.
  */
 export function cambiarSimboloTarea(view: EditorView, pos: number, nuevo: string): boolean {
   const tres = view.state.sliceDoc(pos, pos + 3);
-  if (!esMarcadorDeTarea(tres) || tres[1] === nuevo) return false;
+  if (tres[1] === nuevo || cambiarSimboloEn(tres, 0, nuevo) === null) return false;
   view.dispatch({ changes: { from: pos + 1, to: pos + 2, insert: nuevo }, userEvent: "input" });
   return true;
 }

@@ -555,7 +555,6 @@ const AURORA_CUBRE = {
     ],
     "components/workspace/UpdateDialog.module.css": [".primaryBtn", ".primaryBtn:hover:not(:disabled)", ".progressBar"],
     "app/(vaults)/vaults/page.module.css": [".openButton", ".openButton:hover:not(:disabled)"],
-    "app/page.module.css": [".cta", ".cta:hover:not(:disabled)"],
   },
 };
 
