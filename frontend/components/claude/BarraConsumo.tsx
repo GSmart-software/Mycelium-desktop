@@ -19,7 +19,7 @@
  * El contexto es de la sesión; 5 h y semana son de la cuenta y dicen lo mismo
  * en todas las pestañas.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import type { Consumo, LimiteUso } from "@/lib/ia/sesion/protocolo";
 import { dolares, nivelDe, reinicioDeLimite, tokensEnPalabras } from "@/lib/claude/estado";
 import styles from "./BarraConsumo.module.css";
@@ -55,7 +55,8 @@ function useALaVista(ref: RefObject<HTMLElement | null>): boolean {
   return visible;
 }
 
-export function BarraConsumo({ consumo }: { consumo: Consumo }) {
+/** Con `memo`: se vuelve a dibujar con una lectura nueva o con el tic del minuto, no con cada evento de la sesión. */
+export const BarraConsumo = memo(function BarraConsumo({ consumo }: { consumo: Consumo }) {
   const raiz = useRef<HTMLElement>(null);
   const aLaVista = useALaVista(raiz);
   // El tic solo obliga a volver a dibujar cada minuto; la hora se toma al
@@ -139,4 +140,4 @@ export function BarraConsumo({ consumo }: { consumo: Consumo }) {
       )}
     </footer>
   );
-}
+});

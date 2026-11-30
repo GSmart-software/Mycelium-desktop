@@ -53,7 +53,7 @@ export function BarraEstado() {
   // línea de actividad.
   const resumenClaude = usePanelClaude(
     useShallow((s) => {
-      const r = resumenDeSesiones(Object.values(s.sesiones));
+      const r = resumenDeSesiones(Object.values(s.filas));
       return r ? [r.texto, r.tono] : [];
     }),
   );

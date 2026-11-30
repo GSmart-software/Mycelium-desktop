@@ -21,7 +21,8 @@ import { useUiStore } from "@/stores/uiStore";
 import { useSesionesIaStore } from "@/stores/sesionesIaStore";
 import { hayAvisoInstrucciones, useInstruccionesIaStore } from "@/stores/instruccionesIaStore";
 import { IconoGrafo } from "./IconoGrafo";
-import { enfocarOAbrirClaude, sesionesQueEsperan } from "@/lib/claude/acciones";
+import { enfocarOAbrirClaude } from "@/lib/claude/acciones";
+import { filaEspera } from "@/lib/claude/estado";
 import { IconoClaude } from "@/lib/claude/icono";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import styles from "./Rail.module.css";
@@ -83,8 +84,9 @@ export function Rail() {
 
   // Las sesiones de Claude que esperan al usuario (`FUN-XL-06`): un punto
   // ámbar en su botón, como el de las instrucciones viejas (`FUN-S-45`).
-  const esperanClaude = usePanelClaude((s) => sesionesQueEsperan(s.sesiones).length);
-  const primeraQueEspera = usePanelClaude((s) => sesionesQueEsperan(s.sesiones)[0]?.titulo ?? "");
+  // Sobre las filas (`filas`), que no cambian con cada evento de una sesión (`DEF-221`).
+  const esperanClaude = usePanelClaude((s) => Object.values(s.filas).filter(filaEspera).length);
+  const primeraQueEspera = usePanelClaude((s) => Object.values(s.filas).find(filaEspera)?.titulo ?? "");
   const tituloClaude =
     "Claude (Ctrl+Shift+A)" +
     (esperanClaude === 1

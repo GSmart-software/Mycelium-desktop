@@ -27,7 +27,7 @@ import { rutaDeArrastreInterno } from "@/lib/consolaSoltar";
 import { useTableroDestino } from "@/lib/tableroSoltar";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useClaudeUi, type SeccionTablero } from "@/stores/claudeUiStore";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePanelClaude, useVista } from "@/stores/panelClaudeStore";
 import { estadoDeRuta, useTablero } from "@/stores/tableroStore";
 import { useVaultStore } from "@/stores/vaultStore";
 import { horaCorta, useVistoAlVer } from "./comun";
@@ -54,7 +54,8 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
   const tablero = useTablero((s) => s.tableros[sesion]);
   const cargar = useTablero((s) => s.cargar);
   const vault = useTablero((s) => s.vault);
-  const vista = usePanelClaude((s) => s.sesiones[sesion]);
+  // Solo el título: las notas tocadas se leen al exportar (`DEF-221`).
+  const tituloSesion = useVista(sesion, (v) => v.titulo);
   const plegadas = useClaudeUi((s) => s.seccionesPlegadas);
   const [tipoNuevo, setTipoNuevo] = useState<"anotacion" | "decision">("anotacion");
   const [borrador, setBorrador] = useState("");
@@ -89,7 +90,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
     if (!tablero) return;
     setExportando(true);
     try {
-      const id = await exportarTablero(tablero, useTablero.getState().pendientes, vista?.titulo ?? "Nueva sesión", notasTocadas(vista));
+      const id = await exportarTablero(tablero, useTablero.getState().pendientes, tituloSesion ?? "Nueva sesión", notasTocadas(usePanelClaude.getState().sesiones[sesion]));
       avisar(`El tablero quedó en [[${tituloDe(id)}]].`);
     } catch (e) {
       avisarFallo("exportar el tablero")(e);
