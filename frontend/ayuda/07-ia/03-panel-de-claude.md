@@ -77,6 +77,10 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Un clic (en la
   fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
   resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
+- **Una conversación larga** muestra sus últimos 20 turnos; lo anterior se carga al subir: al
+  acercarte al principio, con **Cargar lo anterior**, con **↑** desde lo primero que se ve o con
+  **Inicio** (que carga todo). Ir a un paso desde la línea de actividad, o a un mensaje desde
+  *Por decidir*, carga lo que haga falta. Al volver al final, quedan otra vez solo los últimos.
 - **Interrumpir**: el botón redondo del campo, o **Esc**.
 - **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno al **final** de la
   conversación, debajo de los subagentes, como un globo tuyo más tenue con «En cola». Lo que

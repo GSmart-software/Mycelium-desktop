@@ -29,6 +29,7 @@ import { Compositor } from "./Compositor";
 import { VistaAgente } from "./VistaAgente";
 import { Subagentes } from "./Subagentes";
 import { crearAccionesEstables } from "./accionesEstables";
+import { cargarHastaEnHilo } from "./ventanaHilo";
 import { FondoMicelio, useAbrirNota } from "./util";
 import s from "./Conversacion.module.css";
 
@@ -151,6 +152,8 @@ export default function Conversacion({
   const irA = useCallback((destino: Actividad["destino"] | unknown) => {
     const d = destino as Actividad["destino"];
     if (!d) return;
+    // Si es de un turno que todavía no se cargó (se montan los últimos), se carga.
+    if (d.tipo !== "agentes") cargarHastaEnHilo(raiz.current, { paso: d.id });
     const el =
       d.tipo === "agentes"
         ? raiz.current?.querySelector<HTMLElement>("[data-subagentes]")
@@ -201,6 +204,7 @@ export default function Conversacion({
       const objetivo = compuertaAtendible(raiz.current, vista.permisosPendientes);
       if (objetivo) responderPermiso(objetivo, k === "p" ? "permitir" : "negar");
       else {
+        cargarHastaEnHilo(raiz.current, { compuerta: pendiente });
         const el = raiz.current?.querySelector<HTMLElement>(`[data-compuerta="${CSS.escape(pendiente)}"]`);
         el?.scrollIntoView({ block: "center" });
         el?.focus({ preventScroll: true });

@@ -774,3 +774,63 @@ test("las filas de las sesiones conservan su identidad mientras no cambie lo que
   assert.equal(E.resumenDeSesiones(Object.values(f4)).texto, "Claude · Prueba espera tu permiso");
   assert.equal(E.resumenDeSesiones([f2.s1]).texto, "Claude · Lista");
 });
+
+// ── Montar solo los últimos turnos (DEF-221, `ventanaHilo.ts`) ──────────────
+
+const VH = await import(await fuente("../components/claude/conversacion/ventanaHilo.ts"));
+
+/** Una sesión de `n` turnos: mensaje, pasos, globo y «Turno terminado» cada uno. */
+const sesionDeTurnos = (n) => {
+  const ev = [hola()];
+  for (let i = 1; i <= n; i++) {
+    const t = `t${i}`;
+    const ts = T0 + i * 100;
+    ev.push(
+      { tipo: "mensaje_usuario", sesion: "s1", ts, turno: t, texto: `Pedido ${i}` },
+      { tipo: "turno_inicio", sesion: "s1", ts: ts + 1, turno: t },
+      { tipo: "paso_inicio", sesion: "s1", ts: ts + 2, turno: t, paso: `p${i}`, herramienta: "Read", clase: "leer", objeto: `n${i}.md` },
+      { tipo: "paso_fin", sesion: "s1", ts: ts + 3, turno: t, paso: `p${i}`, ok: true },
+      { tipo: "texto", sesion: "s1", ts: ts + 4, turno: t, bloque: "b", delta: `Respuesta ${i}`, fin: true },
+      { tipo: "turno_fin", sesion: "s1", ts: ts + 5, turno: t, motivo: "terminado" },
+    );
+  }
+  return aplicar(ev);
+};
+
+test("la ventana del hilo: los últimos turnos, con el mensaje que los abre (DEF-221)", () => {
+  const v = sesionDeTurnos(30);
+  const bloques = B.enBloques(v.elementos, v.pasos);
+  const i = VH.inicioDeVentana(bloques, 20);
+  const montados = bloques.slice(i);
+  assert.equal(montados.filter((b) => b.tipo === "turno").length, 20);
+  // Empieza con lo suelto que precede al turno (el «Turno terminado» del anterior, el mensaje).
+  assert.equal(montados[0].tipo, "suelto");
+  assert.ok(montados.some((b) => b.tipo === "suelto" && b.el.tipo === "usuario" && b.el.texto === "Pedido 11"));
+  assert.ok(!montados.some((b) => b.tipo === "suelto" && b.el.tipo === "usuario" && b.el.texto === "Pedido 10"));
+  // Cargar más desde ahí: otros tantos turnos antes; y si no hay tantos, desde el principio.
+  const j = VH.inicioDeVentana(bloques, 5, i);
+  assert.equal(bloques.slice(j, i).filter((b) => b.tipo === "turno").length, 5);
+  assert.equal(VH.inicioDeVentana(bloques, 50, i), 0);
+  assert.equal(VH.inicioDeVentana(B.enBloques(sesionDeTurnos(3).elementos, sesionDeTurnos(3).pasos), 20), 0, "una sesión corta, entera");
+  assert.equal(VH.inicioDeVentana([], 20), 0);
+});
+
+test("la ventana del hilo: dónde está un paso, un globo, una compuerta (DEF-221)", () => {
+  let v = sesionDeTurnos(30);
+  v = R.reducirTodos(v, [
+    { tipo: "mensaje_usuario", sesion: "s1", ts: T0 + 9000, turno: "tp", texto: "Con permiso" },
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 9001, turno: "tp" },
+    { tipo: "permiso_pedido", sesion: "s1", ts: T0 + 9002, turno: "tp", permiso: "k1", pedido: { herramienta: "Bash", clase: "ejecutar", resumen: "ls" } },
+  ]);
+  const bloques = B.enBloques(v.elementos, v.pasos);
+  const deP3 = VH.bloqueDe(bloques, { paso: "p3" });
+  assert.ok(deP3 >= 0);
+  assert.ok(bloques[deP3].elementos.some((e) => e.tipo === "pasos" && e.pasos.includes("p3")));
+  const globo = v.elementos.find((e) => e.tipo === "ia" && e.turno === "t2");
+  assert.equal(bloques[VH.bloqueDe(bloques, { globo: globo.id })].turno, "t2");
+  assert.equal(bloques[VH.bloqueDe(bloques, { compuerta: "k1" })].turno, "tp");
+  assert.equal(VH.bloqueDe(bloques, { paso: "k1" }), VH.bloqueDe(bloques, { compuerta: "k1" }), "la compuerta también es un paso de la línea");
+  assert.equal(VH.bloqueDe(bloques, { paso: "no-existe" }), -1);
+  assert.equal(VH.bloqueDe(bloques, { todo: true }), 0);
+  assert.ok(VH.bloqueDe(bloques, { paso: "p3" }) < VH.inicioDeVentana(bloques, 20), "un paso viejo queda fuera de lo montado");
+});

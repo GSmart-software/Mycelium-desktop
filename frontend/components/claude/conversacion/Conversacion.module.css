@@ -440,3 +440,14 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .globo:hover > .chincheta, .globo:focus-within > .chincheta, .paso:hover > .chincheta, .sub:hover > .chincheta { opacity: 1; }
 .chinchetaFija { opacity: 1; color: var(--mic-enlace); }
 .chinchetaPaso { position: static; width: 20px; height: 20px; vertical-align: middle; margin-left: 4px; }
+
+/* Lo cargado al subir (DEF-221): sin caja propia, sus bloques siguen en la columna del hilo. */
+.anteriores { display: contents; }
+.anteriores > * { flex-shrink: 0; }
+.cargarAnteriores {
+  align-self: center; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  padding: 3px 12px; border-radius: 999px; font: inherit; font-size: 11.5px; color: var(--cv-tenue);
+  background: var(--mic-bg-surface); border: 1px dashed var(--mic-border); cursor: pointer;
+}
+.cargarAnteriores .ico { width: 12px; height: 12px; }
+.cargarAnteriores:hover, .cargarAnteriores:focus-visible { color: var(--mic-text-primary); border-color: var(--mic-accent); }
