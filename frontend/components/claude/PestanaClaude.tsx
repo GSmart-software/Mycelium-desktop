@@ -685,8 +685,13 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
             )}
           </div>
         )}
+        {/* Debajo de la conversación y del tablero, no del panel de sesiones (`DEF-227`). */}
+        {fase === "sesion" && hayVista && conConsumo && (
+          <div className={styles.pie}>
+            <ConsumoDeSesion sesion={sesion} />
+          </div>
+        )}
       </div>
-      {fase === "sesion" && hayVista && conConsumo && <ConsumoDeSesion sesion={sesion} />}
     </div>
   );
 }

@@ -219,14 +219,15 @@ export function resumenDeSesiones(filas: readonly FilaSesion[]): { texto: string
 // ── La barra de consumo (spec § 6) ───────────────────────────────────────────
 
 /**
- * La hora de reinicio en hora local y en palabras: «a las 17:00» si es hoy,
- * «el jue 09:00» si es otro día; y la versión corta para el ancho mediano
- * («17:00», «jue»). `falta` es cuánto falta (`faltaParaReinicio`).
+ * La hora de reinicio en hora local: `hora` es «17:00» si es hoy y «jue 09:00»
+ * si es otro día; `largo`, en palabras («a las 17:00», «el jue 09:00»); `corto`,
+ * para el ancho mediano («17:00», «jue»). `falta` es cuánto falta
+ * (`faltaParaReinicio`).
  */
 export function reinicioEnPalabras(
   iso: string,
   ahora = Date.now(),
-): { largo: string; corto: string; falta: FaltaReinicio; hora: string } | null {
+): { largo: string; corto: string; falta: string; hora: string } | null {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return null;
   const hora = horaCorta(ts);
@@ -236,48 +237,42 @@ export function reinicioEnPalabras(
   return { largo, corto: mismoDia ? hora : dia, falta: faltaParaReinicio(ts, ahora), hora: mismoDia ? hora : `${dia} ${hora}` };
 }
 
-/** Cuánto falta para un reinicio: «en 49 min» (`largo`) y «49 min» (`corto`). */
-export type FaltaReinicio = { largo: string; corto: string };
-
 const MIN_POR_DIA = 24 * 60;
 
 /**
- * Cuánto falta para `reinicio` (ms) desde `ahora` (ms), en palabras.
+ * Cuánto falta para `reinicio` (ms) desde `ahora` (ms), corto y sin «en»
+ * (`DEF-227`): «1m», «45m», «2h 10m», «1d 2h».
  *
  * - Se cuenta en **minutos de reloj**: la diferencia entre los minutos
  *   enteros de las dos horas, sin segundos. Así cuadra con la cuenta que hace
- *   quien lee «se reinicia a las 19:40» mirando que son las 18:51: 49 min.
- * - Menos de una hora: «49 min». Menos de un día: «2 h 15 min» (o «2 h»
- *   justas). Un día o más: días y horas, «3 d 4 h» (o «3 d»); los minutos
- *   sobrantes se descartan, nunca se redondea hacia arriba.
- * - En el mismo minuto, pero todavía por delante: «menos de 1 min».
- * - Ya pasó (el servicio todavía no mandó la lectura nueva): «en un momento»
- *   (corto: «ahora»). Nunca un número negativo.
+ *   quien lee «reinicio 19:40» mirando que son las 18:51: 49m.
+ * - Menos de una hora: «49m». Menos de un día: «2h 15m» (o «2h» justas). Un
+ *   día o más: días y horas, «3d 4h» (o «3d»); los minutos sobrantes se
+ *   descartan, nunca se redondea hacia arriba.
+ * - Menos de un minuto, o ya pasó (el servicio todavía no mandó la lectura
+ *   nueva): «1m». Nunca un número negativo ni un cero.
  */
-export function faltaParaReinicio(reinicio: number, ahora: number): FaltaReinicio {
-  if (!(reinicio > ahora)) return { largo: "en un momento", corto: "ahora" };
+export function faltaParaReinicio(reinicio: number, ahora: number): string {
+  if (!(reinicio > ahora)) return "1m";
   const min = Math.floor(reinicio / 60_000) - Math.floor(ahora / 60_000);
-  if (min < 1) return { largo: "en menos de 1 min", corto: "< 1 min" };
-  let corto: string;
-  if (min < 60) corto = `${min} min`;
-  else if (min < MIN_POR_DIA) {
+  if (min < 1) return "1m";
+  if (min < 60) return `${min}m`;
+  if (min < MIN_POR_DIA) {
     const h = Math.floor(min / 60);
     const m = min % 60;
-    corto = m ? `${h} h ${m} min` : `${h} h`;
-  } else {
-    const d = Math.floor(min / MIN_POR_DIA);
-    const h = Math.floor((min % MIN_POR_DIA) / 60);
-    corto = h ? `${d} d ${h} h` : `${d} d`;
+    return m ? `${h}h ${m}m` : `${h}h`;
   }
-  return { largo: `en ${corto}`, corto };
+  const d = Math.floor(min / MIN_POR_DIA);
+  const h = Math.floor((min % MIN_POR_DIA) / 60);
+  return h ? `${d}d ${h}h` : `${d}d`;
 }
 
 /**
  * Lo que dice la barra de consumo junto a un límite (5 h, semana u otro):
  *
- * - normal: «se reinicia a las 19:40 · en 49 min» / corto «↻ 19:40 · 49 min»;
- * - ≥ 80 %: «queda poco · se reinicia …» con lo mismo al lado;
- * - ≥ 100 %: «alcanzado · vuelve a las 19:40 · en 49 min» / «hasta 19:40 · 49 min».
+ * - normal: «reinicio 19:40 · 49m», «reinicio mar 19:00 · 1d 2h» / corto «↻ 19:40 · 49m»;
+ * - ≥ 80 %: «queda poco · reinicio …» con lo mismo al lado;
+ * - ≥ 100 %: «alcanzado · vuelve 19:40 · 49m» / «hasta 19:40 · 49m».
  *
  * Sin hora de reinicio, solo «alcanzado» si se alcanzó (o nada).
  */
@@ -285,10 +280,10 @@ export function reinicioDeLimite(l: Pick<LimiteUso, "usado" | "reinicia">, ahora
   const r = l.reinicia ? reinicioEnPalabras(l.reinicia, ahora) : null;
   const nivel = nivelDe(l.usado);
   if (!r) return nivel === "tope" ? { largo: "alcanzado", corto: "alcanzado" } : { largo: "", corto: "" };
-  if (nivel === "tope") return { largo: `alcanzado · vuelve ${r.largo} · ${r.falta.largo}`, corto: `hasta ${r.corto} · ${r.falta.corto}` };
+  if (nivel === "tope") return { largo: `alcanzado · vuelve ${r.hora} · ${r.falta}`, corto: `hasta ${r.corto} · ${r.falta}` };
   return {
-    largo: `${nivel === "alto" ? "queda poco · " : ""}se reinicia ${r.largo} · ${r.falta.largo}`,
-    corto: `↻ ${r.corto} · ${r.falta.corto}`,
+    largo: `${nivel === "alto" ? "queda poco · " : ""}reinicio ${r.hora} · ${r.falta}`,
+    corto: `↻ ${r.corto} · ${r.falta}`,
   };
 }
 

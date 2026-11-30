@@ -2,10 +2,12 @@
 /**
  * La barra de consumo de la pestaña de Claude (`FUN-XL-06`, spec § 6): contexto,
  * límite de 5 horas, semana, tokens y dólares, al pie, con cifras tabulares.
+ * Va debajo de la conversación (y del tablero), a la derecha del panel de
+ * sesiones, que llega hasta abajo (`DEF-227`).
  *
- * - La hora de reinicio va en hora local y en palabras, con cuánto falta
- *   («se reinicia a las 19:40 · en 49 min», «el mar 22:00 · en 3 d 4 h»); por
- *   debajo de 900px, abreviado («↻ 19:40 · 49 min»). El texto completo queda
+ * - La hora de reinicio va en hora local, con cuánto falta, corto
+ *   («reinicio 19:40 · 49m», «reinicio mar 22:00 · 3d 4h»); con la barra
+ *   angosta, abreviado («↻ 19:40 · 49m»). El texto completo queda
  *   siempre en el `title` y en el nombre accesible. Lo que falta se renueva
  *   con un tic de un minuto, solo mientras la barra está a la vista
  *   (`useMinuto` + un `IntersectionObserver`).
@@ -30,9 +32,9 @@ type Medida = {
   clave: string;
   nombre: string;
   pct: number | undefined;
-  /** Texto largo: «se reinicia a las 17:00 · en 49 min». */
+  /** Texto largo: «reinicio 17:00 · 49m». */
   largo: string;
-  /** Texto corto para el ancho mediano: «↻ 17:00 · 49 min». */
+  /** Texto corto para el ancho mediano: «↻ 17:00 · 49m». */
   corto: string;
 };
 
