@@ -316,7 +316,7 @@ export const textoBorrarSesion = (titulo: string) =>
  * «Borrar sesión» (ya confirmado): Rust termina la sesión si está viva y borra
  * su registro, su entrada del índice, su tablero y la transcripción de Claude
  * Code (`claude_borrar_sesion`). Acá se cierran sus pestañas y se olvida lo que
- * esta ventana tenía en memoria y en `localStorage` (la cola).
+ * esta ventana tenía en memoria (la vista y la cola).
  */
 export async function borrarSesion(sesion: IdSesion) {
   const vault = vaultActual();
