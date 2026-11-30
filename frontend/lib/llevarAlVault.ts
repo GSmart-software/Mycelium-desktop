@@ -13,7 +13,7 @@ import { api, ApiError } from "@/lib/api";
 import { refreshAllLiveViews } from "@/lib/editor/refrescoVivo";
 import { sustituirVariables } from "@/lib/esporas";
 import { asegurarCarpeta, leerEspora, listarEsporas } from "@/lib/esporasVault";
-import type { VistaSesion } from "@/lib/ia/sesion/modelo";
+import { todosLosPasos, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { Anotacion, Decision, Pendiente, TableroSesion } from "@/lib/ia/sesion/tablero";
 import { useAuthStore } from "@/stores/authStore";
 import { useGraphStore } from "@/stores/graphStore";
@@ -43,7 +43,7 @@ export function notasTocadas(vista: VistaSesion | undefined): string[] {
   if (!vista) return [];
   const notas = useVaultStore.getState().notas;
   const rutas = new Set<string>();
-  for (const p of Object.values(vista.pasos)) {
+  for (const p of todosLosPasos(vista.pasos).sort((a, b) => a.inicio - b.inicio)) {
     if ((p.clase !== "editar" && p.clase !== "escribir") || !p.objeto) continue;
     const r = p.objeto.replace(/\\/g, "/");
     if (notas.some((n) => n.id === r && n.tipo === "markdown")) rutas.add(r);

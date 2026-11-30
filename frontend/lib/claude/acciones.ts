@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 import { refreshAllLiveViews } from "@/lib/editor/refrescoVivo";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
-import type { VistaSesion } from "@/lib/ia/sesion/modelo";
+import { todosLosPasos, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { esBorrador, esTabClaude, nuevoBorrador, sesionDeTab, tabIdDeSesion } from "@/lib/claude/pestana";
 import { nombreDePestana } from "@/lib/claude/estado";
 import { tituloElegido, tituloQueFalta } from "@/lib/claude/titulo";
@@ -405,7 +405,7 @@ export async function exportarSesion(sesion: IdSesion, navegar?: Navegar) {
 export function markdownDeSesion(v: VistaSesion): string {
   const enlace = (ruta: string) => `[[${ruta.replace(/\.md$/, "")}]]`;
   const tocadas = new Map<string, "leida" | "editada">();
-  for (const p of Object.values(v.pasos)) {
+  for (const p of todosLosPasos(v.pasos).sort((a, b) => a.inicio - b.inicio)) {
     if (!p.objeto || !/\.md$/.test(p.objeto)) continue;
     if (p.clase === "editar" || p.clase === "escribir") tocadas.set(p.objeto, "editada");
     else if (p.clase === "leer" && !tocadas.has(p.objeto)) tocadas.set(p.objeto, "leida");

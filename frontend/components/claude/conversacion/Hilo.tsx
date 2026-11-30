@@ -20,7 +20,7 @@ import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Ras
 import { Markdown, Objeto, type AbrirNota } from "./util";
 import { PreviasDeTexto } from "./VistasPrevias";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
-import { enBloques, claveDe, turnoIgual, type Bloque } from "./bloques";
+import { enBloques, claveDe, clavesDeEdiciones, turnoIgual, type Bloque, type CacheEdiciones } from "./bloques";
 import { bloqueDe, EVENTO_CARGAR, inicioDeVentana, TURNOS_MONTADOS, TURNOS_POR_CARGA, type DestinoHilo } from "./ventanaHilo";
 import s from "./Conversacion.module.css";
 
@@ -121,23 +121,16 @@ export function Hilo({
     return () => el.removeEventListener(EVENTO_CARGAR, alPedir);
   });
 
-  // Como texto, para que los mismos ids den el mismo conjunto (y no rompan el `memo` de los turnos).
-  const clavesEdiciones = useMemo(() => {
-    const vistos = new Set<string>();
-    const ids = new Set<string>();
-    for (const el of vista.elementos) {
-      if (el.tipo !== "pasos" || vistos.has(el.turno)) continue;
-      for (const id of el.pasos) {
-        const p = vista.pasos[id];
-        if (p && (p.clase === "editar" || p.clase === "escribir") && p.diferencia) {
-          ids.add(id);
-          vistos.add(el.turno);
-          break;
-        }
-      }
-    }
-    return [...ids].join("\n");
-  }, [vista.elementos, vista.pasos]);
+  // La primera edición de cada turno, desplegada: un rastro que no cambió de versión no se vuelve a mirar.
+  // Las versiones valen para la vista que las numeró: otra sesión, o la misma redibujada, empieza de cero.
+  const cacheEdiciones = useRef<{ de: string; cache: CacheEdiciones }>({ de: "", cache: new Map() });
+  const deVista = `${vista.id}\u0000${vista.creada}`;
+  if (cacheEdiciones.current.de !== deVista) cacheEdiciones.current = { de: deVista, cache: new Map() };
+  const cache = cacheEdiciones.current.cache;
+  const clavesEdiciones = useMemo(
+    () => clavesDeEdiciones(vista.elementos, vista.pasos, vista.versionesRastro, cache),
+    [vista.elementos, vista.pasos, vista.versionesRastro, cache],
+  );
   const primerasEdiciones = useMemo(() => new Set(clavesEdiciones ? clavesEdiciones.split("\n") : []), [clavesEdiciones]);
 
   const ctx: ContextoRastro = {

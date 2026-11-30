@@ -24,7 +24,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { Diferencia } from "@/lib/ia/sesion/protocolo";
-import type { Elemento, Paso, VistaSesion } from "@/lib/ia/sesion/modelo";
+import { pasoDe, type Elemento, type Paso, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { duracion, esNotaDelVault, gerundio, horaLarga, participio } from "@/lib/ia/sesion/formato";
 import { nodoDePaso } from "@/lib/ia/sesion/reductor";
 import { useSyncStore } from "@/stores/syncStore";
@@ -86,7 +86,7 @@ export type ContextoRastro = {
 
 /** Un rastro: pasos seguidos, con las lecturas seguidas y los agentes seguidos agrupados. */
 export const Rastro = memo(function Rastro({ pasos, ctx }: { pasos: string[]; ctx: ContextoRastro }) {
-  const grupos = agrupar(pasos.map((id) => ctx.vista.pasos[id]).filter(Boolean));
+  const grupos = agrupar(pasos.map((id) => pasoDe(ctx.vista.pasos, id)).filter((p): p is Paso => !!p));
   return (
     <div className={s.rastro}>
       {grupos.map((g) =>
