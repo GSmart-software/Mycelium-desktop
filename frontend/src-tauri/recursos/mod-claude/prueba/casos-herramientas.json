@@ -1,0 +1,24 @@
+{
+  "_comentario": "Casos de la tabla de herramientas (hooks/herramientas.js): el mismo paso tiene que dar la misma clase y el mismo objeto en vivo (prueba/test-herramientas.mjs) y desde una transcripción (proyectos.rs, test traductor_igual_que_el_mod). El vault es C:/V.",
+  "vault": "C:/V",
+  "casos": [
+    { "herramienta": "Read", "entrada": { "file_path": "C:\\V\\Notas\\a.md" }, "clase": "leer", "objeto": "Notas/a.md" },
+    { "herramienta": "LS", "entrada": { "path": "C:/V" }, "clase": "leer", "objeto": "." },
+    { "herramienta": "LS", "entrada": { "path": "C:/V/docs" }, "clase": "leer", "objeto": "docs" },
+    { "herramienta": "NotebookEdit", "entrada": { "notebook_path": "C:/V/n.ipynb" }, "clase": "editar", "objeto": "n.ipynb" },
+    { "herramienta": "Write", "entrada": { "file_path": "C:/Otra/b.md", "content": "x" }, "clase": "escribir", "objeto": "C:/Otra/b.md" },
+    { "herramienta": "Grep", "entrada": { "pattern": "DEF-18", "path": "C:/V/docs" }, "clase": "buscar", "objeto": "DEF-18" },
+    { "herramienta": "ToolSearch", "entrada": { "query": "select:Read" }, "clase": "buscar", "objeto": null },
+    { "herramienta": "Bash", "entrada": { "command": "npm test", "description": "Corre los tests" }, "clase": "ejecutar", "objeto": "npm test" },
+    { "herramienta": "KillBash", "entrada": { "shell_id": "1" }, "clase": "ejecutar", "objeto": null },
+    { "herramienta": "BashOutput", "entrada": { "bash_id": "1" }, "clase": "ejecutar", "objeto": null },
+    { "herramienta": "WebFetch", "entrada": { "url": "https://ejemplo.com", "prompt": "x" }, "clase": "web", "objeto": "https://ejemplo.com" },
+    { "herramienta": "TaskList", "entrada": {}, "clase": "plan", "objeto": null },
+    { "herramienta": "TaskGet", "entrada": { "taskId": "3" }, "clase": "plan", "objeto": null },
+    { "herramienta": "TaskCreate", "entrada": { "subject": "Buscar", "description": "larga" }, "clase": "plan", "objeto": "Buscar" },
+    { "herramienta": "Agent", "entrada": { "description": "Explorar", "prompt": "..." }, "clase": "agente", "objeto": "Explorar" },
+    { "herramienta": "Skill", "entrada": { "skill": "vault-buscar" }, "clase": "otro", "objeto": "vault-buscar" },
+    { "herramienta": "mcp__mycelium__mycelium_abrir", "entrada": { "ruta": "a.md" }, "clase": "mcp", "objeto": "mycelium · mycelium_abrir" },
+    { "herramienta": "Desconocida", "entrada": { "path": "C:/V/a.md", "command": "x" }, "clase": "otro", "objeto": null }
+  ]
+}

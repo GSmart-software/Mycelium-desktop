@@ -8,8 +8,11 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 /// La carpeta de configuración de Claude Code: `CLAUDE_CONFIG_DIR` si está, si
@@ -418,63 +421,102 @@ fn texto_de_contenido(c: &Value) -> Option<String> {
 
 // ── Transcripción de un subagente ───────────────────────────────────────────
 
-/// Tope de la salida de un paso y de la entrada que se reenvía.
-const TOPE_SALIDA: usize = 4000;
+/// Tope de la entrada que se reenvía (entera, o nada).
 const TOPE_ENTRADA: usize = 16 * 1024;
 /// Tope de líneas de una diferencia.
 const TOPE_DIFERENCIA: usize = 400;
 
-/// La clase de un paso según la herramienta (`ClasePaso` de `protocolo.ts`).
-pub fn clase_de(herramienta: &str) -> &'static str {
-    match herramienta {
-        "Read" | "NotebookRead" => "leer",
-        "Grep" | "Glob" | "LS" | "ToolSearch" => "buscar",
-        "Edit" | "MultiEdit" | "NotebookEdit" => "editar",
-        "Write" => "escribir",
-        "Bash" | "PowerShell" | "BashOutput" | "KillShell" | "Monitor" => "ejecutar",
-        "WebFetch" | "WebSearch" => "web",
-        "TodoWrite" | "TaskCreate" | "TaskUpdate" => "plan",
-        "Task" | "Agent" => "agente",
-        h if h.starts_with("mcp__") => "mcp",
-        _ => "otro",
-    }
+/// La tabla de herramientas que comparte con el mod (`recursos/mod-claude/hooks/herramientas.js`):
+/// la clase, las claves del objeto y los topes. Así un paso se ve igual en vivo
+/// (lo traduce el mod) que en una sesión anterior o en la vista de un subagente
+/// (lo traduce esto). Lo que sigue a `export default` es JSON estricto.
+const TABLA_HERRAMIENTAS: &str = include_str!("../../recursos/mod-claude/hooks/herramientas.js");
+
+#[derive(Deserialize)]
+struct Tabla {
+    topes: Topes,
+    herramientas: HashMap<String, Herramienta>,
 }
 
-/// Una ruta del vault, relativa y con `/`; si no es del vault, tal cual.
+#[derive(Deserialize)]
+struct Topes {
+    /// Tope de la salida de un paso, en unidades UTF-16 (como `String.length`).
+    salida: usize,
+}
+
+#[derive(Deserialize)]
+struct Herramienta {
+    clase: String,
+    #[serde(default)]
+    objeto: Vec<String>,
+    #[serde(default)]
+    ruta: bool,
+}
+
+fn tabla() -> &'static Tabla {
+    static TABLA: OnceLock<Tabla> = OnceLock::new();
+    TABLA.get_or_init(|| {
+        let json = TABLA_HERRAMIENTAS
+            .rsplit_once("export default")
+            .map(|(_, json)| json.trim().trim_end_matches(';'))
+            .expect("herramientas.js sin `export default`");
+        serde_json::from_str(json).expect("herramientas.js: lo que sigue a `export default` no es JSON estricto")
+    })
+}
+
+/// La clase de un paso según la herramienta (`ClasePaso` de `protocolo.ts`).
+pub fn clase_de(herramienta: &str) -> &'static str {
+    if herramienta.starts_with("mcp__") {
+        return "mcp";
+    }
+    tabla().herramientas.get(herramienta).map_or("otro", |h| h.clase.as_str())
+}
+
+/// Una ruta del vault, relativa y con `/` («.» si es el vault); si no es del vault, tal cual.
 pub fn relativa(vault: &str, ruta: &str) -> String {
     let norm = |s: &str| s.replace('\\', "/");
     let r = norm(ruta);
     let v = norm(vault.trim_end_matches(['/', '\\']));
+    if v.is_empty() {
+        return ruta.to_string();
+    }
+    if r.eq_ignore_ascii_case(&v) {
+        return ".".to_string();
+    }
     if r.len() > v.len() + 1 && r.get(..v.len()).is_some_and(|p| p.eq_ignore_ascii_case(&v)) && r.as_bytes()[v.len()] == b'/' {
         return r[v.len() + 1..].to_string();
     }
     ruta.to_string()
 }
 
-/// Sobre qué actúa un paso, para el `objeto` del evento.
-fn objeto_de(vault: &str, entrada: &Value) -> Option<String> {
-    let s = |k: &str| entrada.get(k).and_then(Value::as_str);
-    if let Some(r) = s("file_path").or_else(|| s("notebook_path")) {
-        return Some(relativa(vault, r));
+/// Sobre qué actúa un paso, para el `objeto` del evento: las claves que dice la
+/// tabla, en orden; de un MCP, «servidor · herramienta» (como `objetoPaso` de `pasos.js`).
+fn objeto_de(vault: &str, herramienta: &str, entrada: &Value) -> Option<String> {
+    if let Some(resto) = herramienta.strip_prefix("mcp__") {
+        return Some(resto.split("__").collect::<Vec<_>>().join(" · "));
     }
-    s("command")
-        .or_else(|| s("pattern"))
-        .or_else(|| s("url"))
-        .or_else(|| s("query"))
-        .or_else(|| s("description"))
-        .or_else(|| s("path"))
-        .map(|o| recortar(o, 300))
+    let h = tabla().herramientas.get(herramienta)?;
+    let valor = h.objeto.iter().find_map(|k| entrada.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()))?;
+    Some(if h.ruta { relativa(vault, valor) } else { valor.to_string() })
 }
 
+/// La salida de un paso, recortada como en `salidaRecortada` de `pasos.js`.
 fn recortar_salida(s: &str) -> String {
-    if s.len() <= TOPE_SALIDA {
+    let tope = tabla().topes.salida;
+    let total: usize = s.encode_utf16().count();
+    if total <= tope {
         return s.to_string();
     }
-    let mut corte = TOPE_SALIDA;
-    while !s.is_char_boundary(corte) {
-        corte -= 1;
+    let mut unidades = 0;
+    let mut corte = 0;
+    for (i, c) in s.char_indices() {
+        if unidades + c.len_utf16() > tope {
+            break;
+        }
+        unidades += c.len_utf16();
+        corte = i + c.len_utf8();
     }
-    format!("{}…", &s[..corte])
+    format!("{}\n… [{} caracteres más]", &s[..corte], total - unidades)
 }
 
 /// La salida de un `tool_result` como texto.
@@ -687,7 +729,7 @@ fn traducir<I: Iterator<Item = String>>(lineas: I, vault: &str, sesion: &str, ag
                     let mut campos = obj(json!({
                         "turno": turno, "paso": paso, "herramienta": herramienta, "clase": clase_de(herramienta),
                     }));
-                    if let Some(o) = objeto_de(vault, &entrada) {
+                    if let Some(o) = objeto_de(vault, herramienta, &entrada) {
                         campos.insert("objeto".into(), json!(o));
                     }
                     if serde_json::to_string(&entrada).map(|s| s.len() <= TOPE_ENTRADA).unwrap_or(false) {
@@ -911,6 +953,35 @@ mod tests {
         assert_eq!(relativa(r"C:\V", r"C:\Vecino\a.md"), r"C:\Vecino\a.md");
         // Un corte que cae en medio de un carácter no entra en pánico.
         assert_eq!(relativa("C:/Vó", "C:/éV/a.md"), "C:/éV/a.md");
+        // El vault mismo es «.», como en el mod.
+        assert_eq!(relativa(r"C:\V\", r"C:\V"), ".");
+    }
+
+    /// Los mismos casos que `prueba/test-herramientas.mjs` del mod: un paso se ve
+    /// igual en vivo y desde una transcripción.
+    #[test]
+    fn traductor_igual_que_el_mod() {
+        let casos: Value = serde_json::from_str(include_str!("../../recursos/mod-claude/prueba/casos-herramientas.json")).unwrap();
+        let vault = casos["vault"].as_str().unwrap();
+        for c in casos["casos"].as_array().unwrap() {
+            let h = c["herramienta"].as_str().unwrap();
+            assert_eq!(clase_de(h), c["clase"].as_str().unwrap(), "{h}");
+            assert_eq!(objeto_de(vault, h, &c["entrada"]).as_deref(), c["objeto"].as_str(), "{h}");
+        }
+    }
+
+    #[test]
+    fn salida_recortada_como_en_el_mod() {
+        let tope = tabla().topes.salida;
+        assert_eq!(tope, 8 * 1024);
+        assert_eq!(recortar_salida("corto"), "corto");
+        let largo = "x".repeat(tope + 5);
+        assert_eq!(recortar_salida(&largo), format!("{}\n… [5 caracteres más]", "x".repeat(tope)));
+        // Se cuenta en UTF-16, como `String.length`: «ó» vale 1 y un emoji, 2.
+        let con_acento = "ó".repeat(tope + 1);
+        assert_eq!(recortar_salida(&con_acento), format!("{}\n… [1 caracteres más]", "ó".repeat(tope)));
+        let con_emoji = format!("{}😀", "x".repeat(tope - 1));
+        assert_eq!(recortar_salida(&con_emoji), format!("{}\n… [2 caracteres más]", "x".repeat(tope - 1)));
     }
 
     fn temporal(nombre: &str) -> PathBuf {

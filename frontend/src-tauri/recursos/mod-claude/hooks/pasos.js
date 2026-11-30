@@ -3,47 +3,30 @@
  * (`FUN-XL-06`): su clase (decide el nodo y el verbo del rastro), el objeto sobre
  * el que actúa, una entrada recortada y un resumen corto del resultado.
  *
+ * La clase, el objeto y los topes salen de `herramientas.js`, la misma tabla
+ * que lee Rust (`src-tauri/src/panel_claude/proyectos.rs`) para las sesiones
+ * anteriores y la vista de un subagente: el mismo paso se ve igual en vivo y
+ * después.
+ *
  * Las herramientas se comparan por nombre (`String(e.tool)`): cada versión de
  * Claude Code registra las suyas, y las que no se conocen caen en `otro`.
  */
+import TABLA from "./herramientas.js";
+
+/** Lo que dice la tabla de cada herramienta: `{ clase, objeto?: string[], ruta?: true }`. */
+const HERRAMIENTAS = TABLA.herramientas;
+const deLaTabla = (herramienta) =>
+  Object.prototype.hasOwnProperty.call(HERRAMIENTAS, herramienta) ? HERRAMIENTAS[herramienta] : undefined;
 
 /** Tope de la salida que viaja en `paso_fin`. */
-export const TOPE_SALIDA = 8 * 1024;
+export const TOPE_SALIDA = TABLA.topes.salida;
 /** Tope de cada texto de la entrada que viaja en `paso_inicio`. */
-const TOPE_TEXTO_ENTRADA = 2 * 1024;
+const TOPE_TEXTO_ENTRADA = TABLA.topes.texto_entrada;
 /**
  * Tope de lo que viaja en un pedido de permiso (el resumen y cada texto de la
  * entrada): lo que se aprueba se muestra entero, con desplazamiento.
  */
-const TOPE_TEXTO_PERMISO = 16 * 1024;
-
-const CLASES = {
-  Read: "leer",
-  LS: "leer",
-  NotebookRead: "leer",
-  Glob: "buscar",
-  Grep: "buscar",
-  ToolSearch: "buscar",
-  Edit: "editar",
-  MultiEdit: "editar",
-  NotebookEdit: "editar",
-  Write: "escribir",
-  Bash: "ejecutar",
-  PowerShell: "ejecutar",
-  BashOutput: "ejecutar",
-  KillShell: "ejecutar",
-  KillBash: "ejecutar",
-  Monitor: "ejecutar",
-  WebFetch: "web",
-  WebSearch: "web",
-  TodoWrite: "plan",
-  TaskCreate: "plan",
-  TaskUpdate: "plan",
-  TaskList: "plan",
-  TaskGet: "plan",
-  Task: "agente",
-  Agent: "agente",
-};
+const TOPE_TEXTO_PERMISO = TABLA.topes.texto_permiso;
 
 /** Herramientas que lanzan un subagente. */
 export const HERRAMIENTAS_AGENTE = new Set(["Task", "Agent"]);
@@ -57,7 +40,7 @@ export const HERRAMIENTAS_DE_LA_PERSONA = new Set(["AskUserQuestion", "ExitPlanM
 
 export function clasePaso(herramienta) {
   if (herramienta.startsWith("mcp__")) return "mcp";
-  return CLASES[herramienta] ?? "otro";
+  return deLaTabla(herramienta)?.clase ?? "otro";
 }
 
 /** Una ruta absoluta del vault, como relativa con `/`; si no es del vault, tal cual. */
@@ -104,40 +87,18 @@ export function argumentos(e) {
   return resto;
 }
 
-/** Sobre qué actúa el paso: la ruta, el patrón, el comando, la URL. */
+/**
+ * Sobre qué actúa el paso: la ruta, el patrón, el comando, la URL. La tabla dice
+ * qué claves de la entrada mirar, en orden; de un MCP, «servidor · herramienta».
+ */
 export function objetoPaso(herramienta, args, relativa) {
-  switch (herramienta) {
-    case "Read":
-    case "Edit":
-    case "MultiEdit":
-    case "Write":
-    case "NotebookRead":
-      return relativa(args.file_path);
-    case "NotebookEdit":
-      return relativa(args.notebook_path ?? args.file_path);
-    case "LS":
-      return relativa(args.path);
-    case "Glob":
-    case "Grep":
-      return args.pattern;
-    case "Bash":
-    case "PowerShell":
-      return args.command;
-    case "WebFetch":
-      return args.url;
-    case "WebSearch":
-      return args.query;
-    case "Task":
-    case "Agent":
-      return args.description;
-    case "Skill":
-      return args.skill ?? args.command;
-    case "TaskCreate":
-      return args.subject;
-    default:
-      if (herramienta.startsWith("mcp__")) return herramienta.split("__").slice(1).join(" · ");
-      return undefined;
+  if (herramienta.startsWith("mcp__")) return herramienta.split("__").slice(1).join(" · ");
+  const h = deLaTabla(herramienta);
+  for (const clave of h?.objeto ?? []) {
+    const valor = args?.[clave];
+    if (typeof valor === "string" && valor !== "") return h.ruta ? relativa(valor) : valor;
   }
+  return undefined;
 }
 
 /**
