@@ -1,7 +1,8 @@
 "use client";
 /**
  * El área central de la pestaña de Claude (`FUN-XL-06`): conversación (o un
- * subagente, § 4.11), Tareas, la cola, la línea de actividad y el compositor.
+ * subagente, § 4.11) —con los subagentes que trabajan y la cola al final—,
+ * Tareas, la línea de actividad y el compositor.
  * La cabecera del chat es del cascarón: de acá monta `SelectorModelo` y
  * `MenuCambios`.
  *
@@ -13,11 +14,11 @@
  *
  * El cascarón lo monta con estas props; se pueden AGREGAR props opcionales.
  */
-import { useCallback, useMemo, useRef } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
-import type { Actividad } from "@/lib/ia/sesion/modelo";
+import type { Actividad, Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
 import { estaOcupada } from "@/lib/ia/sesion/formato";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePanelClaude, useVista, useVistaPor } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { Hilo, type AccionesHilo } from "./Hilo";
 import { LineaActividad } from "./LineaActividad";
@@ -26,6 +27,9 @@ import { Tareas } from "./Tareas";
 import { Cola } from "./Cola";
 import { Compositor } from "./Compositor";
 import { VistaAgente } from "./VistaAgente";
+import { Subagentes } from "./Subagentes";
+import { crearAccionesEstables } from "./accionesEstables";
+import { cargarHastaEnHilo } from "./ventanaHilo";
 import { FondoMicelio, useAbrirNota } from "./util";
 import s from "./Conversacion.module.css";
 
@@ -35,9 +39,11 @@ export type PropsConversacion = {
   agente?: IdAgente | null;
   /** Volver de un subagente a la sesión. */
   onVolver?: () => void;
-  /** Abrir la mitad de subagentes del panel izquierdo (clic en la línea de actividad). */
-  onMostrarAgentes?: () => void;
-  /** Abrir un subagente (desde una rama del rastro). */
+  /**
+   * Abrir un subagente (desde el bloque «Subagentes» del final, una rama o un
+   * «Terminó …» del rastro). Puede llegar en línea: a los turnos les llega
+   * envuelta en una función estable (`accionesEstables.ts`).
+   */
   onAbrirAgente?: (agente: IdAgente) => void;
 
   // ── Opcionales agregadas por la conversación ──
@@ -55,11 +61,44 @@ export type PropsConversacion = {
   angosto?: boolean;
 };
 
+/**
+ * Lo que la conversación (los turnos, los rastros, las compuertas) lee de la
+ * vista. `HiloDeSesion` se vuelve a dibujar solo cuando cambia alguno: una
+ * lectura de consumo no lo toca, y la cola ni siquiera está en la vista (`DEF-221`). Un campo
+ * nuevo que lea un turno tiene que estar acá (ver también `turnoIgual`).
+ */
+const CAMPOS_HILO: readonly (keyof VistaSesion)[] = [
+  "id",
+  "elementos",
+  "pasos",
+  "agentes",
+  "permisosPendientes",
+  "capacidades",
+  "estado",
+  "reintento",
+];
+
+/** El último mensaje de la persona (para «Reintentar el último mensaje»): recorre desde el final. */
+function ultimoDelUsuario(v: VistaSesion): Extract<Elemento, { tipo: "usuario" }> | undefined {
+  for (let i = v.elementos.length - 1; i >= 0; i--) {
+    const e = v.elementos[i];
+    if (e.tipo === "usuario") return e;
+  }
+  return undefined;
+}
+
+/** Lo que dice la región `assertive` cuando hay un permiso pendiente. */
+function anuncioDePermiso(v: VistaSesion): string {
+  const pendiente = v.permisosPendientes[0];
+  if (!pendiente) return "";
+  const pedido = v.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente);
+  return pedido && pedido.tipo === "permiso" ? `Claude pide permiso: ${pedido.pedido.resumen}. Alt+P permite, Alt+N niega.` : "";
+}
+
 export default function Conversacion({
   sesion,
   agente,
   onVolver,
-  onMostrarAgentes,
   onAbrirAgente,
   paneId,
   onTerminalCruda,
@@ -68,7 +107,16 @@ export default function Conversacion({
   onAbrirAgenteAlLado,
   angosto,
 }: PropsConversacion) {
-  const vista = usePanelClaude((x) => x.sesiones[sesion]);
+  // Cada parte de la vista por separado: la conversación se dibuja en
+  // `HiloDeSesion`, y esto solo cuando cambia lo que se lee acá (`DEF-221`).
+  const hay = useVista(sesion, () => true) ?? false;
+  const estado = useVista(sesion, (v) => v.estado);
+  const capacidades = useVista(sesion, (v) => v.capacidades);
+  const plan = useVista(sesion, (v) => v.plan);
+  const actividad = useVista(sesion, (v) => v.actividad);
+  const conPermiso = useVista(sesion, (v) => v.permisosPendientes.length > 0) ?? false;
+  const anuncio = useVista(sesion, anuncioDePermiso) ?? "";
+  const ultimoMensaje = useVista(sesion, ultimoDelUsuario);
   const tareasAbiertas = usePanelClaude((x) => x.tareasAbiertas);
   const pendientes = useTablero((x) => x.pendientes.filter((p) => !p.hecho).length);
   const st = usePanelClaude.getState;
@@ -81,58 +129,61 @@ export default function Conversacion({
     [sesion, st],
   );
 
-  const ultimoMensaje = useMemo(() => {
-    if (!vista) return undefined;
-    for (let i = vista.elementos.length - 1; i >= 0; i--) {
-      const e = vista.elementos[i];
-      if (e.tipo === "usuario") return e;
-    }
-    return undefined;
-  }, [vista]);
+  // Estables: el objeto conserva su identidad entre lotes aunque una prop
+  // llegue en línea, así no rompe el `memo` de cada turno (`DEF-221`).
+  const [estables] = useState(crearAccionesEstables);
+  const acciones = estables.fijar({
+    abrir,
+    onAbrirAgente,
+    onResponderPermiso: responderPermiso,
+    onTerminalCruda,
+    onNuevaSesion,
+    onRetomar,
+    onReintentar: ultimoMensaje ? () => void st().enviarTexto(sesion, ultimoMensaje.texto, ultimoMensaje.adjuntos) : undefined,
+    // Un aviso se manda como mensaje, nunca como comando: si empieza con `!` o
+    // `/` entraría en el modo `!` o correría un comando.
+    onEnviarAviso: (texto: string) =>
+      void st().enviarTexto(sesion, /^\s*[!/]/.test(texto) ? `Te dejé este aviso y no llegaste a verlo: ${texto.trim()}` : texto),
+  });
+  const abrirAgente = acciones.onAbrirAgente;
 
-  const acciones: AccionesHilo = useMemo(
-    () => ({
-      abrir,
-      onAbrirAgente,
-      onResponderPermiso: responderPermiso,
-      onTerminalCruda,
-      onNuevaSesion,
-      onRetomar,
-      onReintentar: ultimoMensaje ? () => void st().enviarTexto(sesion, ultimoMensaje.texto, ultimoMensaje.adjuntos) : undefined,
-      // Un aviso se manda como mensaje, nunca como comando: si empieza con `!` o
-      // `/` entraría en el modo `!` o correría un comando.
-      onEnviarAviso: (texto: string) =>
-        void st().enviarTexto(sesion, /^\s*[!/]/.test(texto) ? `Te dejé este aviso y no llegaste a verlo: ${texto.trim()}` : texto),
-    }),
-    [abrir, onAbrirAgente, responderPermiso, onTerminalCruda, onNuevaSesion, onRetomar, ultimoMensaje, sesion, st],
+  /** Un clic en la línea de actividad lleva al paso, a la compuerta o al bloque «Subagentes» del final. */
+  const irA = useCallback((destino: Actividad["destino"] | unknown) => {
+    const d = destino as Actividad["destino"];
+    if (!d) return;
+    // Si es de un turno que todavía no se cargó (se montan los últimos), se carga.
+    if (d.tipo !== "agentes") cargarHastaEnHilo(raiz.current, { paso: d.id });
+    const el =
+      d.tipo === "agentes"
+        ? raiz.current?.querySelector<HTMLElement>("[data-subagentes]")
+        : raiz.current?.querySelector<HTMLElement>(`[data-paso="${CSS.escape(d.id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: d.tipo === "agentes" ? "end" : "center" });
+    const foco = el.matches("[data-nav]") ? el : el.querySelector<HTMLElement>("[data-nav]");
+    foco?.focus({ preventScroll: true });
+  }, []);
+
+  const terminada = estado === "terminada";
+  const puedeAvisar = !terminada && !!capacidades?.includes("avisar");
+  const conPermisoVivo = !terminada && conPermiso;
+  // Lo del final del hilo, estable mientras no cambie: no vuelve a dibujar la conversación.
+  const final = useMemo(
+    () => (
+      <>
+        <Subagentes sesion={sesion} onAbrirAgente={abrirAgente} />
+        {/* La cola, debajo de los subagentes: lo último del chat (`DEF-224`). */}
+        <Cola sesion={sesion} puedeAvisar={puedeAvisar} conPermiso={conPermisoVivo} />
+      </>
+    ),
+    [sesion, abrirAgente, puedeAvisar, conPermisoVivo],
   );
-
-  /** Un clic en la línea de actividad lleva al paso, a la compuerta o a los subagentes. */
-  const irA = useCallback(
-    (destino: Actividad["destino"] | unknown) => {
-      const d = destino as Actividad["destino"];
-      if (!d) return;
-      if (d.tipo === "agentes") {
-        onMostrarAgentes?.();
-        return;
-      }
-      const el = raiz.current?.querySelector<HTMLElement>(`[data-paso="${CSS.escape(d.id)}"]`);
-      if (!el) return;
-      el.scrollIntoView({ block: "center" });
-      const foco = el.matches("[data-nav]") ? el : el.querySelector<HTMLElement>("[data-nav]");
-      foco?.focus({ preventScroll: true });
-    },
-    [onMostrarAgentes],
-  );
-
-  // Un permiso nuevo se anuncia sin mover el foco (§ 8): el texto de la región
-  // `assertive` cambia cuando cambia el primer permiso pendiente.
-  const pendiente = vista?.permisosPendientes[0];
-  const pedido = pendiente ? vista?.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente) : undefined;
-  const anuncio = pedido && pedido.tipo === "permiso" ? `Claude pide permiso: ${pedido.pedido.resumen}. Alt+P permite, Alt+N niega.` : "";
+  const onTareas = useCallback(() => st().alternarTareas(), [st]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Lo que hace falta de la vista se lee al apretar: no hace falta suscribirse.
+    const vista = st().sesiones[sesion];
     if (!vista) return;
+    const pendiente = vista.permisosPendientes[0];
     const k = e.key.toLowerCase();
     if (e.key === "Escape" && !e.defaultPrevented) {
       if (agente) {
@@ -152,6 +203,7 @@ export default function Conversacion({
       const objetivo = compuertaAtendible(raiz.current, vista.permisosPendientes);
       if (objetivo) responderPermiso(objetivo, k === "p" ? "permitir" : "negar");
       else {
+        cargarHastaEnHilo(raiz.current, { compuerta: pendiente });
         const el = raiz.current?.querySelector<HTMLElement>(`[data-compuerta="${CSS.escape(pendiente)}"]`);
         el?.scrollIntoView({ block: "center" });
         el?.focus({ preventScroll: true });
@@ -169,7 +221,7 @@ export default function Conversacion({
     }
   };
 
-  if (!vista) {
+  if (!hay || !estado || !actividad || !plan) {
     return (
       <div className={`${s.tokens} ${s.raiz}`} data-sesion={sesion}>
         <div className={s.hiloWrap}>
@@ -182,7 +234,6 @@ export default function Conversacion({
     );
   }
 
-  const terminada = vista.estado === "terminada";
   const conTareas = !agente && !terminada && tareasAbiertas;
 
   return (
@@ -191,8 +242,8 @@ export default function Conversacion({
         {anuncio}
       </div>
       {agente ? (
-        <VistaAgente
-          vista={vista}
+        <VistaAgenteDeSesion
+          sesion={sesion}
           agente={agente}
           acciones={acciones}
           onVolver={onVolver}
@@ -203,33 +254,53 @@ export default function Conversacion({
         <>
           <div className={s.hiloWrap}>
             <FondoMicelio />
-            <Hilo vista={vista} acciones={acciones} etiqueta="Conversación" />
+            <HiloDeSesion sesion={sesion} acciones={acciones} final={final} />
           </div>
-          {conTareas && <Tareas sesion={sesion} plan={vista.plan} vivo={estaOcupada(vista.estado)} angosto={angosto} />}
-          {!terminada && (
-            <Cola sesion={sesion} cola={vista.cola} puedeAvisar={vista.capacidades.includes("avisar")} conPermiso={vista.permisosPendientes.length > 0} />
-          )}
-          {terminada && vista.cola.length > 0 && (
-            <Cola sesion={sesion} cola={vista.cola} puedeAvisar={false} conPermiso={false} />
-          )}
+          {conTareas && <Tareas sesion={sesion} plan={plan} vivo={estaOcupada(estado)} angosto={angosto} />}
           {!terminada && <FranjaMods sesion={sesion} />}
           {!terminada && (
             <LineaActividad
-              actividad={vista.actividad}
-              abrir={abrir}
-              plan={vista.plan}
+              actividad={actividad}
+              abrir={acciones.abrir}
+              plan={plan}
               pendientes={pendientes}
               tareasAbiertas={tareasAbiertas}
-              onTareas={() => st().alternarTareas()}
+              onTareas={onTareas}
               onIr={irA}
-              onResponderTerminal={onTerminalCruda}
+              onResponderTerminal={acciones.onTerminalCruda}
             />
           )}
-          {!terminada && <Compositor vista={vista} campoRef={campo} />}
+          {!terminada && <Compositor sesion={sesion} campoRef={campo} />}
         </>
       )}
     </div>
   );
+}
+
+
+/** La conversación de la sesión: se suscribe a lo que dibuja (`CAMPOS_HILO`) y a nada más. */
+const HiloDeSesion = memo(function HiloDeSesion({
+  sesion,
+  acciones,
+  final,
+}: {
+  sesion: IdSesion;
+  acciones: AccionesHilo;
+  final: React.ReactNode;
+}) {
+  const vista = useVistaPor(sesion, CAMPOS_HILO);
+  if (!vista) return null;
+  return <Hilo vista={vista} acciones={acciones} etiqueta="Conversación" final={final} />;
+});
+
+/** Un subagente en el centro: solo mientras se lo ve, con la vista entera. */
+function VistaAgenteDeSesion({
+  sesion,
+  ...props
+}: { sesion: IdSesion } & Omit<React.ComponentProps<typeof VistaAgente>, "vista">) {
+  const vista = usePanelClaude((x) => x.sesiones[sesion]);
+  if (!vista) return null;
+  return <VistaAgente vista={vista} {...props} />;
 }
 
 /**

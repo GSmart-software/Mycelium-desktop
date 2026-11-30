@@ -17,7 +17,6 @@ const { outputText } = ts.transpileModule(await readFile(rutaTs, "utf8"), {
 const {
   accionCargar,
   accionExportarSvg,
-  accionGuardar,
   ALLOW_EDITOR,
   baseDrawio,
   CacheLru,
@@ -25,7 +24,6 @@ const {
   claveEsDePestana,
   clavesHuerfanas,
   contenidoParaCargar,
-  destinoDeEmbed,
   destinoDeMensajes,
   diagramaInicial,
   embedDrawioRe,
@@ -113,9 +111,6 @@ test("las acciones del host son las que el editor entiende", () => {
     xml: "<mxfile/>",
     autosave: 1,
   });
-  // No existe `action:'save'`: el guardado es una acción del editor. Si esto
-  // cambia, el guardado deja de funcionar en silencio.
-  assert.deepEqual(accionGuardar(), { action: "invokeAction", actionName: "save" });
   assert.deepEqual(accionExportarSvg(), { action: "export", format: "xmlsvg" });
 });
 
@@ -132,18 +127,6 @@ test("leerEvento acepta los mensajes del editor y rechaza el ruido ajeno", () =>
   assert.equal(leerEvento({ event: "init" }), null, "solo cadenas: el protocolo es JSON");
   assert.equal(leerEvento(null), null);
   assert.equal(leerEvento(JSON.stringify("hola")), null);
-});
-
-test("destinoDeEmbed resuelve ![[diagrama.drawio]] y sus alias", () => {
-  assert.equal(destinoDeEmbed("diagrama.drawio"), "diagrama.drawio");
-  assert.equal(destinoDeEmbed("carpeta/diagrama.drawio"), "carpeta/diagrama.drawio");
-  assert.equal(destinoDeEmbed("diagrama.DRAWIO"), "diagrama.DRAWIO", "la extensión no distingue mayúsculas");
-  assert.equal(destinoDeEmbed("diagrama.drawio|Arquitectura"), "diagrama.drawio");
-  assert.equal(destinoDeEmbed("  diagrama.drawio  "), "diagrama.drawio");
-
-  assert.equal(destinoDeEmbed("otra nota"), null);
-  assert.equal(destinoDeEmbed("dibujo.excalidraw"), null);
-  assert.equal(destinoDeEmbed(""), null);
 });
 
 // ── El embed en una nota (CA5) ───────────────────────────────────────────────

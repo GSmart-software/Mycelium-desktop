@@ -62,6 +62,10 @@ pub const EVENTO_EVENTOS: &str = "panel-claude-eventos";
 pub const EVENTO_FIN: &str = "panel-claude-fin";
 /// Agregado al contrato: las `RespuestaOrden[]` que el mod manda a `/respuestas`.
 pub const EVENTO_RESPUESTAS: &str = "panel-claude-respuestas";
+/// Agregado al contrato (`DEF-226`): `{ sesion, titulo }`, el nombre de una
+/// sesión cuando cambia, a **todas** las ventanas con el panel (no solo a su
+/// receptor): la lista y las pestañas de cualquier ventana lo muestran.
+pub const EVENTO_TITULO: &str = "panel-claude-titulo";
 
 /// Prefijo del id de consola del PTY oculto de una sesión.
 pub const PREFIJO_TERMINAL: &str = "claude-";
@@ -143,6 +147,80 @@ pub fn emitir_a(app: &AppHandle, etiqueta: &str, evento: &str, mut cuerpo: Value
         m.insert("clave".into(), json!(clave));
     }
     let _ = app.emit_to(etiqueta, evento, cuerpo);
+}
+
+/// Avisa el nombre nuevo de una sesión a todas las ventanas que escuchan el
+/// panel (las que pidieron su clave), cada una con la suya. `DEF-226`.
+fn avisar_titulo(app: &AppHandle, sesion: &str, titulo: &str) {
+    let etiquetas: Vec<String> = bloquear(&app.state::<PanelState>().0.claves).keys().cloned().collect();
+    for etiqueta in etiquetas {
+        emitir_a(app, &etiqueta, EVENTO_TITULO, json!({ "sesion": sesion, "titulo": titulo }));
+    }
+}
+
+// ── El nombre de una sesión (`DEF-226`) ─────────────────────────────────────
+
+/// **La** política del nombre de una sesión: el de la sesión real de Claude
+/// Code (`de_claude`, de su transcripción con [`proyectos::titulo_de_sesion`]:
+/// lo que muestra `/resume`); si Claude Code todavía no tiene ninguno (no
+/// escribió la transcripción), el último recordado en el índice o el
+/// provisional del primer mensaje. Mycelium no guarda un nombre propio: lo usan
+/// la lista (`listar`), la conversación rehecha (`claude_registro`) y los lotes
+/// del mod (`titulo_de_lote`).
+pub fn titulo_efectivo(de_claude: Option<String>, recordado: Option<&str>) -> Option<String> {
+    de_claude.or_else(|| recordado.map(str::to_string))
+}
+
+/// Los eventos de un lote que pueden cambiar el nombre en Claude Code: el
+/// saludo (una sesión retomada), una pista del mod (`titulo`: el primer
+/// mensaje, un `/rename`), el fin de un turno (Claude Code escribe su
+/// `ai-title` después del primer mensaje) y el fin de un comando.
+const PIDEN_NOMBRE: [&str; 4] = ["hola", "titulo", "turno_fin", "comando_fin"];
+
+/// El nombre de la sesión tras un lote del mod, si cambió: quita los `titulo`
+/// del mod (son pistas, no nombres), lee el de Claude Code si el lote lo
+/// amerita, decide con [`titulo_efectivo`] y, si cambió, lo recuerda en el
+/// índice y agrega al lote el `titulo` efectivo (que así va al registro).
+fn titulo_de_lote(app: &AppHandle, dir: &Path, sesion: &str, eventos: &mut Vec<Value>) -> Option<String> {
+    let tipo = |e: &Value| e.get("tipo").and_then(Value::as_str).map(str::to_string);
+    if !eventos.iter().any(|e| tipo(e).is_some_and(|t| t == "mensaje_usuario" || PIDEN_NOMBRE.contains(&t.as_str()))) {
+        return None;
+    }
+    let estado = app.state::<PanelState>();
+    let (vault, recordado) = {
+        let mut indice = bloquear(&estado.0.indice);
+        match indice.leer(dir).sesiones.get(sesion) {
+            Some(e) => (Some(e.vault.clone()), e.titulo_auto.clone()),
+            None => (None, None),
+        }
+    };
+    // Una sesión del panel es de su vault: su transcripción está en la carpeta de proyecto.
+    let leer = || vault.as_deref().and_then(proyectos::dir_proyecto).and_then(|d| proyectos::titulo_de_sesion(&d, sesion));
+    let nuevo = nombre_del_lote(eventos, recordado.as_deref(), leer)?;
+    let _ = bloquear(&estado.0.indice).cambiar(dir, |indice| match indice.sesiones.get_mut(sesion) {
+        Some(e) => {
+            e.titulo_auto = Some(nuevo.clone());
+            true
+        }
+        None => false,
+    });
+    let ts = eventos.iter().filter_map(|e| e.get("ts").and_then(Value::as_i64)).max().unwrap_or_else(ahora_ms);
+    eventos.push(json!({ "tipo": "titulo", "titulo": nuevo, "sesion": sesion, "ts": ts }));
+    Some(nuevo)
+}
+
+/// El corazón de [`titulo_de_lote`], sin estado: quita del lote los `titulo`
+/// del mod y devuelve el nombre nuevo si cambió respecto de `recordado`.
+/// `leer_claude` (la transcripción) se llama solo si el lote trae algo de
+/// [`PIDEN_NOMBRE`].
+fn nombre_del_lote(eventos: &mut Vec<Value>, recordado: Option<&str>, leer_claude: impl FnOnce() -> Option<String>) -> Option<String> {
+    let tipo = |e: &Value| e.get("tipo").and_then(Value::as_str).unwrap_or("").to_string();
+    let pide = eventos.iter().any(|e| PIDEN_NOMBRE.contains(&tipo(e).as_str()));
+    let de_claude = if pide { leer_claude() } else { None };
+    let provisional = registro::titulo_del_lote(eventos, recordado);
+    eventos.retain(|e| tipo(e) != "titulo");
+    let nuevo = titulo_efectivo(de_claude, provisional.as_deref().or(recordado))?;
+    (recordado != Some(nuevo.as_str())).then_some(nuevo)
 }
 
 /// Agregado al contrato: la clave con que llegan a esta ventana los eventos
@@ -398,27 +476,23 @@ impl Emisor for EmisorTauri {
                 Tecla::Pulsar { pulsar, accion } => pulsar_en_terminal(&self.app, sesion, pulsar, accion),
             }
         }
+        let mut titulo_nuevo = None;
         if let Ok(dir) = dir_datos(&self.app) {
+            // El nombre lo decide Rust (`DEF-226`): el `titulo` del mod sale del
+            // lote y, si el nombre cambió, entra el efectivo. El índice está en
+            // memoria: un lote sin nombre nuevo no toca el disco.
+            titulo_nuevo = titulo_de_lote(&self.app, &dir, sesion, &mut eventos);
             // `bash_teclas` es la conversación entre el adaptador y Rust, no
             // algo que pasó en la sesión: no va al registro.
             let registrables: Vec<Value> =
                 eventos.iter().filter(|e| e.get("tipo").and_then(Value::as_str) != Some("bash_teclas")).cloned().collect();
             let _ = registro::agregar(&dir, sesion, &registrables);
-            // El índice está en memoria: un lote sin título nuevo no toca el disco.
-            let estado = self.app.state::<PanelState>();
-            let _ = bloquear(&estado.0.indice).cambiar(&dir, |indice| {
-                let Some(entrada) = indice.sesiones.get_mut(sesion) else { return false };
-                match registro::titulo_del_lote(&eventos, entrada.titulo_auto.as_deref()) {
-                    Some(t) => {
-                        entrada.titulo_auto = Some(t);
-                        true
-                    }
-                    None => false,
-                }
-            });
         }
         if let Some(r) = self.receptor(sesion) {
             emitir_a(&self.app, &r, EVENTO_EVENTOS, json!({ "sesion": sesion, "eventos": eventos }));
+        }
+        if let Some(t) = titulo_nuevo {
+            avisar_titulo(&self.app, sesion, &t);
         }
     }
 
@@ -705,6 +779,10 @@ pub async fn claude_sesion_crear(
     cmd.env("MYCELIUM_PANEL_TOKEN", &token);
     cmd.env("MYCELIUM_PANEL_SESION", &id);
     cmd.env("MYCELIUM_PANEL_VAULT", &vault);
+    // Retomada: ya tiene nombre en Claude Code, y el primer mensaje no lo pisa (`DEF-226`).
+    if retomar {
+        cmd.env("MYCELIUM_PANEL_RETOMADA", "1");
+    }
     // La carpeta de capturas, para el «siempre» de leerlas (`FUN-S-48`, `permisos.js`).
     if let Some(c) = crate::pegar::carpeta_capturas() { cmd.env("MYCELIUM_PANEL_CAPTURAS", c); }
     // Con qué acción del motor (y su atajo) se pulsan los botones de otros mods.
@@ -1052,9 +1130,54 @@ pub async fn claude_sesiones(ventana: tauri::Window, state: tauri::State<'_, Pan
     let dir = dir_datos(ventana.app_handle())?;
     let vivas: Vec<String> = bloquear(&state.0.vivas).keys().cloned().collect();
     let indice = bloquear(&state.0.indice).leer(&dir).clone();
-    tauri::async_runtime::spawn_blocking(move || listar(&dir, proyectos::dir_proyecto(&vault).as_deref(), &vault, &indice, &vivas))
-        .await
-        .map_err(|e| e.to_string())
+    let estado = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let proyecto = proyectos::dir_proyecto(&vault);
+        let migrados = migrar_renombres(proyecto.as_deref(), &vault, &indice, &vivas);
+        if !migrados.is_empty() {
+            let _ = bloquear(&estado.0.indice).cambiar(&dir, |i| {
+                for (id, titulo) in &migrados {
+                    if let Some(e) = i.sesiones.get_mut(id) {
+                        e.titulo = None;
+                        e.titulo_auto = titulo.clone().or(e.titulo_auto.take());
+                    }
+                }
+                true
+            });
+        }
+        let indice = bloquear(&estado.0.indice).leer(&dir).clone();
+        listar(&dir, proyecto.as_deref(), &vault, &indice, &vivas)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Lleva a la sesión de Claude Code los nombres que el panel guardaba aparte
+/// antes de `DEF-226` (`Entrada::titulo`): de las sesiones de este vault que no
+/// están corriendo (con la sesión viva, Claude Code reescribe el suyo; se
+/// migra en otra pasada). Devuelve las que hay que limpiar en el índice, con
+/// el nombre si llegó a la transcripción (sin transcripción, no hay sesión que
+/// renombrar y el nombre se descarta).
+fn migrar_renombres(proyecto: Option<&Path>, vault: &str, indice: &registro::Indice, vivas: &[String]) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    for (id, e) in &indice.sesiones {
+        let Some(titulo) = &e.titulo else { continue };
+        if vivas.contains(id) || !mycelium_vault::rutas::misma_ruta(&e.vault, vault) {
+            continue;
+        }
+        let transcripcion = proyecto.map(|p| p.join(format!("{id}.jsonl"))).filter(|t| t.is_file() && proyectos::es_del_vault(t, vault));
+        match (proyecto, transcripcion) {
+            (Some(p), Some(_)) => {
+                let ya = proyectos::titulo_de_sesion(p, id).as_deref() == Some(titulo.as_str());
+                // Si no se pudo escribir, queda para la próxima.
+                if ya || proyectos::renombrar_transcripcion(p, id, titulo).is_ok() {
+                    out.push((id.clone(), Some(titulo.clone())));
+                }
+            }
+            _ => out.push((id.clone(), None)),
+        }
+    }
+    out
 }
 
 /// `proyecto`: la carpeta de Claude Code del vault (`proyectos::dir_proyecto`).
@@ -1080,12 +1203,7 @@ fn listar(dir: &std::path::Path, proyecto: Option<&Path>, vault: &str, indice: &
         if mtime.is_none() && ant.is_none() && !vivas.contains(id) {
             continue;
         }
-        let titulo = e
-            .titulo
-            .clone()
-            .or_else(|| e.titulo_auto.clone())
-            .or_else(|| ant.and_then(|a| a.titulo.clone()))
-            .unwrap_or_else(|| "Nueva sesión".into());
+        let titulo = titulo_efectivo(ant.and_then(|a| a.titulo.clone()), e.titulo_auto.as_deref()).unwrap_or_else(|| "Nueva sesión".into());
         let actualizada = mtime.unwrap_or(e.creada).max(ant.map(|a| a.actualizada).unwrap_or(0));
         out.push(ResumenSesion { id: id.clone(), titulo, creada: e.creada, actualizada, viva: vivas.contains(id), origen: "panel" });
     }
@@ -1093,12 +1211,7 @@ fn listar(dir: &std::path::Path, proyecto: Option<&Path>, vault: &str, indice: &
         if out.iter().any(|s| &s.id == id) {
             continue;
         }
-        let titulo = indice
-            .sesiones
-            .get(id)
-            .and_then(|e| e.titulo.clone())
-            .or_else(|| a.titulo.clone())
-            .unwrap_or_else(|| "Sesión sin título".into());
+        let titulo = a.titulo.clone().unwrap_or_else(|| "Sesión sin título".into());
         out.push(ResumenSesion {
             id: id.clone(),
             titulo,
@@ -1144,6 +1257,16 @@ pub async fn claude_registro(ventana: tauri::Window, state: tauri::State<'_, Pan
             None => Vec::new(),
         };
         eventos.extend(registro::leer(&dir, &sesion)?);
+        // Al final, el nombre de la sesión real (`DEF-226`): la vista rehecha
+        // (al volver de la ventana propia, al reabrir) queda con él aunque el
+        // registro no lo traiga o traiga uno viejo.
+        let de_claude = transcripcion.as_deref().and_then(|t| t.parent()).and_then(|p| proyectos::titulo_de_sesion(p, &sesion));
+        if let Some(titulo) = titulo_efectivo(de_claude, entrada.as_ref().and_then(|e| e.titulo_auto.as_deref())) {
+            // Con la fecha del último evento: el nombre no mueve la sesión en la lista.
+            let ts = eventos.iter().filter_map(|e| e.get("ts").and_then(Value::as_i64)).max();
+            let ts = ts.unwrap_or_else(|| entrada.as_ref().map(|e| e.creada).unwrap_or(0));
+            eventos.push(json!({ "tipo": "titulo", "titulo": titulo, "sesion": sesion, "ts": ts }));
+        }
         Ok(eventos)
     })
     .await
@@ -1173,8 +1296,18 @@ pub fn claude_terminal_cruda(ventana: tauri::Window, state: tauri::State<'_, Pan
     Ok(format!("{PREFIJO_TERMINAL}{sesion}"))
 }
 
-/// Renombra la sesión en el índice del panel (vacío: vuelve al título
-/// automático). Solo una sesión del vault de esta ventana.
+/// Renombra **la sesión de Claude Code** (`DEF-226`): el nombre es el que se
+/// ve en `/resume` y en la terminal, y Mycelium no guarda uno propio.
+///
+/// - Viva: por el mismo camino que `/rename` (orden `renombrar` del
+///   adaptador, que lo corre con `$.command.run`); con la sesión corriendo es
+///   el único que vale, porque Claude Code vuelve a escribir el título que
+///   tiene en memoria. El nombre nuevo vuelve en el lote del adaptador
+///   (`titulo_de_lote`) y desde ahí a todas las ventanas.
+/// - Parada: escribiendo en su transcripción lo mismo que Claude Code
+///   ([`proyectos::renombrar_transcripcion`]), y avisando a todas las ventanas.
+///
+/// Solo una sesión del vault de esta ventana. Un nombre vacío no vale.
 #[tauri::command]
 pub fn claude_renombrar(ventana: tauri::Window, state: tauri::State<'_, PanelState>, sesion: String, titulo: String) -> Result<(), String> {
     if !es_uuid(&sesion) {
@@ -1183,20 +1316,34 @@ pub fn claude_renombrar(ventana: tauri::Window, state: tauri::State<'_, PanelSta
     let vault = crate::ventanas::vault_de_ventana(&ventana).ok_or("Esta ventana no tiene ningún vault abierto.")?;
     let dir = dir_datos(ventana.app_handle())?;
     let titulo = titulo.split_whitespace().collect::<Vec<_>>().join(" ");
-    let titulo: Option<String> = (!titulo.is_empty()).then(|| titulo.chars().take(200).collect());
-    let mut indice = bloquear(&state.0.indice);
-    let de = indice.leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
+    if titulo.is_empty() {
+        return Err("El nombre de la sesión no puede quedar vacío.".into());
+    }
+    let titulo: String = titulo.chars().take(200).collect();
+    let de = bloquear(&state.0.indice).leer(&dir).sesiones.get(&sesion).map(|e| e.vault.clone());
     if de.is_some_and(|v| !mycelium_vault::rutas::misma_ruta(&v, &vault)) {
         return Err("Esa sesión es de otro vault.".into());
     }
-    indice.cambiar(&dir, |indice| {
-        let e = indice
-            .sesiones
-            .entry(sesion)
-            .or_insert_with(|| registro::Entrada { vault, creada: ahora_ms(), ..Default::default() });
-        e.titulo = titulo;
-        true
-    })
+    if bloquear(&state.0.vivas).contains_key(&sesion) {
+        con_permiso(&state, ventana.label(), &sesion, |_| Ok(()))?;
+        let canal = canal_de(&state).ok_or("La sesión no está conectada a Mycelium.")?;
+        let id = format!("renombrar-{}", ahora_ms());
+        return canal.encolar(&sesion, json!({ "orden": "renombrar", "id": id, "titulo": titulo }));
+    }
+    let proyecto = transcripcion_del_vault(&vault, &sesion)
+        .and_then(|t| t.parent().map(Path::to_path_buf))
+        .ok_or("Claude Code todavía no guardó esta sesión: no hay nada que renombrar.")?;
+    proyectos::renombrar_transcripcion(&proyecto, &sesion, &titulo)?;
+    let _ = bloquear(&state.0.indice).cambiar(&dir, |indice| match indice.sesiones.get_mut(&sesion) {
+        Some(e) => {
+            e.titulo = None;
+            e.titulo_auto = Some(titulo.clone());
+            true
+        }
+        None => false,
+    });
+    avisar_titulo(ventana.app_handle(), &sesion, &titulo);
+    Ok(())
 }
 
 // ── La terminal cruda, para `terminal.rs` ───────────────────────────────────
@@ -1577,6 +1724,81 @@ mod tests {
         // Y al terminar, sigue en la lista.
         let terminada = listar(&dir, Some(&proyecto), "Z:/V", &indice, &[]);
         assert_eq!(terminada.len(), 2);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// `DEF-226`: el nombre de un lote del mod.
+    #[test]
+    fn el_nombre_de_un_lote_es_el_de_claude_code() {
+        let tipos = |l: &[Value]| l.iter().map(|e| e["tipo"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        let nunca = || -> Option<String> { panic!("no hacía falta leer la transcripción") };
+        // Sesión nueva: el primer mensaje es el nombre provisional, sin leer nada.
+        let mut l = vec![json!({"tipo":"mensaje_usuario","texto":"Revisa la bandeja"})];
+        assert_eq!(nombre_del_lote(&mut l, None, nunca).as_deref(), Some("Revisa la bandeja"));
+        // La pista del mod con el primer mensaje: sin nombre en Claude Code, provisional.
+        let mut l = vec![json!({"tipo":"mensaje_usuario","texto":"m"}), json!({"tipo":"titulo","titulo":"Revisa"})];
+        assert_eq!(nombre_del_lote(&mut l, None, || None).as_deref(), Some("Revisa"));
+        assert_eq!(tipos(&l), ["mensaje_usuario"], "el `titulo` del mod sale del lote");
+        // Al terminar el turno, Claude Code ya puso su `ai-title`: manda.
+        let mut l = vec![json!({"tipo":"turno_fin"})];
+        assert_eq!(nombre_del_lote(&mut l, Some("Revisa"), || Some("Revisar la bandeja".into())).as_deref(), Some("Revisar la bandeja"));
+        // Retomada y renombrada: el `titulo` del mod con el primer mensaje no la pisa.
+        let mut l = vec![json!({"tipo":"hola"}), json!({"tipo":"mensaje_usuario","texto":"sigue"}), json!({"tipo":"titulo","titulo":"sigue"})];
+        assert_eq!(nombre_del_lote(&mut l, Some("Mi nombre"), || Some("Mi nombre".into())), None);
+        assert_eq!(tipos(&l), ["hola", "mensaje_usuario"]);
+        // Aunque el índice no la recuerde (una retomada de antes), gana Claude Code.
+        let mut l = vec![json!({"tipo":"hola"}), json!({"tipo":"titulo","titulo":"sigue"})];
+        assert_eq!(nombre_del_lote(&mut l, None, || Some("Mi nombre".into())).as_deref(), Some("Mi nombre"));
+        // Un `/rename` en la terminal: la pista vacía del mod hace leer el nombre nuevo.
+        let mut l = vec![json!({"tipo":"titulo","titulo":""})];
+        assert_eq!(nombre_del_lote(&mut l, Some("Viejo"), || Some("Nuevo".into())).as_deref(), Some("Nuevo"));
+        assert!(l.is_empty());
+        // Lo que no cambia nada no lee la transcripción.
+        let mut l = vec![json!({"tipo":"texto","delta":"x"}), json!({"tipo":"mensaje_usuario","texto":"otro"})];
+        assert_eq!(nombre_del_lote(&mut l, Some("Viejo"), nunca), None);
+        assert_eq!(titulo_efectivo(None, None), None);
+        assert_eq!(titulo_efectivo(Some("C".into()), Some("R")).as_deref(), Some("C"));
+    }
+
+    /// `DEF-226`: la lista muestra el nombre de Claude Code, no uno del panel,
+    /// y los renombres que el panel guardaba aparte se llevan a la sesión real.
+    #[test]
+    fn la_lista_muestra_el_nombre_de_claude_code_y_migra_los_renombres_viejos() {
+        let base = std::env::temp_dir().join(format!("mic-panel-nombre-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, proyecto) = (base.join("datos"), base.join("proyecto"));
+        std::fs::create_dir_all(&proyecto).unwrap();
+        let x = "66666666-6666-4666-8666-666666666666";
+        let viva = "77777777-7777-4777-8777-777777777777";
+        let sin = "88888888-8888-4888-8888-888888888888";
+        for id in [x, viva] {
+            std::fs::write(
+                proyecto.join(format!("{id}.jsonl")),
+                "{\"type\":\"user\",\"cwd\":\"Z:\\\\V\",\"message\":{\"role\":\"user\",\"content\":\"hola\"}}\n{\"type\":\"ai-title\",\"aiTitle\":\"De la IA\"}\n",
+            )
+            .unwrap();
+        }
+        let mut indice = registro::Indice::default();
+        for id in [x, viva, sin] {
+            registro::agregar(&dir, id, &[json!({"tipo":"hola"})]).unwrap();
+            let e = registro::Entrada { vault: "Z:/V".into(), titulo: Some("Del panel".into()), titulo_auto: Some("Recordado".into()), panel: true, creada: 1, ..Default::default() };
+            indice.sesiones.insert(id.into(), e);
+        }
+        // Sin migrar, el renombre guardado aparte ya no se muestra.
+        let l = listar(&dir, Some(&proyecto), "Z:/V", &indice, &[viva.to_string()]);
+        let titulo = |l: &[ResumenSesion], id: &str| l.iter().find(|s| s.id == id).unwrap().titulo.clone();
+        assert_eq!(titulo(&l, x), "De la IA");
+        assert_eq!(titulo(&l, sin), "Recordado", "sin transcripción, el último recordado");
+        // La migración: la parada se renombra en Claude Code; la viva espera; sin transcripción, se descarta.
+        let mut m = migrar_renombres(Some(&proyecto), "Z:/V", &indice, &[viva.to_string()]);
+        m.sort();
+        assert_eq!(m, vec![(x.to_string(), Some("Del panel".to_string())), (sin.to_string(), None)]);
+        assert_eq!(proyectos::titulo_de_sesion(&proyecto, x).as_deref(), Some("Del panel"));
+        assert_eq!(proyectos::titulo_de_sesion(&proyecto, viva).as_deref(), Some("De la IA"));
+        // Otra pasada no la vuelve a escribir.
+        let largo = std::fs::metadata(proyecto.join(format!("{x}.jsonl"))).unwrap().len();
+        migrar_renombres(Some(&proyecto), "Z:/V", &indice, &[viva.to_string()]);
+        assert_eq!(std::fs::metadata(proyecto.join(format!("{x}.jsonl"))).unwrap().len(), largo);
         let _ = std::fs::remove_dir_all(base);
     }
 

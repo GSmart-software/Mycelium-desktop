@@ -4,9 +4,9 @@
 //! - `<uuid>.jsonl`: el **registro** de la sesión, un `EventoSesion` por línea,
 //!   tal como llegó del mod. Con él la pestaña se redibuja al reabrirla o al
 //!   reiniciar la app (`claude_registro`).
-//! - `indice.json`: por sesión, su vault, cuándo se creó y su título (el que le
-//!   puso el usuario al renombrarla y el que llegó del mod o del primer
-//!   mensaje). Es lo que `claude_sesiones` mezcla con las de Claude Code.
+//! - `indice.json`: por sesión, su vault, cuándo se creó y el último nombre
+//!   conocido (un recuerdo: el nombre es el de la sesión de Claude Code,
+//!   `DEF-226`). Es lo que `claude_sesiones` mezcla con las de Claude Code.
 //!
 //! No hay vencimiento: lo guardado queda hasta que el usuario **borra la
 //! sesión** (`claude_borrar_sesion`, «Borrar sesión» en el panel), que se
@@ -25,10 +25,15 @@ use tauri::Manager;
 #[serde(rename_all = "camelCase")]
 pub struct Entrada {
     pub vault: String,
-    /// Puesto por el usuario (`claude_renombrar`): manda sobre los demás.
+    /// **Solo para migrar** (`DEF-226`): el nombre que el panel guardaba aparte
+    /// al renombrar, antes de que renombrar renombrara la sesión de Claude Code.
+    /// Se lleva a la sesión real (`claude_sesiones`) y se borra; ya no se escribe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub titulo: Option<String>,
-    /// El del evento `titulo` del mod, o el primer mensaje del usuario.
+    /// El último nombre conocido de la sesión: el de Claude Code (de su
+    /// transcripción) o, mientras Claude Code no tiene ninguno, el primer
+    /// mensaje. Es un recuerdo, no un nombre propio: la transcripción manda
+    /// (ver `titulo_efectivo` en `mod.rs`). El nombre del campo es el de antes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub titulo_auto: Option<String>,
     /// Si la sesión se lanzó desde el panel (tiene registro). Una sesión de
@@ -151,27 +156,34 @@ pub fn leer(dir: &Path, sesion: &str) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// Lo que los eventos de un lote cambian del título automático: el último
-/// evento `titulo`, o si la entrada no tiene título, el primer mensaje del
-/// usuario (recortado). `None` si el lote no cambia nada.
+/// El título provisional que trae un lote para una sesión que **todavía no
+/// tiene ninguno** (`actual` es `None`): el del evento `titulo` del mod, o si
+/// no el primer mensaje de la persona, recortado. Con un título ya conocido no
+/// cambia nada: el nombre de verdad es el de Claude Code y lo lee
+/// `titulo_efectivo` (`DEF-226`; antes el `titulo` del mod con el primer
+/// mensaje pisaba el renombre de una sesión retomada).
+///
+/// No toma como título el aviso del motor de que terminó una tarea en segundo
+/// plano (`<task-notification>…`, `DEF-223`), que registros viejos guardaron
+/// como mensaje del usuario, ni nada que empiece con una etiqueta.
 pub fn titulo_del_lote(eventos: &[Value], actual: Option<&str>) -> Option<String> {
-    let del_mod = eventos
-        .iter()
-        .rev()
-        .filter(|e| e.get("tipo").and_then(Value::as_str) == Some("titulo"))
-        .find_map(|e| e.get("titulo").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()));
-    if let Some(t) = del_mod {
-        return (Some(t) != actual).then(|| t.chars().take(200).collect());
-    }
     if actual.is_some() {
         return None;
     }
+    let tipo = |e: &Value, t: &str| e.get("tipo").and_then(Value::as_str) == Some(t);
+    let limpio = |t: &str| Some(t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty() && !t.starts_with('<'));
+    let del_mod = eventos
+        .iter()
+        .rev()
+        .filter(|e| tipo(e, "titulo"))
+        .find_map(|e| e.get("titulo").and_then(Value::as_str).and_then(limpio));
+    if let Some(t) = del_mod {
+        return Some(t.chars().take(200).collect());
+    }
     eventos
         .iter()
-        .filter(|e| e.get("tipo").and_then(Value::as_str) == Some("mensaje_usuario") && e.get("agente").is_none())
-        .find_map(|e| e.get("texto").and_then(Value::as_str))
-        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|t| !t.is_empty())
+        .filter(|e| tipo(e, "mensaje_usuario") && e.get("agente").is_none())
+        .find_map(|e| e.get("texto").and_then(Value::as_str).and_then(limpio))
         .map(|t| if t.chars().count() > 80 { format!("{}…", t.chars().take(79).collect::<String>().trim_end()) } else { t })
 }
 
@@ -320,10 +332,17 @@ mod tests {
     fn titulo_automatico() {
         let msg = |t: &str| json!({"tipo":"mensaje_usuario","texto":t});
         assert_eq!(titulo_del_lote(&[msg("  Revisa  la\nbandeja ")], None).as_deref(), Some("Revisa la bandeja"));
-        // Con título ya puesto, un mensaje no lo cambia; un evento `titulo`, sí.
+        // Con título ya conocido, nada lo cambia: ni un mensaje ni el `titulo`
+        // del mod con el primer mensaje de una sesión retomada (`DEF-226`).
         assert_eq!(titulo_del_lote(&[msg("otro")], Some("x")), None);
-        assert_eq!(titulo_del_lote(&[json!({"tipo":"titulo","titulo":"Nuevo"})], Some("x")).as_deref(), Some("Nuevo"));
-        assert_eq!(titulo_del_lote(&[json!({"tipo":"titulo","titulo":"x"})], Some("x")), None);
+        assert_eq!(titulo_del_lote(&[json!({"tipo":"titulo","titulo":"Nuevo"})], Some("Renombrada")), None);
+        // Sin título, el del mod gana al mensaje; uno vacío (una pista) no cuenta.
+        assert_eq!(titulo_del_lote(&[msg("m"), json!({"tipo":"titulo","titulo":"Del mod"})], None).as_deref(), Some("Del mod"));
+        assert_eq!(titulo_del_lote(&[json!({"tipo":"titulo","titulo":""}), msg("m")], None).as_deref(), Some("m"));
+        // El aviso de una tarea en segundo plano de un registro viejo no titula (`DEF-223`).
+        let aviso = msg("<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>");
+        assert_eq!(titulo_del_lote(&[aviso.clone()], None), None);
+        assert_eq!(titulo_del_lote(&[aviso, msg("Lo que escribí")], None).as_deref(), Some("Lo que escribí"));
         // El encargo de un subagente no titula la sesión.
         assert_eq!(titulo_del_lote(&[json!({"tipo":"mensaje_usuario","texto":"enc","agente":"a"})], None), None);
         let largo = "a".repeat(100);

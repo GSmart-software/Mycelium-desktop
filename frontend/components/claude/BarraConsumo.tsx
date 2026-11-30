@@ -2,15 +2,17 @@
 /**
  * La barra de consumo de la pestaña de Claude (`FUN-XL-06`, spec § 6): contexto,
  * límite de 5 horas, semana, tokens y dólares, al pie, con cifras tabulares.
+ * Va debajo de la conversación (y del tablero), a la derecha del panel de
+ * sesiones, que llega hasta abajo (`DEF-227`).
  *
- * - La hora de reinicio va en hora local y en palabras, con cuánto falta
- *   («se reinicia a las 19:40 · en 49 min», «el mar 22:00 · en 3 d 4 h»); por
- *   debajo de 900px, abreviado («↻ 19:40 · 49 min»). El texto completo queda
+ * - La hora de reinicio va en hora local, con cuánto falta, corto
+ *   («reinicio 19:40 · 49m», «reinicio mar 22:00 · 3d 4h»); con la barra
+ *   angosta, abreviado («↻ 19:40 · 49m»). El texto completo queda
  *   siempre en el `title` y en el nombre accesible. Lo que falta se renueva
  *   con un tic de un minuto, solo mientras la barra está a la vista
  *   (`useMinuto` + un `IntersectionObserver`).
- * - ≥ 80 %: ámbar y «queda poco» (en el contexto, «se compactará pronto»).
- *   ≥ 100 %: rojo y «alcanzado · vuelve a las 17:00».
+ * - ≥ 80 %: ámbar (en el contexto, «se compactará pronto»). ≥ 100 %: rojo.
+ *   El texto del reinicio no cambia: el porcentaje y el color ya lo dicen.
  * - Sin lectura todavía (el servicio no respondió nada aún): barras punteadas
  *   y «—». Nunca un 0 % inventado.
  * - Lo que el adaptador no da (el costo con suscripción) no aparece.
@@ -19,9 +21,10 @@
  * El contexto es de la sesión; 5 h y semana son de la cuenta y dicen lo mismo
  * en todas las pestañas.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import type { Consumo, LimiteUso } from "@/lib/ia/sesion/protocolo";
-import { dolares, nivelDe, reinicioDeLimite, tokensEnPalabras } from "@/lib/claude/estado";
+import { dolares, nivelDe, reinicioDeLimite } from "@/lib/claude/estado";
+import { miles } from "@/lib/ia/sesion/formato";
 import styles from "./BarraConsumo.module.css";
 import { useMinuto } from "./useMinuto";
 
@@ -29,9 +32,9 @@ type Medida = {
   clave: string;
   nombre: string;
   pct: number | undefined;
-  /** Texto largo: «se reinicia a las 17:00 · en 49 min». */
+  /** Texto largo: «reinicio 17:00 · 49m». */
   largo: string;
-  /** Texto corto para el ancho mediano: «↻ 17:00 · 49 min». */
+  /** Texto corto para el ancho mediano: «↻ 17:00 · 49m». */
   corto: string;
 };
 
@@ -55,7 +58,8 @@ function useALaVista(ref: RefObject<HTMLElement | null>): boolean {
   return visible;
 }
 
-export function BarraConsumo({ consumo }: { consumo: Consumo }) {
+/** Con `memo`: se vuelve a dibujar con una lectura nueva o con el tic del minuto, no con cada evento de la sesión. */
+export const BarraConsumo = memo(function BarraConsumo({ consumo }: { consumo: Consumo }) {
   const raiz = useRef<HTMLElement>(null);
   const aLaVista = useALaVista(raiz);
   // El tic solo obliga a volver a dibujar cada minuto; la hora se toma al
@@ -119,9 +123,9 @@ export function BarraConsumo({ consumo }: { consumo: Consumo }) {
             <span
               className={`${styles.med} ${styles.tok}`}
               tabIndex={0}
-              aria-label={`${tokensEnPalabras(tokens)} tokens`}
+              aria-label={`${miles(tokens)} tokens`}
             >
-              {tokensEnPalabras(tokens)} tokens
+              {miles(tokens)} tokens
             </span>
           )}
           {tokens !== undefined && costo !== undefined && <span className={`${styles.sepv} ${styles.tok}`} aria-hidden />}
@@ -129,7 +133,7 @@ export function BarraConsumo({ consumo }: { consumo: Consumo }) {
             <span
               className={`${styles.med} ${styles.costo}`}
               tabIndex={0}
-              title={`${tokens !== undefined ? `${tokensEnPalabras(tokens)} tokens · ` : ""}costo estimado ${dolares(costo)}`}
+              title={`${tokens !== undefined ? `${miles(tokens)} tokens · ` : ""}costo estimado ${dolares(costo)}`}
               aria-label={`Costo estimado ${dolares(costo)}`}
             >
               <b>{dolares(costo)}</b>
@@ -139,4 +143,4 @@ export function BarraConsumo({ consumo }: { consumo: Consumo }) {
       )}
     </footer>
   );
-}
+});

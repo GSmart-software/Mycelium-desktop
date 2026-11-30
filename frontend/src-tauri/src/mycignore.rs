@@ -18,7 +18,8 @@
 //! - `!patrón` — NEGACIÓN: vuelve a incluir lo que una regla anterior ignoró.
 //!   `\!` al principio es un `!` literal (un nombre que empieza con `!`).
 //! - `.mycelium/` (índice interno + papelera) se ignora SIEMPRE, esté o no, y
-//!   ninguna negación lo vuelve a incluir.
+//!   ninguna negación lo vuelve a incluir. Lo mismo `.claude/worktrees/`, en
+//!   cualquier nivel (ver `es_worktree_de_ia`).
 //!
 //! Evaluación (la de git):
 //! 1. Las reglas se leen en orden y **la última que coincide gana**: una `!`
@@ -61,7 +62,7 @@ const CABECERA_PLANTILLA: &str = "\
 # !patrón = vuelve a incluir (gana la última regla que coincide); p. ej.
 #   !.claude/ debajo de .*/ muestra .claude/. Lo que está dentro de una
 #   carpeta ignorada no vuelve si no re-incluyes la carpeta.
-# .mycelium/ (índice interno) se ignora siempre.
+# .mycelium/ (índice interno) y .claude/worktrees/ se ignoran siempre.
 # Esto es el comportamiento por defecto: borra la línea que no te sirva
 # (p. ej. si tienes notas en una carpeta llamada dist).
 ";
@@ -256,8 +257,27 @@ fn excluida(segs: &[&str], es_dir: bool, patrones: &[Patron]) -> bool {
         .is_some_and(|p| !p.negado)
 }
 
-/// ¿La ruta relativa POSIX está ignorada? `.mycelium` lo está SIEMPRE, antes
-/// de mirar ningún patrón: ninguna negación lo re-incluye.
+/// ¿La ruta está en un `.claude/worktrees/`, a cualquier profundidad?
+///
+/// Ahí Claude Code crea un `git worktree` por subagente: una copia entera del
+/// repo, miles de archivos que aparecen y desaparecen de golpe, y que no son
+/// notas del vault sino código duplicado. El default (`.*/`) ya los esconde,
+/// pero un `.mycignore` propio reemplaza el default entero, y el que re-incluye
+/// `.claude/` (`!.claude/`, la receta para ver las instrucciones de la IA) los
+/// metía en el índice y en el watcher: en el vault «Games» eran el 93 % del
+/// índice (auditoría de eficiencia del 2026-11-28). Por eso es una regla fija,
+/// como `.mycelium/`, que ninguna negación deshace.
+///
+/// En cualquier nivel y no solo en la raíz porque el vault puede contener el
+/// repo donde corre Claude Code (`proyecto/.claude/worktrees/`). El par de
+/// nombres es lo bastante específico para no esconder notas de nadie.
+fn es_worktree_de_ia(segs: &[&str]) -> bool {
+    segs.windows(2).any(|par| par[0] == ".claude" && par[1] == "worktrees")
+}
+
+/// ¿La ruta relativa POSIX está ignorada? `.mycelium` y los worktrees de la IA
+/// lo están SIEMPRE, antes de mirar ningún patrón: ninguna negación los
+/// re-incluye.
 ///
 /// Como en git, primero se mira cada carpeta que contiene a la ruta, de la raíz
 /// hacia abajo: si alguna está ignorada, la ruta también, diga lo que diga una
@@ -269,7 +289,7 @@ pub fn ignorada(rel: &str, es_dir: bool, patrones: &[Patron]) -> bool {
     if segs.is_empty() {
         return false;
     }
-    if segs[0] == ".mycelium" {
+    if segs[0] == ".mycelium" || es_worktree_de_ia(&segs) {
         return true;
     }
     if patrones.is_empty() {
@@ -463,6 +483,27 @@ mod tests {
         let p = parsear("\\!borrador/\n");
         assert!(ignorada("!borrador/x.md", false, &p));
         assert!(!ignorada("borrador/x.md", false, &p));
+    }
+
+    /// `.claude/worktrees/` se ignora siempre, en cualquier nivel, aunque el
+    /// `.mycignore` re-incluya `.claude/` o no ignore las carpetas ocultas.
+    #[test]
+    fn worktrees_de_la_ia_siempre_ignorados() {
+        for texto in ["", ".*/\n!.claude/\n", "!.claude/\n!.claude/**\n!*\n!**/\n", "node_modules/\n"] {
+            let p = parsear(texto);
+            assert!(ignorada(".claude/worktrees", true, &p), "{texto:?}");
+            assert!(ignorada(".claude/worktrees/agente-1/docs/nota.md", false, &p), "{texto:?}");
+            assert!(ignorada("proyecto/.claude/worktrees/x/README.md", false, &p), "{texto:?}");
+        }
+        // Lo demás de `.claude/` sigue las reglas del usuario.
+        let p = parsear(".*/\n!.claude/\n");
+        assert!(!ignorada(".claude", true, &p));
+        assert!(!ignorada(".claude/CLAUDE.md", false, &p));
+        assert!(!ignorada(".claude/agents/auditor.md", false, &p));
+        // Una carpeta `worktrees` que no está dentro de `.claude` no se toca.
+        let p = parsear("");
+        assert!(!ignorada("worktrees/nota.md", false, &p));
+        assert!(!ignorada("claude/worktrees/nota.md", false, &p));
     }
 
     /// `.mycelium/` no se re-incluye con ninguna negación.

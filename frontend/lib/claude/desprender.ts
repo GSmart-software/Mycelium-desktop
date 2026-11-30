@@ -20,7 +20,7 @@ import { esBorrador } from "@/lib/claude/pestana";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
-import { tituloDeSesion, type Origen } from "./acciones";
+import { marcarSiTermino, tituloDeSesion, type Origen } from "./acciones";
 
 /** Lo que Rust le manda a la ventana de origen al cerrarse la desprendida. */
 export const EVENTO_DESPRENDIDA_CERRADA = "panel-claude-desprendida-cerrada";
@@ -69,6 +69,11 @@ async function recuperar(sesion: IdSesion) {
   } catch {
     // Sin registro, queda la vista que había.
   }
+  // El nombre ya viene al final del registro: Rust agrega el de la sesión de
+  // Claude Code (`DEF-226`; antes la vista rehecha quedaba como «Nueva sesión»,
+  // `DEF-225`). La lista se vuelve a pedir: la de esta ventana no vio lo que
+  // pasó en la otra (si la sesión terminó).
+  await marcarSiTermino(sesion, true);
 }
 
 let escuchando = false;

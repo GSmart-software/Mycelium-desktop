@@ -58,7 +58,7 @@
   --mic-claude-luz: 10%;
   --mic-claude-red: 0.11;
 }
-:global(:root[data-atmosfera="aurora"]) .cc {
+:global(:root[data-atmosfera='aurora']) .cc {
   --mic-claude-luz: 16%;
   --mic-claude-red: 0.13;
 }
@@ -96,13 +96,30 @@
 }
 
 /* ── Los tres paneles ── */
+/* Dos filas: arriba la conversación y el tablero; abajo, la barra de consumo
+   (`.pie`). El panel de sesiones (el primer hijo) ocupa las dos y llega hasta
+   el borde de abajo; la barra queda a su derecha, del ancho que quede
+   (`DEF-227`). */
 .cuerpo {
   position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr) var(--ancho-der, 280px);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.cuerpo > :first-child {
+  grid-row: 1 / -1;
+}
+.pie {
+  grid-row: 2;
+  grid-column: 2 / -1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  /* La barra se compacta según su propio ancho, que depende del panel de
+     sesiones y del tablero, no según el de la pestaña. */
+  container: consumo / inline-size;
 }
 .cuerpo[data-tablero="plegado"] {
   grid-template-columns: 224px minmax(0, 1fr) 44px;
@@ -386,17 +403,10 @@
 :global(:root:not([data-dark="true"])) .prim {
   color: #fff !important;
 }
-:global(:root[data-atmosfera="aurora"][data-dark="true"]) .prim {
-  background: linear-gradient(120deg, var(--mic-glow), var(--mic-accent)) !important;
-  color: var(--mic-raw-base) !important;
-}
-:global(:root[data-atmosfera="aurora"]:not([data-dark="true"])) .prim {
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--mic-raw-glow) 55%, var(--mic-raw-base-deep)),
-    color-mix(in srgb, var(--mic-raw-accent) 70%, var(--mic-raw-base-deep))
-  ) !important;
-  color: #fff !important;
+/* Aurora: el degradado del tema y su texto, por modo, salen de styles/aurora.css. */
+:global(:root[data-atmosfera='aurora']) .prim {
+  background: var(--aurora-degradado) !important;
+  color: var(--aurora-sobre-degradado) !important;
 }
 .chico {
   height: 24px;

@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import { MODELOS_CONOCIDOS, esModeloActual } from "@/lib/ia/sesion/modelosConocidos";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { usePanelClaude, useVistaPor } from "@/stores/panelClaudeStore";
+import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import s from "./Conversacion.module.css";
 
 export type PropsSelectorModelo = {
@@ -19,8 +20,11 @@ export type PropsSelectorModelo = {
   compacto?: boolean;
 };
 
+/** Lo que el selector lee de la vista: se vuelve a dibujar solo cuando cambia (`DEF-221`). */
+const CAMPOS: readonly (keyof VistaSesion)[] = ["capacidades", "estado", "modelos", "modelo"];
+
 export default function SelectorModelo({ sesion, compacto }: PropsSelectorModelo) {
-  const vista = usePanelClaude((x) => x.sesiones[sesion]);
+  const vista = useVistaPor(sesion, CAMPOS);
   const [abierto, setAbierto] = useState(false);
   const raiz = useRef<HTMLSpanElement>(null);
   useCerrarFuera(raiz, abierto, () => setAbierto(false));

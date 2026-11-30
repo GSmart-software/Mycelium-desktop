@@ -215,18 +215,17 @@ export function accionCargar(xml: string): AccionDrawio {
   return { action: "load", xml, autosave: 1 };
 }
 
-/**
- * Le pide al editor que guarde.
+/*
+ * Guardar no es una acción del host: el editor avisa solo, con `event: "save"`
+ * (lo escucha `lib/drawioInstancias.ts`).
  *
  * > [!note] No existe `action: 'save'`
  * > El guardado es una **acción del editor** (el botón, o Ctrl+S), no una acción
- * > del protocolo: se dispara con `invokeAction`. Está en
+ * > del protocolo: si el host quisiera dispararlo, sería con
+ * > `{ action: "invokeAction", actionName: "save" }`. Está en
  * > `js/diagramly/Menus.js`, donde el modo embebido reemplaza `actions.get('save')`
  * > por el que hace `postMessage`. Se descubrió probándolo (`smoke-drawio.mjs`).
  */
-export function accionGuardar(): AccionDrawio {
-  return { action: "invokeAction", actionName: "save" };
-}
 
 /** Le pide al editor un SVG del diagrama, para la vista previa de los embeds. */
 export function accionExportarSvg(): AccionDrawio {
@@ -431,18 +430,6 @@ export class CacheLru {
  */
 export function embedDrawioRe(): RegExp {
   return /!\[\[([^[\]]+\.drawio)\]\]/gi;
-}
-
-/**
- * Nombre de archivo al que apunta un embed `![[diagrama.drawio]]`.
- *
- * El destino puede venir con la extensión o sin ella, y con alias
- * (`[[diagrama.drawio|Arquitectura]]`). Devuelve `null` si no es un `.drawio`.
- */
-export function destinoDeEmbed(destino: string): string | null {
-  const sinAlias = destino.split("|")[0].trim();
-  if (sinAlias.length === 0) return null;
-  return /\.drawio$/i.test(sinAlias) ? sinAlias : null;
 }
 
 /**

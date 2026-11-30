@@ -638,7 +638,6 @@ function VisorImagen({ ruta, vault }: { ruta: string; vault: string | null }) {
     return () => panel.removeEventListener("wheel", onWheel);
     // `cambiarZoom` solo toca refs y `setZoom`; el panel existe recién con la
     // URL lista y la imagen sana, así que la escucha se reinstala con ellas.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, roto]);
 
   const escalon = (delta: 1 | -1) => {

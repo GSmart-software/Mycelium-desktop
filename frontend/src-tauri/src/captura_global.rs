@@ -19,10 +19,11 @@
 //!   tareas, centrada en el monitor del puntero. **No** restaura ni trae al
 //!   frente ninguna ventana de Mycelium.
 //!
-//! La ventana flotante se crea **una vez** —unos segundos después de arrancar,
-//! para que la primera pulsación ya la encuentre cargada— y después solo se
-//! muestra y se oculta. Se oculta al anotar (Enter), con Esc y al perder el
-//! foco. Al ocultarse con Enter o Esc el foco vuelve al programa que lo tenía
+//! La ventana flotante se crea unos segundos después de arrancar, para que la
+//! primera pulsación ya la encuentre cargada, y después se muestra y se oculta.
+//! Oculta más de `OCULTA_MAX` se **destruye** (son ~30 MB privados que nadie
+//! usa) y la próxima pulsación la vuelve a crear (`asegurar_ventana`). Se
+//! oculta al anotar (Enter), con Esc y al perder el foco. Al ocultarse con Enter o Esc el foco vuelve al programa que lo tenía
 //! antes (`SetForegroundWindow` sobre la ventana que estaba al frente al
 //! pulsar el atajo; si ya no existe, Windows elige solo).
 //!
@@ -83,6 +84,16 @@ const TOPE_TEXTO: usize = 8 * 1024;
 /// competir con la carga de la ventana principal.
 const PRECARGA: Duration = Duration::from_secs(3);
 
+/// Cuánto vive la flotante oculta antes de destruirse (auditoría de eficiencia
+/// del 2026-11-30). Antes vivía toda la sesión: ~30 MB privados de un WebView
+/// que la mayoría de las veces nadie vuelve a abrir. Tres minutos cubren la
+/// ráfaga de capturas seguidas sin recrearla; pasado eso, la pulsación
+/// siguiente la crea de nuevo, igual que si se pulsara en los primeros
+/// segundos tras arrancar. La página pide sus destinos al montarse
+/// (`captura_flotante_destinos`), así que una flotante recién creada no
+/// depende del evento de `mostrar`.
+const OCULTA_MAX: Duration = Duration::from_secs(180);
+
 /// Evento a una ventana de vault enfocada: abrir o cerrar su cajita.
 const EVENTO_ALTERNAR: &str = "captura-rapida-alternar";
 /// Evento a la ventana del vault destino: anotar este texto en su Bandeja.
@@ -120,6 +131,9 @@ pub struct CapturaState {
     previa: Mutex<Option<isize>>,
     pendientes: Mutex<HashMap<String, Pendiente>>,
     contador: AtomicU64,
+    /// Cambia cada vez que la flotante se muestra o se oculta: la liberación
+    /// agendada al ocultarla solo corre si nadie la tocó desde entonces.
+    turno_visibilidad: AtomicU64,
 }
 
 fn bloquear<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -182,7 +196,10 @@ pub fn registrar(app: &AppHandle) {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(PRECARGA).await;
-                let _ = asegurar_ventana(&app);
+                if asegurar_ventana(&app).is_ok() {
+                    // Si no se usa, la precargada tampoco se queda para siempre.
+                    agendar_liberacion(&app);
+                }
             });
         }
         Err(e) => {
@@ -255,6 +272,8 @@ fn asegurar_ventana(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
 /// manda los destinos. Se despacha al runtime asíncrono: crear una ventana en
 /// el hilo principal se cuelga en Windows (ver `ventanas::abrir_vault_en_ventana`).
 fn mostrar(app: &AppHandle) {
+    // Cancela la liberación agendada al ocultarla.
+    app.state::<CapturaState>().turno_visibilidad.fetch_add(1, Ordering::SeqCst);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let Ok(ventana) = asegurar_ventana(&app) else { return };
@@ -309,7 +328,27 @@ fn ocultar(app: &AppHandle, devolver_foco: bool) {
     }
     if let Some(w) = app.get_webview_window(ETIQUETA) {
         let _ = w.hide();
+        agendar_liberacion(app);
     }
+}
+
+/// Destruye la flotante si sigue oculta y sin tocar dentro de `OCULTA_MAX`.
+/// Mostrarla u ocultarla de nuevo cambia el turno y deja sin efecto esta
+/// vuelta (la nueva ocultación agenda la suya).
+fn agendar_liberacion(app: &AppHandle) {
+    let turno = app.state::<CapturaState>().turno_visibilidad.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(OCULTA_MAX).await;
+        if app.state::<CapturaState>().turno_visibilidad.load(Ordering::SeqCst) != turno {
+            return;
+        }
+        if let Some(w) = app.get_webview_window(ETIQUETA) {
+            if !w.is_visible().unwrap_or(true) {
+                let _ = w.destroy();
+            }
+        }
+    });
 }
 
 #[cfg(windows)]

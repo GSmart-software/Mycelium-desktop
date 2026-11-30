@@ -129,11 +129,6 @@
   flex-wrap: wrap;
 }
 
-.feedback {
-  font-size: 0.75rem;
-  color: var(--mic-sync-ok);
-}
-
 .error {
   font-size: 0.75rem;
   color: var(--mic-callout-caution-border);

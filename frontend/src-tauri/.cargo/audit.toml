@@ -10,34 +10,6 @@ ignore = [
   # tauri-plugin-sql que Mycelium no activa (usa SQLite): `cargo tree -i rsa
   # --target all` no lo encuentra en el grafo que se compila.
   "RUSTSEC-2023-0071",
-  # rkyv 0.7 (validación insuficiente de archivos con Rc/Arc). Lo trae
-  # `rust_decimal` como dependencia opcional; tampoco entra al grafo compilado
-  # (`cargo tree -i rkyv --target all` vacío).
-  "RUSTSEC-2026-0235",
-  # zip 4.6 (bits SUID/SGID, enlaces simbólicos y permisos al extraer). Lo usa
-  # tauri-plugin-updater para desempaquetar la actualización, que antes se
-  # verifica con la firma minisign de Mycelium: un zip malicioso necesitaría la
-  # clave privada. La corrección es zip >= 9, una subida mayor que tiene que
-  # hacer el plugin. Revisar con cada versión nueva de tauri-plugin-updater.
-  "RUSTSEC-2026-0367",
-  "RUSTSEC-2026-0368",
-  "RUSTSEC-2026-0369",
-  # zip 4.6 (`ZipArchive::extract` aborta el proceso con una entrada simbólica de
-  # tamaño declarado enorme). La app no llama a `extract`: la importación de un
-  # .zip (`extraer_zip_en`, src/archivos.rs) recorre las entradas con `by_index`
-  # y salta los enlaces simbólicos; y el updater solo abre un paquete ya
-  # verificado con la firma minisign. Misma corrección pendiente (zip >= 9).
-  "RUSTSEC-2026-0429",
-  # zip 4.6 (`ZipStreamReader` extrae con el nombre del encabezado local, que
-  # puede diferir del directorio central). Ni la app (`extraer_zip_en`) ni el
-  # updater (`ZipArchive::new`) usan `ZipStreamReader`. Misma corrección
-  # pendiente (zip >= 9). Aceptado por el usuario el 2026-11-28.
-  "RUSTSEC-2026-0548",
-  # zip 4.6 (entradas AES devueltas sin verificar su código de autenticación).
-  # El código AES de zip no se compila: ni la app ni el updater activan
-  # `aes-crypto` (`cargo tree -e features` solo muestra `deflate-flate2`).
-  # Misma corrección pendiente (zip >= 9). Aceptado por el usuario el 2026-11-28.
-  "RUSTSEC-2026-0545",
   # libsqlite3-sys 0.30 / SQLite < 3.54 (memoria sin inicializar del caché de
   # páginas al abrir un par .db + -wal con tamaños de página distintos, armado
   # por otro). Mycelium abre una sola base: su índice `index-<hash>.db`, que crea
@@ -48,5 +20,8 @@ ignore = [
   # sqlx 0.8 (el de tauri-plugin-sql 2.x) ni sqlx 0.9.0 la admiten (piden
   # < 0.38). Aceptado por el usuario el 2026-11-12. Revisar con cada versión
   # nueva de sqlx / tauri-plugin-sql, y sacarlo apenas permitan >= 0.39.
+  # Al 2026-11-30: sqlx 0.9.1 ya admite libsqlite3-sys < 0.41, pero
+  # tauri-plugin-sql 2.6.0 (y la 3.0.0-alpha.3) sigue pidiendo sqlx ^0.8, y el
+  # índice comparte el pool del plugin: no se puede subir solo de este lado.
   "RUSTSEC-2026-0459",
 ]

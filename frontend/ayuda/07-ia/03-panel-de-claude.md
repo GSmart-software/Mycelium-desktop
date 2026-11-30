@@ -33,30 +33,23 @@ con **Retomar**.
 Si alguna sesión espera tu permiso, el botón del rail lleva un punto ámbar, y la barra de
 estado de abajo resume todas: «Claude · 2 trabajan · Spec del calendario espera tu permiso».
 
-## Sesiones y subagentes
+## Sesiones
 
-El panel de la izquierda tiene dos mitades:
+El panel de la izquierda muestra las **sesiones** del vault, como nodos de una red que nace de
+él, con una línea que dice qué hace cada una («Esperando a 2 agentes»). Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
+con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
+conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
+sesión, con lo anterior a la vista.
 
-- **Sesiones**, arriba: las del vault, como nodos de una red que nace de él, con una línea que
-  dice qué hace cada una. Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
-  con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
-  conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
-  sesión, con lo anterior a la vista.
-  - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
-    nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
-  - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y
-    *Borrar sesión*.
-  - **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
-    se va a esa.
-  - **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
-- **Subagentes**, abajo: los agentes que Claude lanzó en esta sesión. Primero los que
-  trabajan, con su tarea y qué hacen ahora; después los terminados. Un clic abre su
-  conversación, en solo lectura; **Esc** vuelve a la sesión.
+- **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
+  nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
+- El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y
+  *Borrar sesión*.
+- **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
+  se va a esa.
+- **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
 
-El **divisor** entre las dos se arrastra, o se mueve con **↑** y **↓** con el foco en él;
-**Inicio** y **Fin** lo llevan a los extremos. Cada mitad se pliega con su flecha. El botón
-**◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión y por subagente
-que trabaja.
+El botón **◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión.
 
 ## La conversación
 
@@ -78,8 +71,22 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
     Lo demás —lo de fuera del vault, las herramientas MCP— se pregunta cada vez.
   - **Alt+P** permite y **Alt+N** niega la compuerta que tiene el foco o que está a la vista. Si
     no se ve ninguna, la primera tecla te lleva a ella sin responder.
+- **Subagentes**: mientras Claude tiene agentes trabajando, al **final** de la conversación hay
+  un bloque **Subagentes** con uno por fila: su tipo, su tarea y qué hace ahora. Lo nuevo de la
+  sesión aparece arriba y el bloque se queda abajo. Cuando un agente termina, sale del bloque y
+  queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Un clic (en la
+  fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
+  resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
+- **Una conversación larga** muestra sus últimos 20 turnos; lo anterior se carga al subir: al
+  acercarte al principio, con **Cargar lo anterior**, con **↑** desde lo primero que se ve o con
+  **Inicio** (que carga todo). Ir a un paso desde la línea de actividad, o a un mensaje desde
+  *Por decidir*, carga lo que haga falta. Al volver al final, quedan otra vez solo los últimos.
 - **Interrumpir**: el botón redondo del campo, o **Esc**.
-- **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno.
+- **Cola**: si escribes mientras Claude trabaja, el mensaje espera su turno al **final** de la
+  conversación, debajo de los subagentes, como un globo tuyo más tenue con «En cola». Lo que
+  Claude haga antes de atenderlo aparece arriba. Puedes **editarlo**, **quitarlo**, cambiar su
+  orden o **enviarlo ahora**, que interrumpe a Claude. Sale solo, en orden, cuando Claude
+  termina, y desde ahí es un mensaje normal en su lugar.
 - **Comandos**: escribe `/` para ver la lista, o escribe el comando entero (`/context`,
   `/compact`, el de un skill o un mod, con sus argumentos) y envíalo. Se ve como tu mensaje, y
   debajo su salida, plegada si es larga. Si el comando abre un diálogo en la terminal, la
@@ -115,6 +122,12 @@ una nota, copiar su id, mostrar u ocultar las vistas previas, terminarla y borra
 **Borrar sesión** (en **⋯** o con el clic derecho en el panel de sesiones) pide confirmación y
 borra la conversación, su tablero y su registro en Mycelium, y la sesión de Claude Code: ya no
 se podrá retomar. Si la sesión está viva, primero la termina. Sus pestañas se cierran.
+
+**Renombrar** (en **⋯** o con el clic derecho) cambia el nombre de la **sesión de Claude Code**:
+es el mismo que ves en `/resume` y en la terminal, y en todas las ventanas de Mycelium. Si la
+sesión está viva, se renombra con `/rename`; y si la renombras con `/rename` en la terminal, el
+panel muestra el nombre nuevo. Mientras Claude Code no le da uno, la sesión se llama como tu
+primer mensaje.
 
 ## El tablero
 
@@ -204,15 +217,17 @@ Mycelium deja de pedírselos.
 
 ## La barra de consumo
 
-Al pie de la pestaña: el **contexto** usado por la sesión, el límite de **5 h** y el
+Al pie de la conversación (y del tablero, si está abierto), a la derecha del panel de sesiones,
+que llega hasta abajo: el **contexto** usado por la sesión, el límite de **5 h** y el
 **semanal** de tu cuenta, los **tokens** y el costo estimado. Cada límite dice a qué hora local
-se reinicia y **cuánto falta**: «se reinicia a las 19:40 · en 49 min», «se reinicia el mar 22:00
-· en 3 d 4 h» (con menos de un día, en horas y minutos). Lo que falta se actualiza solo, una vez
-por minuto. En una pestaña angosta se abrevia («↻ 19:40 · 49 min»); el texto completo aparece al
-pasar el puntero.
+se reinicia y **cuánto falta**: «reinicio 19:40 · 49m», «reinicio mar 22:00 · 3d 4h» (con menos
+de un día, en horas y minutos, «2h 10m»; con menos de un minuto, «1m»). Lo que falta se
+actualiza solo, una vez por minuto. Si la barra queda angosta (con el tablero abierto o en una
+ventana chica) se abrevia («↻ 19:40 · 49m») y, más angosta, deja solo los porcentajes; el texto
+completo aparece al pasar el puntero.
 
-- Desde el **80 %**, la medida se pone ámbar y dice «queda poco» (el contexto, «se compactará
-  pronto»). Al **100 %**, roja: «alcanzado · vuelve a las 17:00 · en 49 min».
+- Desde el **80 %**, la medida se pone ámbar (el contexto, además, dice «se compactará
+  pronto»). Al **100 %**, roja. El texto del reinicio es el mismo en todos los casos.
 - Hasta la primera respuesta no hay datos: se ve «—», nunca un 0 % inventado.
 - Lo que Claude Code no informa (por ejemplo, el costo con una suscripción) no aparece.
 
@@ -240,8 +255,8 @@ Con el foco en la pestaña de Claude:
 | **Ctrl+N** | Sesión nueva en esta pestaña. |
 | **Ctrl+1** … **Ctrl+9** | Ir a la sesión 1 a 9 de la lista. |
 | **Ctrl+L** | Al campo de escribir. |
-| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones y subagentes. |
+| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones. |
 | **Ctrl+Shift+B** | Pliega o despliega el tablero (o abre su cajón). |
 | **Ctrl+Shift+D** | Las notas que cambió la sesión. |
-| **Alt+↑** / **Alt+↓** | Recorre las secciones: sesiones, subagentes, cabecera, conversación, campo de escribir, tablero y consumo. |
+| **Alt+↑** / **Alt+↓** | Recorre las secciones: sesiones, cabecera, conversación, campo de escribir, tablero y consumo. |
 | **Esc** | Interrumpe a Claude; viendo un subagente, vuelve a la sesión. |

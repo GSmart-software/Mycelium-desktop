@@ -520,15 +520,18 @@ test("clasesCssDe: la clave no distingue mayúsculas y hay un tope", () => {
 
 // ── Alias (`FUN-M-15`, `FUN-M-47`) ───────────────────────────────────────────
 
+/** Los alias de una nota, por el mismo camino que el índice: filas → alias. */
+const aliasesDe = (texto) => mod.aliasesDeFilas(mod.filasDePropiedades(separarFrontmatter(texto)));
+
 test("aliasesDe: lista en línea, en bloque, texto, la clave vieja `alias` y sin repetidos", () => {
-  assert.deepEqual(mod.aliasesDe("---\naliases: [HU-009, Gestión]\n---\n"), ["HU-009", "Gestión"]);
-  assert.deepEqual(mod.aliasesDe("---\naliases:\n  - Uno\n  - uno\n  - Dos\n---\n"), ["Uno", "Dos"]);
-  assert.deepEqual(mod.aliasesDe("---\naliases: Un texto, con coma\n---\n"), ["Un texto, con coma"]);
-  assert.deepEqual(mod.aliasesDe("---\nAlias: Viejo\n---\n"), ["Viejo"]);
-  assert.deepEqual(mod.aliasesDe("---\naliases: 2024\n---\n"), ["2024"]);
-  assert.deepEqual(mod.aliasesDe("---\naliases:\n---\n"), []);
-  assert.deepEqual(mod.aliasesDe("sin frontmatter"), []);
-  assert.deepEqual(mod.aliasesDe("---\naliases:\n  a: b\n---\n"), [], "no soportado: ninguno");
+  assert.deepEqual(aliasesDe("---\naliases: [HU-009, Gestión]\n---\n"), ["HU-009", "Gestión"]);
+  assert.deepEqual(aliasesDe("---\naliases:\n  - Uno\n  - uno\n  - Dos\n---\n"), ["Uno", "Dos"]);
+  assert.deepEqual(aliasesDe("---\naliases: Un texto, con coma\n---\n"), ["Un texto, con coma"]);
+  assert.deepEqual(aliasesDe("---\nAlias: Viejo\n---\n"), ["Viejo"]);
+  assert.deepEqual(aliasesDe("---\naliases: 2024\n---\n"), ["2024"]);
+  assert.deepEqual(aliasesDe("---\naliases:\n---\n"), []);
+  assert.deepEqual(aliasesDe("sin frontmatter"), []);
+  assert.deepEqual(aliasesDe("---\naliases:\n  a: b\n---\n"), [], "no soportado: ninguno");
 });
 
 test("agregarAlias: crea la propiedad o el bloque, respeta el estilo y no repite", () => {
@@ -555,7 +558,7 @@ test("agregarAlias: crea la propiedad o el bloque, respeta el estilo y no repite
   // CRLF se conserva.
   assert.equal(mod.agregarAlias("---\r\ntags: [a]\r\n---\r\nC", "V"), "---\r\ntags: [a]\r\naliases: [V]\r\n---\r\nC");
   // Lo que agrega se vuelve a leer como alias.
-  assert.deepEqual(mod.aliasesDe(mod.agregarAlias("---\naliases: Uno\n---\n", "Dos: con dos puntos")), ["Uno", "Dos: con dos puntos"]);
+  assert.deepEqual(aliasesDe(mod.agregarAlias("---\naliases: Uno\n---\n", "Dos: con dos puntos")), ["Uno", "Dos: con dos puntos"]);
 });
 
 test("mismosAliases: sin distinguir orden ni mayúsculas", () => {

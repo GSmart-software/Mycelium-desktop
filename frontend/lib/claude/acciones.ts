@@ -12,9 +12,10 @@ import { api } from "@/lib/api";
 import { refreshAllLiveViews } from "@/lib/editor/refrescoVivo";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import type { IdSesion } from "@/lib/ia/sesion/protocolo";
-import type { VistaSesion } from "@/lib/ia/sesion/modelo";
+import { todosLosPasos, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { esBorrador, esTabClaude, nuevoBorrador, sesionDeTab, tabIdDeSesion } from "@/lib/claude/pestana";
-import { nombreDePestana } from "@/lib/claude/estado";
+import { estaViva, nombreDePestana } from "@/lib/claude/estado";
+import { tituloElegido } from "@/lib/claude/titulo";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
@@ -76,11 +77,16 @@ export async function refrescarSesiones(): Promise<void> {
   }
 }
 
-/** ¿La sesión tiene proceso en esta app (según la última lista)? */
-export function estaViva(sesion: IdSesion): boolean {
+/** ¿La sesión tiene proceso en esta app (según la última lista)? Ver `estaViva` de `estado.ts`. */
+export function sesionViva(sesion: IdSesion): boolean {
   const ui = useClaudeUi.getState();
-  if (ui.lanzadas[sesion]) return usePanelClaude.getState().sesiones[sesion]?.estado !== "terminada";
-  return ui.resumenes.find((r) => r.id === sesion)?.viva === true;
+  const panel = usePanelClaude.getState();
+  return estaViva({
+    estado: panel.sesiones[sesion]?.estado,
+    lanzada: ui.lanzadas[sesion] !== undefined,
+    demo: panel.demos[sesion] === true,
+    enLista: ui.resumenes.some((r) => r.id === sesion && r.viva),
+  });
 }
 
 const rehidratadas = new Set<IdSesion>();
@@ -94,7 +100,7 @@ export const olvidarRehidratadas = () => rehidratadas.clear();
  * proceso no sobrevive al reinicio (spec § 3.1).
  */
 export async function asegurarVista(sesion: IdSesion): Promise<void> {
-  if (esBorrador(sesion) || useClaudeUi.getState().demos[sesion]) return;
+  if (esBorrador(sesion) || usePanelClaude.getState().demos[sesion]) return;
   const panel = usePanelClaude.getState();
   if (panel.sesiones[sesion] || rehidratadas.has(sesion)) return;
   rehidratadas.add(sesion);
@@ -106,13 +112,20 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
     // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía.
     usePanelClaude.getState().aplicar(sesion, []);
   }
-  if (!useClaudeUi.getState().resumenes.length) await refrescarSesiones();
+  await marcarSiTermino(sesion, !useClaudeUi.getState().resumenes.length);
+}
+
+/**
+ * Lo que una vista rehecha desde su registro no trae: si el proceso ya no
+ * existe (según la lista). El nombre ya viene en el registro: Rust le agrega
+ * al final el de la sesión de Claude Code (`DEF-226`). `refrescar` vuelve a
+ * pedir la lista antes: la de esta ventana puede ser vieja.
+ */
+export async function marcarSiTermino(sesion: IdSesion, refrescar: boolean): Promise<void> {
+  if (refrescar) await refrescarSesiones();
   const v = usePanelClaude.getState().sesiones[sesion];
-  const resumen = useClaudeUi.getState().resumenes.find((r) => r.id === sesion);
-  if (v && resumen && v.titulo === "Nueva sesión") {
-    usePanelClaude.getState().aplicar(sesion, [{ tipo: "titulo", sesion, ts: v.actualizada, titulo: resumen.titulo }]);
-  }
-  if (v && v.estado !== "terminada" && !estaViva(sesion)) {
+  if (!v) return;
+  if (v.estado !== "terminada" && !sesionViva(sesion)) {
     usePanelClaude.getState().aplicar(sesion, [{ tipo: "chau", sesion, ts: Date.now(), motivo: "sin proceso" }]);
   }
 }
@@ -142,10 +155,9 @@ function activar(o: Origen) {
 
 /** El título que se ve de una sesión (vista, lista o «Nueva sesión»). */
 export function tituloDeSesion(sesion: IdSesion): string {
-  return (
-    usePanelClaude.getState().sesiones[sesion]?.titulo ??
-    useClaudeUi.getState().resumenes.find((r) => r.id === sesion)?.titulo ??
-    "Nueva sesión"
+  return tituloElegido(
+    usePanelClaude.getState().sesiones[sesion]?.titulo,
+    useClaudeUi.getState().resumenes.find((r) => r.id === sesion)?.titulo,
   );
 }
 
@@ -214,8 +226,10 @@ function reapuntar(de: IdSesion, a: IdSesion) {
 }
 
 /**
- * Lanza Claude Code para una pestaña de sesión nueva y deja el primer mensaje
- * esperando a que el adaptador salude (spec § 7, «Arrancando»).
+ * Lanza Claude Code para una pestaña de sesión nueva (spec § 7, «Arrancando»).
+ * El primer mensaje es un mensaje más de la cola: sale solo cuando la sesión
+ * queda quieta y puede escribir, y si falla vuelve al compositor con el error
+ * al pie, como cualquier otro.
  */
 export async function lanzarSesion(borrador: IdSesion, texto: string, adjuntos: string[] = [], navegar?: Navegar) {
   const vault = vaultActual();
@@ -224,25 +238,15 @@ export async function lanzarSesion(borrador: IdSesion, texto: string, adjuntos: 
     const sesion = await panelClaude.crear({ vault });
     const ui = useClaudeUi.getState();
     ui.marcarLanzada(sesion);
-    if (texto.trim()) ui.setPrimerMensaje(sesion, { texto, adjuntos });
-    usePanelClaude.getState().aplicar(sesion, []);
+    const panel = usePanelClaude.getState();
+    panel.aplicar(sesion, []);
+    if (texto.trim() || adjuntos.length) panel.encolar(sesion, texto.trim(), adjuntos);
     reapuntar(borrador, sesion);
     sincronizar(navegar);
     void refrescarSesiones();
   } catch (e) {
     avisarFallo("iniciar la sesión de Claude")(e);
   }
-}
-
-/** Manda el primer mensaje pendiente de una sesión que ya está quieta. */
-export function enviarPrimerMensaje(sesion: IdSesion) {
-  const ui = useClaudeUi.getState();
-  const m = ui.primerMensaje[sesion];
-  if (!m) return;
-  ui.setPrimerMensaje(sesion, null);
-  void panelClaude
-    .ordenar(sesion, { orden: "enviar", id: crypto.randomUUID(), texto: m.texto, adjuntos: m.adjuntos })
-    .catch(avisarFallo("enviar el mensaje a Claude"));
 }
 
 /**
@@ -284,7 +288,13 @@ export async function terminarSesion(sesion: IdSesion) {
   void refrescarSesiones();
 }
 
-/** Renombra la sesión: su pestaña se renombra con ella (spec § 3.1). */
+/**
+ * Renombra la sesión **de Claude Code** (`DEF-226`): el nombre nuevo se ve
+ * también en `/resume` y en la terminal, y su pestaña se renombra con ella
+ * (spec § 3.1). El nombre llega de Rust a todas las ventanas
+ * (`EVENTO_TAURI_TITULO`) cuando Claude Code lo tiene: con la sesión viva,
+ * después de que corre `/rename`.
+ */
 export async function renombrarSesion(sesion: IdSesion, titulo: string) {
   const limpio = titulo.trim();
   if (!limpio) return;
@@ -292,10 +302,7 @@ export async function renombrarSesion(sesion: IdSesion, titulo: string) {
     await panelClaude.renombrar(sesion, limpio);
   } catch (e) {
     avisarFallo("renombrar la sesión")(e);
-    return;
   }
-  usePanelClaude.getState().aplicar(sesion, [{ tipo: "titulo", sesion, ts: Date.now(), titulo: limpio }]);
-  void refrescarSesiones();
 }
 
 /** Lo que dice la confirmación de «Borrar sesión»: exactamente qué se borra. */
@@ -306,7 +313,7 @@ export const textoBorrarSesion = (titulo: string) =>
  * «Borrar sesión» (ya confirmado): Rust termina la sesión si está viva y borra
  * su registro, su entrada del índice, su tablero y la transcripción de Claude
  * Code (`claude_borrar_sesion`). Acá se cierran sus pestañas y se olvida lo que
- * esta ventana tenía en memoria y en `localStorage` (la cola).
+ * esta ventana tenía en memoria (la vista y la cola).
  */
 export async function borrarSesion(sesion: IdSesion) {
   const vault = vaultActual();
@@ -394,7 +401,7 @@ export async function exportarSesion(sesion: IdSesion, navegar?: Navegar) {
 export function markdownDeSesion(v: VistaSesion): string {
   const enlace = (ruta: string) => `[[${ruta.replace(/\.md$/, "")}]]`;
   const tocadas = new Map<string, "leida" | "editada">();
-  for (const p of Object.values(v.pasos)) {
+  for (const p of todosLosPasos(v.pasos).sort((a, b) => a.inicio - b.inicio)) {
     if (!p.objeto || !/\.md$/.test(p.objeto)) continue;
     if (p.clase === "editar" || p.clase === "escribir") tocadas.set(p.objeto, "editada");
     else if (p.clase === "leer" && !tocadas.has(p.objeto)) tocadas.set(p.objeto, "leida");
@@ -477,17 +484,9 @@ export function enfocarCompositor() {
   requestAnimationFrame(() => intentar(10));
 }
 
-/** ¿Hay alguna sesión que espere al usuario? (El punto ámbar del rail.) */
-export function sesionesQueEsperan(vistas: Record<IdSesion, VistaSesion>): VistaSesion[] {
-  return Object.values(vistas).filter(
-    (v) => v.estado === "esperando_permiso" || v.estado === "esperando_terminal" || v.permisosPendientes.length > 0,
-  );
-}
-
 /** Modo desarrollo: carga la sesión de ejemplo en esta pestaña. */
 export function cargarSesionDeEjemplo(origen: Origen, navegar?: Navegar) {
   const sesion = `demo-${crypto.randomUUID().slice(0, 8)}`;
-  useClaudeUi.getState().marcarDemo(sesion);
   usePanelClaude.getState().cargarDemo(sesion);
   useTabsStore.getState().cambiarNotaDePestana(origen.paneId, origen.tabId, tabIdDeSesion(sesion));
   sincronizar(navegar);

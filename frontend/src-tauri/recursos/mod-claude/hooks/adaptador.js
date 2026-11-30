@@ -45,6 +45,7 @@ import {
   argumentos,
   clasePaso,
   comandoEscrito,
+  esAvisoDeTarea,
   nombreModelo,
   crearRelativizador,
   objetoPaso,
@@ -245,6 +246,9 @@ export const register = (on) => {
     let texto = null;
     try {
       if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
+      // El aviso del motor de que terminó un subagente o un comando en segundo
+      // plano no lo escribió la persona (`DEF-223`): no lleva globo del usuario.
+      if (!e.command && esAvisoDeTarea(e.text)) texto = "";
       // El pedido de un comando que corrió la pestaña: ya se ve como comando.
       const reciente = st.comandoReciente;
       if (e.command && reciente && reciente.nombre === e.command.name && Date.now() <= reciente.hasta) {
@@ -283,6 +287,8 @@ export const register = (on) => {
           let texto = st.mensajePendiente !== null ? st.mensajePendiente : e.text || null;
           // El turno que sigue a un `!` empieza con su salida: ya se ve como bloque.
           if (esTextoBash(texto)) texto = null;
+          // Ni el aviso del motor de que terminó algo en segundo plano (`DEF-223`).
+          if (esAvisoDeTarea(texto)) texto = null;
           let adjuntos;
           const envio = st.envio;
           st.mensajePendiente = null;
@@ -294,6 +300,8 @@ export const register = (on) => {
           }
           if (texto) {
             emitir({ tipo: "mensaje_usuario", turno: e.turnId, texto, ...(adjuntos?.length ? { adjuntos } : {}) });
+            // Una pista, no el nombre: el nombre es el de Claude Code y lo
+            // decide Rust (`DEF-226`). Sirve mientras Claude Code no tiene uno.
             if (!st.titulado) {
               st.titulado = true;
               const titulo = primeraLinea(texto.replace(/^@\S+\s*/gm, ""));
@@ -687,13 +695,20 @@ export const register = (on) => {
   });
 
   // El comando de un mod que corre: si abre un panel, es el que lo vuelve a abrir.
+  // Un `/rename` escrito en la terminal: que Rust lea el nombre nuevo (`DEF-226`).
   on("command.run", async ($, e, next) => {
     try {
       if (st.activo) modsComando(mods, e);
     } catch {
       // Observar.
     }
-    return next(e);
+    const r = await next(e);
+    try {
+      if (st.activo && esRenombre(e?.command)) pistaDeNombre();
+    } catch {
+      // Observar.
+    }
+    return r;
   });
 };
 
@@ -743,8 +758,11 @@ async function arrancar($, e) {
   } catch {
     modelo = undefined;
   }
+  // Una sesión retomada ya tiene nombre en Claude Code: el primer mensaje no
+  // propone otro (`DEF-226`; `turns` da 0 al retomar, y la pista pisaba el
+  // renombre). Rust decide el nombre de todos modos (`titulo_de_lote`).
   try {
-    st.titulado = (await $.session.turns()) > 0;
+    st.titulado = (await $.env.get("MYCELIUM_PANEL_RETOMADA")) === "1" || (await $.session.turns()) > 0;
   } catch {
     st.titulado = false;
   }
@@ -1238,6 +1256,7 @@ async function correrComando($, orden) {
   // deja al modelo es lo mismo dicho en Markdown: es lo que se muestra.
   const salida = salidaComando(r?.text) ?? salidaComando(Array.isArray(r?.context) ? r.context.join("\n\n") : undefined);
   if (!error && typeof r?.exitCode === "number" && r.exitCode !== 0) error = salida ?? `/${nombre} terminó con el código ${r.exitCode}.`;
+  if (!error && esRenombre(nombre)) pistaDeNombre();
   if (visible) {
     emitir({
       tipo: "comando_fin",
@@ -1248,6 +1267,48 @@ async function correrComando($, orden) {
     });
   }
   return error ? { ok: false, error } : { ok: true };
+}
+
+/** `/rename` o su alias `/name`. */
+export const esRenombre = (nombre) => nombre === "rename" || nombre === "name";
+
+/**
+ * Avisa a Rust que el nombre de la sesión pudo cambiar (`DEF-226`): un
+ * `titulo` vacío es una pista, no un nombre. Rust lee el nombre de la
+ * transcripción (lo que Claude Code escribió al renombrar) y, si cambió, lo
+ * manda a todas las ventanas.
+ */
+function pistaDeNombre() {
+  emitir({ tipo: "titulo", titulo: "" });
+}
+
+/**
+ * Orden `renombrar` (la manda Rust, `claude_renombrar`): renombra la sesión
+ * de Claude Code por el mismo camino que `/rename`, sin que se vea como un
+ * comando en la conversación. Con la sesión viva es el único que vale: Claude
+ * Code vuelve a escribir el título que tiene en memoria. `DEF-226`.
+ */
+async function renombrar($, orden) {
+  const titulo = typeof orden.titulo === "string" ? orden.titulo.trim() : "";
+  if (!titulo) return { ok: false, error: "Falta el nombre de la sesión." };
+  let error;
+  try {
+    // Con tope: si `/rename` abriera un diálogo en la terminal oculta, la orden
+    // no se queda esperando (y no frena las que vienen detrás).
+    const vencido = Symbol("vencido");
+    const tope = new Promise((resolver) => $.clock.after(ESPERA_COMANDO_MS, () => resolver(vencido)));
+    const r = await Promise.race([$.command.run({ command: "rename", args: titulo }), tope]);
+    if (r === vencido) error = "Claude Code no respondió a /rename.";
+    else if (typeof r?.exitCode === "number" && r.exitCode !== 0) error = salidaComando(r?.text) ?? `/rename terminó con el código ${r.exitCode}.`;
+  } catch (err) {
+    error = String(err?.message ?? err) || "No se pudo correr /rename.";
+  }
+  if (error) {
+    emitir({ tipo: "error", mensaje: `No se pudo renombrar la sesión de Claude Code: ${error}` });
+    return { ok: false, error };
+  }
+  pistaDeNombre();
+  return { ok: true };
 }
 
 /** Corta el turno en curso; los permisos que esperaban se niegan (cortar es no permitir). */
@@ -1293,6 +1354,8 @@ async function manejarOrden($, orden) {
     case "comando":
       if (st.comandoCorriendo) return { ok: false, error: `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.` };
       return correrComando($, orden);
+    case "renombrar":
+      return renombrar($, orden);
     case "pedir_comandos":
       await emitirComandos($, true);
       return { ok: true };

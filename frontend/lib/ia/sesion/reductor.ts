@@ -37,8 +37,8 @@
  * para leer el turno en curso.
  */
 import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdPermiso, IdTurno, ItemPlan } from "./protocolo";
-import type { Actividad, Elemento, FilaMod, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
-import { modsVacios, vistaVacia } from "./modelo";
+import type { Actividad, Elemento, FilaMod, MapaPasos, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
+import { cubetaDe, cubetaNueva, modsVacios, pasoDe, todosLosPasos, vistaVacia } from "./modelo";
 import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
 
 /** Eventos que no vienen del adaptador sino de la propia pestaña. */
@@ -74,7 +74,7 @@ type Borrador = VistaSesion;
  * vista vieja, o una que se armó a mano, se vuelve a armar.
  */
 type Indice = {
-  pasos: Record<IdPaso, Paso>;
+  pasos: MapaPasos;
   elementos: Elemento[];
   /** Orden de llegada de cada paso: desempata como lo hacía `Object.values` (a igual `inicio`, gana el último). */
   orden: Map<IdPaso, number>;
@@ -94,13 +94,26 @@ type Indice = {
   comandos: Map<string, number>;
   /** Las órdenes cuyo comando ya está en la conversación. */
   ordenesComando: Set<string>;
+  /** El rastro (id del elemento `pasos`) donde se ve cada paso de la conversación. */
+  rastroDePaso: Map<IdPaso, string>;
+  /** Los pasos que muestran cada subagente (el que lo lanzó, el de su fin). */
+  pasosDeAgente: Map<IdAgente, Set<IdPaso>>;
 };
 
 /** El índice de cada vista, por su lista de elementos (ver `indiceDe`). */
 const indices = new WeakMap<Elemento[], Indice>();
 
 /** Qué colecciones de la vista ya se copiaron en esta pasada (se copian una sola vez, al primer cambio). */
-type Ctx = { idx: Indice; elementos: boolean; pasos: boolean; agentes: boolean; pendientes: boolean };
+type Ctx = {
+  idx: Indice;
+  elementos: boolean;
+  pasos: boolean;
+  /** Las cubetas de pasos ya copiadas en esta pasada. */
+  cubetas: Set<number>;
+  agentes: boolean;
+  pendientes: boolean;
+  versiones: boolean;
+};
 
 /** El índice de la vista: el que dejó la pasada anterior o, si no es de estos objetos, uno nuevo. */
 function indiceDe(v: VistaSesion): Indice {
@@ -123,8 +136,12 @@ function indiceDe(v: VistaSesion): Indice {
     compuertas: new Map(),
     comandos: new Map(),
     ordenesComando: new Set(),
+    rastroDePaso: new Map(),
+    pasosDeAgente: new Map(),
   };
-  for (const p of Object.values(v.pasos)) indexarPaso(idx, p);
+  // Sin el orden de llegada (las cubetas no lo guardan): por hora de inicio,
+  // que es lo que desempata `buscarUltimo` a igual inicio solo en casos raros.
+  for (const p of todosLosPasos(v.pasos).sort((a, b) => a.inicio - b.inicio)) indexarPaso(idx, p);
   v.elementos.forEach((e, i) => indexarElemento(idx, i, e));
   return idx;
 }
@@ -137,6 +154,11 @@ function indexarPaso(idx: Indice, p: Paso) {
   else idx.planSinPlan.delete(p.id);
   if (p.plan) idx.hayPlan = true;
   if (p.aviso && !idx.avisos.has(p.aviso.id)) idx.avisos.set(p.aviso.id, p.id);
+  for (const a of p.agentes ?? []) {
+    let pasos = idx.pasosDeAgente.get(a);
+    if (!pasos) idx.pasosDeAgente.set(a, (pasos = new Set()));
+    pasos.add(p.id);
+  }
 }
 
 function indexarElemento(idx: Indice, i: number, e: Elemento) {
@@ -149,6 +171,8 @@ function indexarElemento(idx: Indice, i: number, e: Elemento) {
   } else if (e.tipo === "comando") {
     idx.comandos.set(e.id, i);
     if (e.orden) idx.ordenesComando.add(e.orden);
+  } else if (e.tipo === "pasos") {
+    for (const id of e.pasos) idx.rastroDePaso.set(id, e.id);
   }
 }
 
@@ -173,17 +197,56 @@ function cambiarElemento(b: Borrador, c: Ctx, i: number, e: Elemento) {
   indexarElemento(c.idx, i, e);
 }
 
-/** Guarda un paso (nuevo o reemplazado); el mapa se copia una sola vez por pasada. */
+/**
+ * Guarda un paso (nuevo o reemplazado). Copia, una sola vez por pasada, la
+ * lista de cubetas y la cubeta del paso: no el mapa entero (`MapaPasos`).
+ */
 function ponerPaso(b: Borrador, c: Ctx, p: Paso) {
+  const previo = pasoDe(b.pasos, p.id);
   if (!c.pasos) {
-    b.pasos = { ...b.pasos };
+    b.pasos = { cubetas: b.pasos.cubetas.slice(), total: b.pasos.total };
     c.pasos = true;
   }
-  b.pasos[p.id] = p;
+  const pasos = b.pasos as { cubetas: Record<IdPaso, Paso>[]; total: number };
+  const k = cubetaDe(p.id);
+  if (!c.cubetas.has(k)) {
+    pasos.cubetas[k] = cubetaNueva(pasos.cubetas[k]);
+    c.cubetas.add(k);
+  }
+  pasos.cubetas[k][p.id] = p;
+  if (!previo) pasos.total += 1;
+  if (esDeCambios(p) || (previo && esDeCambios(previo))) b.versionCambios = (b.versionCambios ?? 0) + 1;
+  // Solo si se ve en un rastro de la conversación. Uno nuevo todavía no está en
+  // ninguno: `agregarPaso` cambia el rastro (y con él, su bloque). Los pasos de un
+  // subagente van a su propia conversación, no a la de la sesión.
+  subirVersionDePaso(b, c, p.id);
   indexarPaso(c.idx, p);
+  // Un subagente que se suma al paso se ve en ese turno desde ahora.
+  for (const a of p.agentes ?? []) if (!previo?.agentes?.includes(a)) subirVersionDeAgente(b, c, a);
 }
 
-function agentesPropios(b: Borrador, c: Ctx) {
+/** Sube la versión del rastro donde se ve el paso, si se ve en uno (`VistaSesion.versionesRastro`). */
+function subirVersionDePaso(b: Borrador, c: Ctx, paso: IdPaso) {
+  const rastro = c.idx.rastroDePaso.get(paso);
+  if (rastro === undefined) return;
+  if (!c.versiones) {
+    b.versionesRastro = { ...b.versionesRastro };
+    c.versiones = true;
+  }
+  const v = b.versionesRastro!;
+  v[rastro] = (v[rastro] ?? 0) + 1;
+}
+
+/** Sube la versión de los rastros donde se ve el subagente (cambió algo suyo). */
+function subirVersionDeAgente(b: Borrador, c: Ctx, agente: IdAgente) {
+  for (const p of c.idx.pasosDeAgente.get(agente) ?? []) subirVersionDePaso(b, c, p);
+}
+
+/** Un paso que cuenta para «Cambios n» y las notas tocadas (ver `VistaSesion.versionCambios`). */
+const esDeCambios = (p: Paso) => p.clase === "editar" || p.clase === "escribir";
+
+function agentesPropios(b: Borrador, c: Ctx, agente?: IdAgente) {
+  if (agente !== undefined) subirVersionDeAgente(b, c, agente);
   if (c.agentes) return;
   b.agentes = { ...b.agentes };
   b.ordenAgentes = b.ordenAgentes.slice();
@@ -233,9 +296,10 @@ export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReducto
     if (evento.sesion !== vista.id) continue;
     // Lo que dibujan los otros mods va aparte (`reducirMods`): no toca la sesión.
     if (evento.tipo === "ui_mod") continue;
+    if (esVacio(b ?? vista, evento)) continue;
     if (!b || !c) {
       b = { ...vista };
-      c = { idx: indiceDe(vista), elementos: false, pasos: false, agentes: false, pendientes: false };
+      c = { idx: indiceDe(vista), elementos: false, pasos: false, cubetas: new Set(), agentes: false, pendientes: false, versiones: false };
     }
     aplicar(b, c, evento);
   }
@@ -244,6 +308,18 @@ export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReducto
   c.idx.elementos = b.elementos;
   indices.set(b.elementos, c.idx);
   return b;
+}
+
+/**
+ * Un evento que no cambia nada de lo que se ve y se ignora entero (ni siquiera
+ * mueve `actualizada`, así la vista conserva su identidad): «pensando» de un
+ * subagente que ya está pensando. Claude Code lo repite (el 40 % de los
+ * «pensando» de una sesión real con subagentes); «Pensando desde» se queda con
+ * la hora del primero.
+ */
+function esVacio(v: VistaSesion, evento: EventoReductor): boolean {
+  if (evento.tipo !== "pensando" || !evento.agente) return false;
+  return v.agentes[evento.agente]?.actividad?.clase === "pensando";
 }
 
 function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
@@ -296,6 +372,10 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
 
     case "mensaje_usuario": {
+      // El aviso del motor de que terminó algo en segundo plano no es de la
+      // persona (`DEF-223`). El adaptador ya no lo manda; los registros grabados
+      // antes, sí: su fin ya lo contó `agente_fin`, así que no dibuja nada.
+      if (esAvisoDeTarea(evento.texto)) break;
       const dia = fechaLocal(evento.ts);
       if (b.ultimoDia !== dia) {
         b.ultimoDia = dia;
@@ -385,7 +465,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       cerrarReintento(b, c, evento.ts);
       let abierto = false;
       for (const id of c.idx.enCurso) {
-        const p = b.pasos[id];
+        const p = pasoDe(b.pasos, id)!; // en curso: está
         if (p.especial === "pensar" && !p.agente) {
           abierto = true;
           break;
@@ -453,14 +533,14 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       cerrarReintento(b, c, evento.ts);
       cerrarTextosAbiertos(b, c);
       // Un paso que ya existía (el adaptador lo repite) se actualiza sin duplicarlo en el rastro.
-      const previo = b.pasos[paso.id];
+      const previo = pasoDe(b.pasos, paso.id);
       ponerPaso(b, c, previo ? { ...previo, ...paso, agentes: previo.agentes, plan: previo.plan } : paso);
       if (!previo) agregarPaso(b, c, evento.turno, paso.id);
       break;
     }
 
     case "paso_fin": {
-      const previo = b.pasos[evento.paso];
+      const previo = pasoDe(b.pasos, evento.paso);
       if (!previo) break; // sin inicio no se sabe qué fue: se ignora
       ponerPaso(b, c, {
         ...previo,
@@ -584,7 +664,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
 
     case "agente_inicio": {
-      agentesPropios(b, c);
+      agentesPropios(b, c, evento.agente);
       const previo = b.agentes[evento.agente];
       const a: VistaAgente = {
         ...(previo ?? { id: evento.agente, pasos: 0 }),
@@ -600,8 +680,9 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       };
       b.agentes[evento.agente] = a;
       if (!b.ordenAgentes.includes(evento.agente)) b.ordenAgentes.push(evento.agente);
-      if (evento.padre_paso && b.pasos[evento.padre_paso]) {
-        const p = b.pasos[evento.padre_paso];
+      const padre = evento.padre_paso ? pasoDe(b.pasos, evento.padre_paso) : undefined;
+      if (padre) {
+        const p = padre;
         const lista = p.agentes ?? [];
         if (!lista.includes(evento.agente)) ponerPaso(b, c, { ...p, agentes: [...lista, evento.agente] });
       }
@@ -632,6 +713,29 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           clase: "devolvio",
         },
       ];
+      // En la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s»
+      // (`DEF-222`). Mientras trabajaba estaba en el bloque «Subagentes» del final.
+      // Lleva lo que muestra (tipo, tarea, pasos, duración) para no depender
+      // del agente, que puede retomarse y cambiar.
+      const id = `fin-agente:${evento.agente}:${evento.ts}`;
+      if (!pasoDe(b.pasos, id)) {
+        const turno = b.turnoActual ?? a.turno ?? b.turnos?.at(-1) ?? "sin-turno";
+        ponerPaso(b, c, {
+          id,
+          turno,
+          herramienta: "",
+          clase: "agente",
+          inicio: evento.ts,
+          fin: evento.ts,
+          estado: evento.ok ? "ok" : "error",
+          especial: "agente_fin",
+          agentes: [evento.agente],
+          texto: a.tipoAgente,
+          objeto: a.tarea || undefined,
+          resumen: `${a.pasos === 1 ? "1 paso" : `${a.pasos} pasos`} · ${duracion(a.duracionMs)}`,
+        });
+        agregarPaso(b, c, turno, id);
+      }
       b.ultimoAvance = evento.ts;
       break;
     }
@@ -640,13 +744,13 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       const turno = b.turnoActual ?? "sin-turno";
       const id = b.reintento?.paso ?? `reintento:${turno}:${evento.ts}`;
       const texto = evento.motivo ?? "La API no respondió.";
-      if (!b.pasos[id]) agregarPaso(b, c, turno, id);
+      if (!pasoDe(b.pasos, id)) agregarPaso(b, c, turno, id);
       ponerPaso(b, c, {
         id,
         turno,
         herramienta: "",
         clase: "otro",
-        inicio: b.pasos[id]?.inicio ?? evento.ts,
+        inicio: pasoDe(b.pasos, id)?.inicio ?? evento.ts,
         estado: "en_curso",
         especial: "reintento",
         texto,
@@ -696,7 +800,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       const interrumpido = evento.motivo === "interrumpido";
       // Lo que quedó en curso se cierra: el razonamiento, los textos, los pasos.
       for (const id of [...c.idx.enCurso]) {
-        const p = b.pasos[id];
+        const p = pasoDe(b.pasos, id)!; // en curso: está
         if (p.agente) continue;
         if (p.especial === "pensar") ponerPaso(b, c, { ...p, estado: "ok", fin: evento.ts });
         else if (p.especial === "reintento") ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts });
@@ -729,7 +833,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
 
     case "aviso_visto": {
       const id = c.idx.avisos.get(evento.aviso);
-      const p = id === undefined ? undefined : b.pasos[id];
+      const p = id === undefined ? undefined : pasoDe(b.pasos, id);
       if (p?.aviso) ponerPaso(b, c, { ...p, estado: "ok", fin: evento.ts, aviso: { ...p.aviso, estado: "visto" } });
       break;
     }
@@ -738,13 +842,13 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       b.terminada = evento.ts;
       cerrarTextosAbiertos(b, c);
       for (const id of [...c.idx.enCurso]) {
-        const p = b.pasos[id];
+        const p = pasoDe(b.pasos, id)!; // en curso: está
         ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts, cortado: true });
       }
       for (const id of b.ordenAgentes) {
         const a = b.agentes[id];
         if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
-          agentesPropios(b, c);
+          agentesPropios(b, c, id);
           b.agentes[id] = { ...a, estado: "error", fin: evento.ts };
         }
       }
@@ -859,6 +963,15 @@ export function reducirMods(mods: VistaMods | undefined, evento: EventoReductor)
 
 // ── Ayudas del reductor ─────────────────────────────────────────────────────
 
+/**
+ * El aviso con que Claude Code le cuenta a Claude que terminó un subagente o un
+ * comando en segundo plano: un mensaje `user` que empieza con
+ * `<task-notification>` (`DEF-223`). Es lo mismo que `esAvisoDeTarea` del mod.
+ */
+export function esAvisoDeTarea(texto: string | undefined): boolean {
+  return typeof texto === "string" && /^\s*<task-notification>/.test(texto);
+}
+
 /** Un turno que llega sin `turno_inicio` (una transcripción, un evento perdido) igual abre el turno. */
 function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
   if (b.turnoActual === turno || b.terminada) return;
@@ -872,7 +985,7 @@ function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
 
 /** El agente, copiado para modificarlo (lo crea si llegó un evento suyo antes de su inicio). */
 function tocarAgente(b: Borrador, c: Ctx, id: IdAgente, ts: number): VistaAgente {
-  agentesPropios(b, c);
+  agentesPropios(b, c, id);
   const previo = b.agentes[id];
   const a: VistaAgente = previo
     ? { ...previo }
@@ -944,7 +1057,7 @@ function escribirTextoEn(
 function cerrarPensar(b: Borrador, c: Ctx, ts: number) {
   let abiertos: Paso[] | undefined;
   for (const id of c.idx.enCurso) {
-    const p = b.pasos[id];
+    const p = pasoDe(b.pasos, id)!; // en curso: está
     if (p.especial === "pensar" && !p.agente) (abiertos ??= []).push(p);
   }
   if (abiertos) for (const p of abiertos) ponerPaso(b, c, { ...p, estado: "ok", fin: ts });
@@ -952,7 +1065,7 @@ function cerrarPensar(b: Borrador, c: Ctx, ts: number) {
 
 function cerrarReintento(b: Borrador, c: Ctx, ts: number, fallo = false) {
   if (!b.reintento) return;
-  const p = b.pasos[b.reintento.paso];
+  const p = pasoDe(b.pasos, b.reintento.paso);
   if (p) ponerPaso(b, c, { ...p, estado: fallo ? "error" : "ok", fin: ts });
   b.reintento = undefined;
 }
@@ -990,7 +1103,7 @@ function sistemaLimite(ventana: string, vuelve: string | undefined, ts: number, 
 function buscarUltimo(b: Borrador, c: Ctx, ids: Iterable<IdPaso>, cond: (p: Paso) => boolean): Paso | undefined {
   let mejor: Paso | undefined;
   for (const id of ids) {
-    const p = b.pasos[id];
+    const p = pasoDe(b.pasos, id);
     if (!p || !cond(p)) continue;
     if (!mejor || p.inicio > mejor.inicio || (p.inicio === mejor.inicio && (c.idx.orden.get(p.id) ?? 0) > (c.idx.orden.get(mejor.id) ?? 0))) mejor = p;
   }
@@ -1166,7 +1279,7 @@ export type CambioDeNota = { ruta: string; agregadas: number; quitadas: number; 
 /** Las notas que la sesión modificó, con su balance (menú «Cambios n», § 4.4). */
 export function cambiosDeSesion(vista: VistaSesion): CambioDeNota[] {
   const porRuta = new Map<string, CambioDeNota>();
-  const pasos = Object.values(vista.pasos)
+  const pasos = todosLosPasos(vista.pasos)
     .filter((p) => (p.clase === "editar" || p.clase === "escribir") && p.estado === "ok")
     .sort((a, b) => a.inicio - b.inicio);
   for (const p of pasos) {
@@ -1187,17 +1300,6 @@ export function pasoDelPlan(plan: readonly ItemPlan[]): { indice: number; total:
   return { indice: i, total: plan.length, item: i >= 0 ? plan[i] : undefined, hechos: plan.filter((x) => x.estado === "hecho").length };
 }
 
-/** Los subagentes «trabajando primero» y los terminados recientes (§ 3.3). */
-export function agentesOrdenados(vista: VistaSesion): { trabajando: VistaAgente[]; recientes: VistaAgente[]; anteriores: VistaAgente[] } {
-  const todos = vista.ordenAgentes.map((id) => vista.agentes[id]).filter(Boolean);
-  const trabajando = todos.filter((a) => a.estado === "trabajando" || a.estado === "esperando_permiso");
-  const ultimos = new Set((vista.turnos ?? []).slice(-2));
-  const terminados = todos.filter((a) => !trabajando.includes(a)).sort((a, b) => (b.fin ?? 0) - (a.fin ?? 0));
-  const recientes = terminados.filter((a) => !a.turno || ultimos.has(a.turno)).slice(0, 5);
-  const anteriores = terminados.filter((a) => !recientes.includes(a));
-  return { trabajando, recientes, anteriores };
-}
-
 /**
  * La vista de un subagente para verlo en el área central (§ 4.11): sus eventos
  * (de su transcripción) reducidos como si fuera una sesión, con lo que la sesión
@@ -1215,7 +1317,8 @@ export function vistaDeAgente(sesion: VistaSesion, agente: IdAgente, eventos: re
   let v = reducirTodos(base, propios);
   const vivo = sesion.agentes[agente];
   if (v.elementos.length === 0 && vivo?.elementos?.length) {
-    v = { ...v, elementos: vivo.elementos, pasos: sesion.pasos };
+    // Sin versiones: no son de estos rastros (`turnoIgual` compara paso por paso).
+    v = { ...v, elementos: vivo.elementos, pasos: sesion.pasos, versionesRastro: undefined };
   }
   return v;
 }

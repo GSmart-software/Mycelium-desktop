@@ -24,7 +24,7 @@ async function fuente(ruta, mapa = {}) {
   return aUrl(outputText);
 }
 
-const s = await import(await fuente("../lib/sesionesIa.ts"));
+const s = await import(await fuente("../lib/sesionesIa.ts", { "@/lib/ia/sesion/formato": await fuente("../lib/ia/sesion/formato.ts") }));
 const act = await import(await fuente("../lib/actividadIa.ts"));
 const EXTENSIONES = await fuente("../lib/extensionesDeTipo.ts");
 const WIKILINKS = await fuente("../lib/wikilinks.ts", { "@/lib/extensionesDeTipo": EXTENSIONES });

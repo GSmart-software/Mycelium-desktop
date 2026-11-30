@@ -6,9 +6,13 @@
  * nuevo (con `aria-busy` mientras un globo crece, así el streaming se anuncia
  * entero al terminar), los pasos no se anuncian uno por uno, y ↑ ↓ Inicio Fin
  * recorren los elementos.
+ *
+ * Se montan solo los últimos turnos; los anteriores, al subir (`ventanaHilo.ts`,
+ * `DEF-221`). Lo cargado al subir no se anuncia: no es nuevo.
  */
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CircleStop, FileText, GitFork, Check, ShieldAlert, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { ChevronsUp, CircleStop, FileText, GitFork, Check, ShieldAlert, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
 import type { Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { PedidoPermiso } from "@/lib/ia/sesion/protocolo";
 import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } from "@/lib/ia/sesion/formato";
@@ -16,7 +20,8 @@ import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Ras
 import { Markdown, Objeto, type AbrirNota } from "./util";
 import { PreviasDeTexto } from "./VistasPrevias";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
-import { enBloques, claveDe, turnoIgual, type Bloque } from "./bloques";
+import { enBloques, claveDe, clavesDeEdiciones, turnoIgual, type Bloque, type CacheEdiciones } from "./bloques";
+import { bloqueDe, EVENTO_CARGAR, inicioDeVentana, TURNOS_MONTADOS, TURNOS_POR_CARGA, type DestinoHilo } from "./ventanaHilo";
 import s from "./Conversacion.module.css";
 
 export type AccionesHilo = {
@@ -36,9 +41,16 @@ export function Hilo({
   sub,
   etiqueta,
   encargo,
+  final,
 }: {
   vista: VistaSesion;
   acciones: AccionesHilo;
+  /**
+   * Lo que va siempre al final, debajo de lo último de la conversación: el
+   * bloque «Subagentes» (`DEF-222`) y la cola (`DEF-224`). Se dibuja solo; lo
+   * nuevo entra arriba.
+   */
+  final?: React.ReactNode;
   /** Viendo un subagente: hifa punteada, encargo en vez de globo del usuario, sin compuertas. */
   sub?: { tipoAgente: string; tarea: string; inicio: number };
   etiqueta: string;
@@ -54,23 +66,71 @@ export function Hilo({
   // clase queda, pero la animación de entrada no se repite).
   const [montado] = useState(() => Date.now());
 
-  // Como texto, para que los mismos ids den el mismo conjunto (y no rompan el `memo` de los turnos).
-  const clavesEdiciones = useMemo(() => {
-    const vistos = new Set<string>();
-    const ids = new Set<string>();
-    for (const el of vista.elementos) {
-      if (el.tipo !== "pasos" || vistos.has(el.turno)) continue;
-      for (const id of el.pasos) {
-        const p = vista.pasos[id];
-        if (p && (p.clase === "editar" || p.clase === "escribir") && p.diferencia) {
-          ids.add(id);
-          vistos.add(el.turno);
-          break;
-        }
+  // ── Qué se monta: los últimos turnos, y los anteriores al subir (`DEF-221`) ──
+  // `primero`: la clave del primer bloque montado, o `null` para «los últimos
+  // `TURNOS_MONTADOS`», que siguen al final a medida que llegan turnos nuevos.
+  // Se fija en cuanto la persona sube a leer, para no quitarle nada de arriba.
+  const [primero, setPrimero] = useState<string | null>(null);
+  // Desde dónde lo montado es «en vivo»: lo de antes se cargó al subir y no se
+  // anuncia (`aria-live="off"`), que no es nuevo.
+  const [vivoDesde, setVivoDesde] = useState<string | null>(null);
+  const porDefecto = inicioDeVentana(bloques, TURNOS_MONTADOS);
+  const fijo = primero === null ? -1 : bloques.findIndex((b) => claveDe(b) === primero);
+  const desde = fijo >= 0 ? Math.min(fijo, porDefecto) : porDefecto;
+  const vivoIdx = vivoDesde === null ? -1 : bloques.findIndex((b) => claveDe(b) === vivoDesde);
+  const corteVivo = vivoIdx > desde ? vivoIdx : desde;
+  /** Al cargar lo anterior, dónde estaba el desplazamiento: para dejar a la vista lo mismo. */
+  const ancla = useRef<{ alto: number; top: number } | null>(null);
+  const actual = useRef({ bloques, desde, primero });
+  actual.current = { bloques, desde, primero };
+
+  /** Monta desde el bloque `i` (sin quitar nada de lo montado). `anclar`: sin mover lo que se ve. */
+  const montarDesde = (i: number, anclar: boolean) => {
+    const { bloques: bs, desde: d } = actual.current;
+    if (i >= d || i < 0) return false;
+    const el = ref.current;
+    if (anclar && el) ancla.current = { alto: el.scrollHeight, top: el.scrollTop };
+    flushSync(() => {
+      if (vivoDesde === null) setVivoDesde(claveDe(bs[d]));
+      setPrimero(claveDe(bs[i]));
+    });
+    return true;
+  };
+  const cargarMas = (anclar = true) => {
+    const { bloques: bs, desde: d } = actual.current;
+    return montarDesde(inicioDeVentana(bs, TURNOS_POR_CARGA, d), anclar);
+  };
+
+  // Lo piden de afuera: «Ir al paso», «Ir al mensaje», la compuerta de Alt+P.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const alPedir = (e: Event) => {
+      const destino = (e as CustomEvent<DestinoHilo>).detail;
+      if (!destino) return;
+      const { bloques: bs, desde: d } = actual.current;
+      const i = bloqueDe(bs, destino);
+      if (i >= 0 && i < d) {
+        alFondo.current = false;
+        let j = i;
+        while (j > 0 && bs[j - 1].tipo === "suelto") j--;
+        montarDesde(j, false);
       }
-    }
-    return [...ids].join("\n");
-  }, [vista.elementos, vista.pasos]);
+    };
+    el.addEventListener(EVENTO_CARGAR, alPedir);
+    return () => el.removeEventListener(EVENTO_CARGAR, alPedir);
+  });
+
+  // La primera edición de cada turno, desplegada: un rastro que no cambió de versión no se vuelve a mirar.
+  // Las versiones valen para la vista que las numeró: otra sesión, o la misma redibujada, empieza de cero.
+  const cacheEdiciones = useRef<{ de: string; cache: CacheEdiciones }>({ de: "", cache: new Map() });
+  const deVista = `${vista.id}\u0000${vista.creada}`;
+  if (cacheEdiciones.current.de !== deVista) cacheEdiciones.current = { de: deVista, cache: new Map() };
+  const cache = cacheEdiciones.current.cache;
+  const clavesEdiciones = useMemo(
+    () => clavesDeEdiciones(vista.elementos, vista.pasos, vista.versionesRastro, cache),
+    [vista.elementos, vista.pasos, vista.versionesRastro, cache],
+  );
   const primerasEdiciones = useMemo(() => new Set(clavesEdiciones ? clavesEdiciones.split("\n") : []), [clavesEdiciones]);
 
   const ctx: ContextoRastro = {
@@ -82,25 +142,52 @@ export function Hilo({
   };
 
   // Seguir el final mientras el usuario esté abajo; si subió a leer, no moverlo.
+  // Al cargar lo anterior, lo que se veía queda donde estaba.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && alFondo.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const a = ancla.current;
+    if (a) {
+      ancla.current = null;
+      el.scrollTop = a.top + (el.scrollHeight - a.alto);
+    } else if (alFondo.current) el.scrollTop = el.scrollHeight;
   });
 
   const onScroll = () => {
     const el = ref.current;
-    if (el) alFondo.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (!el) return;
+    alFondo.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const { bloques: bs, desde: d, primero: p } = actual.current;
+    if (!alFondo.current && p === null && bs[d]) {
+      // Subió a leer: lo montado queda fijo (los turnos nuevos no le quitan nada de arriba).
+      setPrimero(claveDe(bs[d]));
+    } else if (alFondo.current && p !== null) {
+      // Volvió al final: se suelta lo cargado de más.
+      setPrimero(null);
+      setVivoDesde(null);
+    }
+    if (el.scrollTop < CERCA_DEL_PRINCIPIO_PX && d > 0) cargarMas();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || e.altKey || e.ctrlKey) return;
     const objetivo = e.target as HTMLElement;
     if (objetivo.closest("input, textarea, pre, .mic-preview")) return;
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[data-nav]") ?? [])];
+    const navegables = () => [...(ref.current?.querySelectorAll<HTMLElement>("[data-nav]") ?? [])];
+    let items = navegables();
     if (!items.length) return;
     // El propio elemento antes que el que lo contiene: una miniatura dentro de un globo es su propia parada.
     let i = items.indexOf(objetivo);
     if (i < 0) i = items.findIndex((x) => x.contains(objetivo));
+    // ↑ desde lo primero cargado, e Inicio: primero se carga lo anterior.
+    if ((e.key === "ArrowUp" && i === 0) || e.key === "Home") {
+      const antes = items[i];
+      if (e.key === "Home" ? montarDesde(0, false) : cargarMas(false)) {
+        alFondo.current = false;
+        items = navegables();
+        i = antes ? items.indexOf(antes) : -1;
+      }
+    }
     let j = i;
     if (e.key === "ArrowDown") j = i < 0 ? 0 : Math.min(items.length - 1, i + 1);
     if (e.key === "ArrowUp") j = i < 0 ? items.length - 1 : Math.max(0, i - 1);
@@ -111,6 +198,17 @@ export function Hilo({
     items[j].scrollIntoView({ block: "nearest" });
   };
 
+  const dibujar = (b: Bloque) => {
+    const k = claveDe(b);
+    const ts = b.tipo === "turno" ? b.ts : "ts" in b.el ? b.el.ts : 0;
+    const entra = ts > montado ? s.entra : "";
+    if (b.tipo === "turno") {
+      return <Turno key={k} bloque={b} vista={vista} ctx={ctx} acciones={acciones} clase={entra} sub={sub} />;
+    }
+    return <Suelto key={k} el={b.el} acciones={acciones} clase={entra} sub={!!sub} estado={vista.estado} />;
+  };
+  const anteriores = desde > 0 ? inicioDeVentana(bloques, TURNOS_POR_CARGA, desde) : 0;
+
   return (
     <div
       ref={ref}
@@ -120,10 +218,17 @@ export function Hilo({
       aria-busy={escribiendo}
       aria-label={etiqueta}
       tabIndex={0}
+      data-hilo=""
       onScroll={onScroll}
       onKeyDown={onKeyDown}
     >
-      {sub && (
+      {desde > 0 && (
+        <button type="button" className={s.cargarAnteriores} onClick={() => cargarMas()}>
+          <ChevronsUp className={s.ico} aria-hidden="true" />
+          Cargar lo anterior · {turnosEntre(bloques, anteriores, desde)}
+        </button>
+      )}
+      {sub && desde === 0 && (
         <>
           <div className={s.marca} data-nav="" tabIndex={-1}>
             <GitFork className={s.ico} aria-hidden="true" />
@@ -132,21 +237,28 @@ export function Hilo({
           {encargo !== undefined && <Encargo texto={encargo} />}
         </>
       )}
-      {bloques.map((b) => {
-        const k = claveDe(b);
-        const ts = b.tipo === "turno" ? b.ts : "ts" in b.el ? b.el.ts : 0;
-        const entra = ts > montado ? s.entra : "";
-        if (b.tipo === "turno") {
-          return (
-            <Turno key={k} bloque={b} vista={vista} ctx={ctx} acciones={acciones} clase={entra} sub={sub} />
-          );
-        }
-        return <Suelto key={k} el={b.el} acciones={acciones} clase={entra} sub={!!sub} estado={vista.estado} />;
-      })}
+      {corteVivo > desde && (
+        // Lo cargado al subir: no es nuevo, no se anuncia.
+        <div className={s.anteriores} aria-live="off">
+          {bloques.slice(desde, corteVivo).map(dibujar)}
+        </div>
+      )}
+      {bloques.slice(corteVivo).map(dibujar)}
+      {final}
       {bloques.length === 0 && !sub && <p className={s.vacioHilo}>Escribe abajo para empezar. Cada nota que Claude toque será un enlace, y nada se ejecuta sin tu permiso.</p>}
     </div>
   );
 }
+
+/** «20 turnos más», los que hay entre `de` y `a`. */
+function turnosEntre(bloques: readonly Bloque[], de: number, a: number): string {
+  let n = 0;
+  for (let i = de; i < a; i++) if (bloques[i].tipo === "turno") n++;
+  return n === 1 ? "1 turno más" : `${n} turnos más`;
+}
+
+/** Desde qué distancia al principio, en px, subir carga lo anterior. */
+const CERCA_DEL_PRINCIPIO_PX = 400;
 
 /** El encargo que Claude le dio a un subagente: a la derecha, punteado, sin ser del usuario (§ 4.11). */
 function Encargo({ texto }: { texto: string }) {

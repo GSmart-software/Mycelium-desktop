@@ -22,6 +22,7 @@
  * solos al reabrir; las tareas y las reservas, no).
  */
 import type { Entrada, EntradaVista } from "@/lib/actividadIa";
+import { haceCuanto } from "@/lib/ia/sesion/formato";
 
 // ── Constantes ──────────────────────────────────────────────────────────────
 
@@ -322,14 +323,8 @@ export function sinReservasDe(reservas: readonly Reserva[], sesiones: Iterable<s
 
 // ── Textos ──────────────────────────────────────────────────────────────────
 
-/** «hace un momento», «hace 3 min», «hace 2 h». */
-export function hace(ms: number): string {
-  const min = Math.floor(Math.max(0, ms) / 60_000);
-  if (min < 1) return "hace un momento";
-  if (min < 60) return `hace ${min} min`;
-  const h = Math.floor(min / 60);
-  return `hace ${h} h`;
-}
+/** «hace un momento», «hace 3 min», «hace 2 h» (`haceCuanto` de `formato.ts`), para un lapso. */
+export const hace = (ms: number): string => haceCuanto(0, ms);
 
 /** «vence en 25 min» (redondeado hacia arriba: «en 0 min» no se dice). */
 export function venceEn(ms: number): string {

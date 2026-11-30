@@ -8,8 +8,11 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 /// La carpeta de configuración de Claude Code: `CLAUDE_CONFIG_DIR` si está, si
@@ -209,17 +212,76 @@ pub fn sesiones_de(dir: &Path, vault: &str) -> Vec<Anterior> {
     out
 }
 
-/// El título de una sesión de la carpeta del proyecto `dir`: el de
-/// `<sesión>/custom-title.json` o, si no, el de su `.jsonl` ([`titulo_de`]).
+/// El nombre de una sesión de la carpeta del proyecto `dir`, **como lo ve
+/// Claude Code** en `/resume` (`DEF-226`): el `custom-title` del final de su
+/// `.jsonl`; si no, el de `<sesión>/custom-title.json`; si no, el resto de
+/// [`titulo_de`] (el `custom-title` del principio, `ai-title`, `summary`, el
+/// primer mensaje). Es el orden de Claude Code 2.1.332
+/// (`customTitleFromTail ?? sidecar ?? customTitle`, y después `aiTitle`).
 pub fn titulo_de_sesion(dir: &Path, id: &str) -> Option<String> {
-    titulo_personalizado(&dir.join(id)).or_else(|| titulo_de(&dir.join(format!("{id}.jsonl"))))
+    titulo_con_sidecar(&dir.join(format!("{id}.jsonl")), || titulo_personalizado(&dir.join(id)))
 }
 
-/// `<sesión>/custom-title.json` (`{"customTitle": "…"}`), si Claude Code lo dejó.
+/// `<sesión>/custom-title.json` (`{"customTitle": "…", "by": …, "at": …}`), si Claude Code lo dejó.
 fn titulo_personalizado(dir_sesion: &Path) -> Option<String> {
     let texto = std::fs::read_to_string(dir_sesion.join("custom-title.json")).ok()?;
     let v: Value = serde_json::from_str(&texto).ok()?;
     limpio(v.get("customTitle")?.as_str()?)
+}
+
+/// Renombra una sesión de Claude Code **que no está corriendo**, escribiendo
+/// lo mismo que escribe Claude Code al renombrarla (`saveCustomTitle` de
+/// 2.1.332, observado en las transcripciones y en el binario): una línea
+/// `{"type":"custom-title","customTitle":…,"sessionId":…}` al final del
+/// `.jsonl` y el *sidecar* `<sesión>/custom-title.json` con
+/// `{"customTitle":…,"by":"user","at":<ISO>}`. Con la sesión viva no sirve:
+/// Claude Code vuelve a escribir el título que tiene en memoria (el panel la
+/// renombra con `/rename`, orden `renombrar` del adaptador). `DEF-226`.
+pub fn renombrar_transcripcion(dir: &Path, id: &str, titulo: &str) -> Result<(), String> {
+    use std::io::Write;
+    if !es_uuid(id) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    let ruta = dir.join(format!("{id}.jsonl"));
+    if !ruta.is_file() {
+        return Err("Claude Code todavía no guardó esta sesión: no hay nada que renombrar.".into());
+    }
+    let linea = json!({ "type": "custom-title", "customTitle": titulo, "sessionId": id }).to_string();
+    // Si la última línea quedó sin salto (un corte), la nueva va en la suya.
+    let termina_en_salto = {
+        let mut f = File::open(&ruta).map_err(|e| format!("No se pudo leer la sesión de Claude Code: {e}"))?;
+        let largo = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut ultimo = [0u8; 1];
+        largo == 0 || (f.seek(SeekFrom::Start(largo - 1)).is_ok() && f.read_exact(&mut ultimo).is_ok() && ultimo[0] == b'\n')
+    };
+    let texto = format!("{}{linea}\n", if termina_en_salto { "" } else { "\n" });
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&ruta)
+        .and_then(|mut f| f.write_all(texto.as_bytes()))
+        .map_err(|e| format!("No se pudo renombrar la sesión de Claude Code: {e}"))?;
+    let carpeta = dir.join(id);
+    let sidecar = json!({ "customTitle": titulo, "by": "user", "at": ms_a_iso(ahora_ms()) }).to_string();
+    std::fs::create_dir_all(&carpeta)
+        .and_then(|_| std::fs::write(carpeta.join("custom-title.json"), sidecar))
+        .map_err(|e| format!("No se pudo renombrar la sesión de Claude Code: {e}"))
+}
+
+/// Una fecha ISO 8601 en UTC con milisegundos (`2026-11-30T14:33:00.123Z`), el
+/// inverso de [`iso_a_ms`] (algoritmo «civil_from_days» de Howard Hinnant).
+pub fn ms_a_iso(ms: i64) -> String {
+    let (dias, resto) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let z = dias + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (h, mi, s, milis) = (resto / 3_600_000, resto / 60_000 % 60, resto / 1000 % 60, resto % 1000);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{milis:03}Z")
 }
 
 fn limpio(s: &str) -> Option<String> {
@@ -253,7 +315,14 @@ fn lineas_completas(bytes: &[u8], desde_el_principio: bool) -> Vec<&[u8]> {
 /// El título de una sesión según su `.jsonl`: el último `custom-title`, si no
 /// el último `ai-title` o `summary` (en el final del archivo, y si no en el
 /// principio), y si no el primer mensaje del usuario, recortado.
+#[cfg(test)]
 pub fn titulo_de(ruta: &Path) -> Option<String> {
+    titulo_con_sidecar(ruta, || None)
+}
+
+/// [`titulo_de`], con el *sidecar* (`custom-title.json`) entre el
+/// `custom-title` del final y el del principio, como Claude Code.
+fn titulo_con_sidecar(ruta: &Path, sidecar: impl FnOnce() -> Option<String>) -> Option<String> {
     let mut f = File::open(ruta).ok()?;
     let largo = f.metadata().ok()?.len();
     let mut cabeza = Vec::new();
@@ -279,7 +348,12 @@ pub fn titulo_de(ruta: &Path) -> Option<String> {
     } else {
         lineas_completas(&cabeza, true)
     };
-    let cola_lineas = cola.as_ref().map(|(c, pegada)| lineas_completas(c, *pegada)).unwrap_or_default();
+    // Si el archivo entra en la cabeza, su final es la cabeza misma (para el
+    // orden del `custom-title` del final frente al sidecar).
+    let cola_lineas = match &cola {
+        Some((c, pegada)) => lineas_completas(c, *pegada),
+        None => cabeza_lineas.clone(),
+    };
 
     let buscar = |lineas: &[&[u8]], tipo: &str, campo: &str| -> Option<String> {
         let marca = format!("\"type\":\"{tipo}\"");
@@ -292,7 +366,13 @@ pub fn titulo_de(ruta: &Path) -> Option<String> {
             limpio(v.get(campo)?.as_str()?)
         })
     };
-    for (tipo, campo) in [("custom-title", "customTitle"), ("ai-title", "aiTitle"), ("summary", "summary")] {
+    let personalizado = buscar(&cola_lineas, "custom-title", "customTitle")
+        .or_else(sidecar)
+        .or_else(|| buscar(&cabeza_lineas, "custom-title", "customTitle"));
+    if let Some(t) = personalizado {
+        return Some(recortar(&t, 200));
+    }
+    for (tipo, campo) in [("ai-title", "aiTitle"), ("summary", "summary")] {
         if let Some(t) = buscar(&cola_lineas, tipo, campo).or_else(|| buscar(&cabeza_lineas, tipo, campo)) {
             return Some(recortar(&t, 200));
         }
@@ -341,63 +421,102 @@ fn texto_de_contenido(c: &Value) -> Option<String> {
 
 // ── Transcripción de un subagente ───────────────────────────────────────────
 
-/// Tope de la salida de un paso y de la entrada que se reenvía.
-const TOPE_SALIDA: usize = 4000;
+/// Tope de la entrada que se reenvía (entera, o nada).
 const TOPE_ENTRADA: usize = 16 * 1024;
 /// Tope de líneas de una diferencia.
 const TOPE_DIFERENCIA: usize = 400;
 
-/// La clase de un paso según la herramienta (`ClasePaso` de `protocolo.ts`).
-pub fn clase_de(herramienta: &str) -> &'static str {
-    match herramienta {
-        "Read" | "NotebookRead" => "leer",
-        "Grep" | "Glob" | "LS" | "ToolSearch" => "buscar",
-        "Edit" | "MultiEdit" | "NotebookEdit" => "editar",
-        "Write" => "escribir",
-        "Bash" | "PowerShell" | "BashOutput" | "KillShell" | "Monitor" => "ejecutar",
-        "WebFetch" | "WebSearch" => "web",
-        "TodoWrite" | "TaskCreate" | "TaskUpdate" => "plan",
-        "Task" | "Agent" => "agente",
-        h if h.starts_with("mcp__") => "mcp",
-        _ => "otro",
-    }
+/// La tabla de herramientas que comparte con el mod (`recursos/mod-claude/hooks/herramientas.js`):
+/// la clase, las claves del objeto y los topes. Así un paso se ve igual en vivo
+/// (lo traduce el mod) que en una sesión anterior o en la vista de un subagente
+/// (lo traduce esto). Lo que sigue a `export default` es JSON estricto.
+const TABLA_HERRAMIENTAS: &str = include_str!("../../recursos/mod-claude/hooks/herramientas.js");
+
+#[derive(Deserialize)]
+struct Tabla {
+    topes: Topes,
+    herramientas: HashMap<String, Herramienta>,
 }
 
-/// Una ruta del vault, relativa y con `/`; si no es del vault, tal cual.
+#[derive(Deserialize)]
+struct Topes {
+    /// Tope de la salida de un paso, en unidades UTF-16 (como `String.length`).
+    salida: usize,
+}
+
+#[derive(Deserialize)]
+struct Herramienta {
+    clase: String,
+    #[serde(default)]
+    objeto: Vec<String>,
+    #[serde(default)]
+    ruta: bool,
+}
+
+fn tabla() -> &'static Tabla {
+    static TABLA: OnceLock<Tabla> = OnceLock::new();
+    TABLA.get_or_init(|| {
+        let json = TABLA_HERRAMIENTAS
+            .rsplit_once("export default")
+            .map(|(_, json)| json.trim().trim_end_matches(';'))
+            .expect("herramientas.js sin `export default`");
+        serde_json::from_str(json).expect("herramientas.js: lo que sigue a `export default` no es JSON estricto")
+    })
+}
+
+/// La clase de un paso según la herramienta (`ClasePaso` de `protocolo.ts`).
+pub fn clase_de(herramienta: &str) -> &'static str {
+    if herramienta.starts_with("mcp__") {
+        return "mcp";
+    }
+    tabla().herramientas.get(herramienta).map_or("otro", |h| h.clase.as_str())
+}
+
+/// Una ruta del vault, relativa y con `/` («.» si es el vault); si no es del vault, tal cual.
 pub fn relativa(vault: &str, ruta: &str) -> String {
     let norm = |s: &str| s.replace('\\', "/");
     let r = norm(ruta);
     let v = norm(vault.trim_end_matches(['/', '\\']));
+    if v.is_empty() {
+        return ruta.to_string();
+    }
+    if r.eq_ignore_ascii_case(&v) {
+        return ".".to_string();
+    }
     if r.len() > v.len() + 1 && r.get(..v.len()).is_some_and(|p| p.eq_ignore_ascii_case(&v)) && r.as_bytes()[v.len()] == b'/' {
         return r[v.len() + 1..].to_string();
     }
     ruta.to_string()
 }
 
-/// Sobre qué actúa un paso, para el `objeto` del evento.
-fn objeto_de(vault: &str, entrada: &Value) -> Option<String> {
-    let s = |k: &str| entrada.get(k).and_then(Value::as_str);
-    if let Some(r) = s("file_path").or_else(|| s("notebook_path")) {
-        return Some(relativa(vault, r));
+/// Sobre qué actúa un paso, para el `objeto` del evento: las claves que dice la
+/// tabla, en orden; de un MCP, «servidor · herramienta» (como `objetoPaso` de `pasos.js`).
+fn objeto_de(vault: &str, herramienta: &str, entrada: &Value) -> Option<String> {
+    if let Some(resto) = herramienta.strip_prefix("mcp__") {
+        return Some(resto.split("__").collect::<Vec<_>>().join(" · "));
     }
-    s("command")
-        .or_else(|| s("pattern"))
-        .or_else(|| s("url"))
-        .or_else(|| s("query"))
-        .or_else(|| s("description"))
-        .or_else(|| s("path"))
-        .map(|o| recortar(o, 300))
+    let h = tabla().herramientas.get(herramienta)?;
+    let valor = h.objeto.iter().find_map(|k| entrada.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()))?;
+    Some(if h.ruta { relativa(vault, valor) } else { valor.to_string() })
 }
 
+/// La salida de un paso, recortada como en `salidaRecortada` de `pasos.js`.
 fn recortar_salida(s: &str) -> String {
-    if s.len() <= TOPE_SALIDA {
+    let tope = tabla().topes.salida;
+    let total: usize = s.encode_utf16().count();
+    if total <= tope {
         return s.to_string();
     }
-    let mut corte = TOPE_SALIDA;
-    while !s.is_char_boundary(corte) {
-        corte -= 1;
+    let mut unidades = 0;
+    let mut corte = 0;
+    for (i, c) in s.char_indices() {
+        if unidades + c.len_utf16() > tope {
+            break;
+        }
+        unidades += c.len_utf16();
+        corte = i + c.len_utf8();
     }
-    format!("{}…", &s[..corte])
+    format!("{}\n… [{} caracteres más]", &s[..corte], total - unidades)
 }
 
 /// La salida de un `tool_result` como texto.
@@ -610,7 +729,7 @@ fn traducir<I: Iterator<Item = String>>(lineas: I, vault: &str, sesion: &str, ag
                     let mut campos = obj(json!({
                         "turno": turno, "paso": paso, "herramienta": herramienta, "clase": clase_de(herramienta),
                     }));
-                    if let Some(o) = objeto_de(vault, &entrada) {
+                    if let Some(o) = objeto_de(vault, herramienta, &entrada) {
                         campos.insert("objeto".into(), json!(o));
                     }
                     if serde_json::to_string(&entrada).map(|s| s.len() <= TOPE_ENTRADA).unwrap_or(false) {
@@ -834,6 +953,35 @@ mod tests {
         assert_eq!(relativa(r"C:\V", r"C:\Vecino\a.md"), r"C:\Vecino\a.md");
         // Un corte que cae en medio de un carácter no entra en pánico.
         assert_eq!(relativa("C:/Vó", "C:/éV/a.md"), "C:/éV/a.md");
+        // El vault mismo es «.», como en el mod.
+        assert_eq!(relativa(r"C:\V\", r"C:\V"), ".");
+    }
+
+    /// Los mismos casos que `prueba/test-herramientas.mjs` del mod: un paso se ve
+    /// igual en vivo y desde una transcripción.
+    #[test]
+    fn traductor_igual_que_el_mod() {
+        let casos: Value = serde_json::from_str(include_str!("../../recursos/mod-claude/prueba/casos-herramientas.json")).unwrap();
+        let vault = casos["vault"].as_str().unwrap();
+        for c in casos["casos"].as_array().unwrap() {
+            let h = c["herramienta"].as_str().unwrap();
+            assert_eq!(clase_de(h), c["clase"].as_str().unwrap(), "{h}");
+            assert_eq!(objeto_de(vault, h, &c["entrada"]).as_deref(), c["objeto"].as_str(), "{h}");
+        }
+    }
+
+    #[test]
+    fn salida_recortada_como_en_el_mod() {
+        let tope = tabla().topes.salida;
+        assert_eq!(tope, 8 * 1024);
+        assert_eq!(recortar_salida("corto"), "corto");
+        let largo = "x".repeat(tope + 5);
+        assert_eq!(recortar_salida(&largo), format!("{}\n… [5 caracteres más]", "x".repeat(tope)));
+        // Se cuenta en UTF-16, como `String.length`: «ó» vale 1 y un emoji, 2.
+        let con_acento = "ó".repeat(tope + 1);
+        assert_eq!(recortar_salida(&con_acento), format!("{}\n… [1 caracteres más]", "ó".repeat(tope)));
+        let con_emoji = format!("{}😀", "x".repeat(tope - 1));
+        assert_eq!(recortar_salida(&con_emoji), format!("{}\n… [2 caracteres más]", "x".repeat(tope - 1)));
     }
 
     fn temporal(nombre: &str) -> PathBuf {
@@ -890,6 +1038,49 @@ mod tests {
         assert!(sesiones_de(&d, r"C:\V-").is_empty());
         assert!(sesiones_de(&d, r"C:\W").is_empty());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn renombrar_una_sesion_parada_escribe_lo_mismo_que_claude_code() {
+        let d = temporal("renombrar");
+        let id = "11111111-2222-3333-4444-555555555555";
+        let ruta = d.join(format!("{id}.jsonl"));
+        // Sin transcripción no hay sesión de Claude Code que renombrar.
+        assert!(renombrar_transcripcion(&d, id, "X").is_err());
+        assert!(renombrar_transcripcion(&d, "../x", "X").is_err());
+        // Una sesión con su título de IA y un sidecar viejo (de un `/rename` anterior).
+        std::fs::write(&ruta, concat!(
+            r#"{"type":"user","cwd":"C:\\V","message":{"role":"user","content":"hola"}}"#, "\n",
+            r#"{"type":"ai-title","aiTitle":"Automático","sessionId":"11111111-2222-3333-4444-555555555555"}"#,
+        ))
+        .unwrap();
+        std::fs::create_dir_all(d.join(id)).unwrap();
+        std::fs::write(d.join(id).join("custom-title.json"), r#"{"customTitle":"Viejo"}"#).unwrap();
+        assert_eq!(titulo_de_sesion(&d, id).as_deref(), Some("Viejo"), "el sidecar gana al ai-title");
+        renombrar_transcripcion(&d, id, "Nombre nuevo").unwrap();
+        assert_eq!(titulo_de_sesion(&d, id).as_deref(), Some("Nombre nuevo"));
+        let texto = std::fs::read_to_string(&ruta).unwrap();
+        // La línea cortada no se pega con la nueva: cada una, en la suya.
+        let ultima = texto.lines().last().unwrap();
+        let v: Value = serde_json::from_str(ultima).unwrap();
+        assert_eq!(v, json!({ "type": "custom-title", "customTitle": "Nombre nuevo", "sessionId": id }));
+        assert!(texto.ends_with('\n'));
+        assert!(texto.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()));
+        let sidecar: Value = serde_json::from_str(&std::fs::read_to_string(d.join(id).join("custom-title.json")).unwrap()).unwrap();
+        assert_eq!((sidecar["customTitle"].as_str(), sidecar["by"].as_str()), (Some("Nombre nuevo"), Some("user")));
+        assert!(iso_a_ms(sidecar["at"].as_str().unwrap()).is_some());
+        // Un `custom-title` al final de la transcripción manda sobre el sidecar
+        // (un `/rename` de una versión que no lo escribe).
+        std::fs::write(d.join(id).join("custom-title.json"), r#"{"customTitle":"Sidecar"}"#).unwrap();
+        assert_eq!(titulo_de_sesion(&d, id).as_deref(), Some("Nombre nuevo"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn fecha_iso_ida_y_vuelta() {
+        for iso in ["1970-01-01T00:00:00.000Z", "2026-11-30T14:33:09.123Z", "2024-02-29T23:59:59.999Z", "2000-03-01T00:00:00.001Z"] {
+            assert_eq!(ms_a_iso(iso_a_ms(iso).unwrap()), iso);
+        }
     }
 
     #[test]

@@ -62,7 +62,8 @@ export type Paso = {
   /**
    * Un paso que no es una herramienta, sino algo que Mycelium arma con los
    * eventos: el razonamiento («Pensó · 4 s»), un reintento, el plan
-   * («Armó el plan · 3 pasos») o un aviso de la cola («Le avisaste…»).
+   * («Armó el plan · 3 pasos»), un aviso de la cola («Le avisaste…») o el
+   * fin de un subagente («Terminó Explore: …»).
    */
   especial?: EspecialPaso;
   /** El texto de un paso especial: el motivo de un reintento, lo que se avisó. */
@@ -78,7 +79,17 @@ export type Paso = {
 };
 
 /** Lo que no es una herramienta pero va en el rastro (ver `Paso.especial`). */
-export type EspecialPaso = "pensar" | "reintento" | "plan" | "aviso";
+export type EspecialPaso =
+  | "pensar"
+  | "reintento"
+  | "plan"
+  | "aviso"
+  /**
+   * Un subagente terminó (`DEF-222`): «Terminó Explore: <tarea> · 4 pasos · 9 s».
+   * `agentes[0]` es el agente; `texto`, su tipo; `objeto`, su tarea; `resumen`,
+   * sus pasos y su duración.
+   */
+  | "agente_fin";
 
 /** De qué es una marca centrada: decide cómo la arma la interfaz (con la hora local). */
 export type ClaseMarca =
@@ -226,7 +237,8 @@ export type VistaSesion = {
   modelos: ModeloDisponible[];
   comandos: ComandoDisponible[];
   elementos: Elemento[];
-  pasos: Record<IdPaso, Paso>;
+  /** Los pasos de la sesión, por id: se leen con `pasoDe` y `todosLosPasos`. */
+  pasos: MapaPasos;
   agentes: Record<IdAgente, VistaAgente>;
   /** Orden de los agentes para la mitad de abajo del panel. */
   ordenAgentes: IdAgente[];
@@ -234,7 +246,6 @@ export type VistaSesion = {
   permisosPendientes: IdPermiso[];
   actividad: Actividad;
   consumo: Consumo;
-  cola: MensajeEnCola[];
   turnoActual?: IdTurno;
   ultimoTurnoMs?: number;
   creada: number;
@@ -260,7 +271,86 @@ export type VistaSesion = {
   paraEnviar?: boolean;
   /** Turnos en orden de llegada (para los subagentes recientes). */
   turnos?: IdTurno[];
+  /**
+   * Sube cada vez que cambia un paso de editar o escribir: lo que derivan
+   * «Cambios n» (`cambiosDeSesion`) y las notas tocadas (`notasTocadas`) solo
+   * se recalcula cuando sube, no con cada paso de la sesión.
+   */
+  versionCambios?: number;
+  /**
+   * Una versión por rastro de la conversación (por el id de su elemento
+   * `pasos`), que sube cuando cambia uno de sus pasos o un subagente que se ve
+   * en él (lanzado por uno de sus pasos o terminado ahí). Un turno cuyos
+   * rastros no cambiaron de versión no se vuelve a dibujar (`turnoIgual`).
+   * Por rastro y no por turno: un turno largo se parte en varios bloques (un
+   * mensaje, una marca en medio) y cada uno se redibuja solo por lo suyo.
+   */
+  versionesRastro?: Record<string, number>;
 };
+
+// ── Los pasos de una sesión, en cubetas ─────────────────────────────────────
+
+/**
+ * Los pasos de una sesión, repartidos en `CUBETAS_PASOS` cubetas por un hash
+ * del id. Inmutable como el resto de la vista: cambiar un paso copia la lista
+ * de cubetas y **una** cubeta, no el mapa entero (una sesión larga tiene miles
+ * de pasos y se copiaban todos en cada lote, `DEF-221`).
+ */
+export type MapaPasos = {
+  readonly cubetas: readonly Readonly<Record<IdPaso, Paso>>[];
+  /** Cuántos pasos hay. */
+  readonly total: number;
+};
+
+export const CUBETAS_PASOS = 64;
+
+/** La cubeta de un id (FNV-1a de 32 bits). */
+export function cubetaDe(id: IdPaso): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) % CUBETAS_PASOS;
+}
+
+/**
+ * Una cubeta: sin prototipo, para que un id cualquiera (incluso `__proto__`)
+ * sea una clave como las demás. `copia`: con las claves de esa otra.
+ */
+export function cubetaNueva(copia?: Readonly<Record<IdPaso, Paso>>): Record<IdPaso, Paso> {
+  const c = Object.create(null) as Record<IdPaso, Paso>;
+  return copia ? Object.assign(c, copia) : c;
+}
+
+export function pasosVacios(): MapaPasos {
+  return { cubetas: Array.from({ length: CUBETAS_PASOS }, () => cubetaNueva()), total: 0 };
+}
+
+/** El paso de ese id, si está. */
+export function pasoDe(pasos: MapaPasos, id: IdPaso): Paso | undefined {
+  const c = pasos.cubetas[cubetaDe(id)];
+  return Object.prototype.hasOwnProperty.call(c, id) ? c[id] : undefined;
+}
+
+/** Todos los pasos (en el orden de las cubetas, no en el de llegada). */
+export function todosLosPasos(pasos: MapaPasos): Paso[] {
+  const todos: Paso[] = [];
+  for (const c of pasos.cubetas) for (const id in c) todos.push(c[id]);
+  return todos;
+}
+
+/** Un mapa armado de una lista de pasos (para pruebas y vistas armadas a mano). */
+export function mapaDePasos(lista: readonly Paso[]): MapaPasos {
+  const cubetas: Record<IdPaso, Paso>[] = Array.from({ length: CUBETAS_PASOS }, () => cubetaNueva());
+  let total = 0;
+  for (const p of lista) {
+    const c = cubetas[cubetaDe(p.id)];
+    if (!Object.prototype.hasOwnProperty.call(c, p.id)) total++;
+    c[p.id] = p;
+  }
+  return { cubetas, total };
+}
 
 /** Una `VistaSesion` nueva, antes de cualquier evento. */
 export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
@@ -272,14 +362,13 @@ export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
     modelos: [],
     comandos: [],
     elementos: [],
-    pasos: {},
+    pasos: pasosVacios(),
     agentes: {},
     ordenAgentes: [],
     plan: [],
     permisosPendientes: [],
     actividad: { verbo: "Conectando", desde: ahora, tono: "quieta" },
     consumo: { limites: [] },
-    cola: [],
     creada: ahora,
     actualizada: ahora,
   };

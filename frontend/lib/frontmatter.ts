@@ -728,21 +728,44 @@ export function aliasesDeValores(valores: readonly (string | number | boolean)[]
   return salida;
 }
 
-/** Los alias de una nota ya parseada. Un frontmatter no interpretado no declara ninguno. */
-export function aliasesDeFrontmatter(fm: Frontmatter): string[] {
-  if (!fm.hay || !fm.soportado) return [];
-  const valores: (string | number | boolean)[] = [];
-  for (const p of fm.props) {
-    if (!esClaveAlias(p.clave)) continue;
-    if (Array.isArray(p.valor)) valores.push(...p.valor);
-    else valores.push(p.valor);
-  }
-  return aliasesDeValores(valores);
+/** Un escalar del frontmatter normalizado a texto (así se guarda en el índice). */
+function escalarATexto(valor: string | number | boolean): string {
+  return typeof valor === "boolean" ? (valor ? "true" : "false") : String(valor);
 }
 
-/** Los alias de una nota a partir de su texto. */
-export function aliasesDe(texto: string): string[] {
-  return aliasesDeFrontmatter(separarFrontmatter(texto));
+/** Valores indexables de una propiedad: una entrada por elemento de la lista. */
+export function valoresIndexables(p: Propiedad): string[] {
+  return Array.isArray(p.valor) ? p.valor.map((v) => String(v)) : [escalarATexto(p.valor)];
+}
+
+/**
+ * Una fila de la tabla `propiedades` del índice (`lib/db/propiedades.ts`):
+ * clave, valor, tipo y orden en su lista.
+ */
+export type FilaPropiedad = { c: string; v: string; t: string; o: number };
+
+/**
+ * Las filas de `propiedades` que salen del frontmatter (una por elemento de
+ * lista). Un frontmatter no interpretado no da ninguna.
+ */
+export function filasDePropiedades(fm: Frontmatter): FilaPropiedad[] {
+  if (!fm.hay || !fm.soportado) return [];
+  const filas: FilaPropiedad[] = [];
+  for (const p of fm.props) {
+    const valores = valoresIndexables(p);
+    for (let i = 0; i < valores.length; i++) {
+      filas.push({ c: p.clave, v: valores[i], t: p.tipo, o: i });
+    }
+  }
+  return filas;
+}
+
+/**
+ * Los alias que declaran unas filas ya derivadas (`filasDePropiedades`) de una
+ * nota. Es lo que usa el índice para saber si los alias cambiaron.
+ */
+export function aliasesDeFilas(filas: readonly FilaPropiedad[]): string[] {
+  return aliasesDeValores(filas.filter((f) => esClaveAlias(f.c)).map((f) => f.v));
 }
 
 /**
@@ -764,7 +787,7 @@ export function agregarAlias(texto: string, alias: string): string | null {
   if (limpio === "") return null;
   const fm = separarFrontmatter(texto);
   if (fm.hay && !fm.soportado) return null;
-  if (aliasesDeFrontmatter(fm).some((a) => a.toLowerCase() === limpio.toLowerCase())) return texto;
+  if (aliasesDeFilas(filasDePropiedades(fm)).some((a) => a.toLowerCase() === limpio.toLowerCase())) return texto;
   const existente = fm.hay && fm.soportado ? fm.props.find((p) => esClaveAlias(p.clave)) : undefined;
   if (!existente) return ponerPropiedad(texto, "aliases", [limpio], "lista");
   const previos = Array.isArray(existente.valor)

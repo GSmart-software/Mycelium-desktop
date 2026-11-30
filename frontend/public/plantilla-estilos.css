@@ -1193,8 +1193,8 @@
 /* ============================================================================
    24) EL PANEL DE CLAUDE   (la pestaña de conversación con Claude Code)
    ----------------------------------------------------------------------------
-   La pestaña entera es .mic-claude; adentro, el panel de sesiones y
-   subagentes es .mic-claude-sesiones y la barra de consumo del pie,
+   La pestaña entera es .mic-claude; adentro, el panel de sesiones es
+   .mic-claude-sesiones y la barra de consumo del pie,
    .mic-claude-consumo. Sus colores derivados se redefinen en .mic-claude:
      --mic-claude-hifa         la línea del turno y la red de sesiones
      --mic-claude-tenue        el texto secundario (siempre legible)

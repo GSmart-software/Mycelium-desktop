@@ -40,8 +40,7 @@ import {
   abiertaAlLado,
   asegurarVista,
   detectarClaude,
-  enviarPrimerMensaje,
-  estaViva,
+  sesionViva,
   iniciarSesionEnTerminal,
   lanzarSesion,
   cargarSesionDeEjemplo,
@@ -58,7 +57,8 @@ import { desprender, escucharDesprendidas, traerAqui, volverAMycelium } from "@/
 import { esBorrador, tabIdDeSesion } from "@/lib/claude/pestana";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { ANCHO_CHAT_MIN, ANCHO_TABLERO_MIN, useClaudeUi } from "@/stores/claudeUiStore";
-import { iniciarEscuchaPanelClaude, usePanelClaude } from "@/stores/panelClaudeStore";
+import { iniciarEscuchaPanelClaude, usePanelClaude, useVista, useVistaPor } from "@/stores/panelClaudeStore";
+import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { useTablero } from "@/stores/tableroStore";
 import { BarraConsumo } from "./BarraConsumo";
 import { CabeceraChat } from "./CabeceraChat";
@@ -280,12 +280,15 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const origen = useMemo<Origen>(() => ({ paneId, tabId }), [paneId, tabId]);
   const raiz = useRef<HTMLDivElement>(null);
 
-  const vista = usePanelClaude((s) => s.sesiones[sesion]);
+  // Solo lo que el cascarón lee de la vista: con la vista entera se volvía a
+  // dibujar la pestaña con cada evento (`DEF-221`).
+  const hayVista = useVista(sesion, () => true) ?? false;
+  const estado = useVista(sesion, (v) => v.estado);
+  const conConsumo = useVista(sesion, (v) => v.capacidades.includes("consumo")) ?? false;
   const deteccion = useClaudeUi((s) => s.deteccion);
   const desprendida = useClaudeUi((s) => s.desprendidas[sesion]);
   const lanzada = useClaudeUi((s) => s.lanzadas[sesion]);
-  const demo = useClaudeUi((s) => s.demos[sesion] === true);
-  const primerMensaje = useClaudeUi((s) => s.primerMensaje[sesion]);
+  const demo = usePanelClaude((s) => s.demos[sesion] === true);
   const izqGlobal = useClaudeUi((s) => s.izqPlegado);
   const tableroPlegado = useClaudeUi((s) => s.tableroPlegado);
   const anchoTablero = useClaudeUi((s) => s.anchoTablero);
@@ -347,13 +350,8 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
     if (ancho === "ancho") setCajon(false);
   }, [ancho]);
 
-  // ── El primer mensaje de una sesión nueva sale cuando el adaptador saluda ──
-  useEffect(() => {
-    if (primerMensaje && vista?.estado === "quieta") enviarPrimerMensaje(sesion);
-  }, [primerMensaje, vista?.estado, sesion]);
-
   // ── «El complemento no respondió»: una sola espera, sin cronómetro ──
-  const esperandoHola = !!lanzada && (!vista || vista.estado === "sin_conexion");
+  const esperandoHola = !!lanzada && (!hayVista || estado === "sin_conexion");
   useEffect(() => {
     setSinRespuesta(false);
     if (!esperandoHola || !lanzada) return;
@@ -380,11 +378,11 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   else if (deteccion === "error" || !deteccion.instalado) fase = "sinclaude";
   else if (deteccion.sesionIniciada === false) fase = "sinlogin";
   else if (esBorrador(sesion)) fase = "nueva";
-  else if (!vista) fase = "cargando";
-  else if (esperandoHola || (vista.estado === "arrancando" && !!lanzada)) fase = sinRespuesta ? "norespondio" : "arrancando";
+  else if (!hayVista) fase = "cargando";
+  else if (esperandoHola || (estado === "arrancando" && !!lanzada)) fase = sinRespuesta ? "norespondio" : "arrancando";
   else fase = "sesion";
 
-  const conTablero = fase === "sesion" && !!vista;
+  const conTablero = fase === "sesion" && hayVista;
   const tableroComo = ancho === "ancho" ? (tableroPlegado ? "plegado" : "abierto") : "no";
 
   // ── Atajos de la pestaña (spec § 8) ──
@@ -563,12 +561,9 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
           sesion={sesion}
           agente={agente}
           onVolver={() => setAgente(null)}
-          onMostrarAgentes={() => {
-            plegarIzq(false);
-            const m = useClaudeUi.getState().mitades;
-            if (m === "ag" || m === "ambas") useClaudeUi.getState().setMitades(m === "ambas" ? "ses" : "");
-          }}
-          onAbrirAgente={(a) => setAgente(a)}
+          // Estable (el `set` de React): entra en el `memo` de cada turno de la
+          // conversación; una función nueva por evento los volvía a dibujar todos.
+          onAbrirAgente={setAgente}
         />
       );
       break;
@@ -590,7 +585,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
     );
   }
 
-  const terminada = fase === "sesion" && vista?.estado === "terminada" && !demo;
+  const terminada = fase === "sesion" && estado === "terminada" && !demo;
   const derecha = hayMods ? vistaDerecha : "tablero";
   const selector = hayMods ? <SelectorDerecho actual={derecha} paneles={panelesMods} porDecidir={porDecidirTablero} /> : undefined;
   const tira = izqPlegado || ancho === "angosto";
@@ -629,9 +624,9 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
           ventanaPropia={ventanaPropia}
         />
         <div className={styles.chat}>
-          {fase === "sesion" && vista && !agente && (
-            <CabeceraChat
-              vista={vista}
+          {fase === "sesion" && hayVista && !agente && (
+            <CabeceraDeSesion
+              sesion={sesion}
               origen={origen}
               demo={demo}
               ventanaPropia={ventanaPropia}
@@ -651,7 +646,7 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
                 <b>La sesión terminó.</b> La conversación y el tablero quedan a la vista.
               </span>
               <span className={styles.acc}>
-                {estaViva(sesion) ? null : (
+                {sesionViva(sesion) ? null : (
                   <button type="button" className={`${styles.btn} ${styles.chico} ${styles.prim}`} onClick={() => void retomar(sesion)}>
                     Retomar
                   </button>
@@ -690,10 +685,31 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
             )}
           </div>
         )}
+        {/* Debajo de la conversación y del tablero, no del panel de sesiones (`DEF-227`). */}
+        {fase === "sesion" && hayVista && conConsumo && (
+          <div className={styles.pie}>
+            <ConsumoDeSesion sesion={sesion} />
+          </div>
+        )}
       </div>
-      {fase === "sesion" && vista && vista.capacidades.includes("consumo") && <BarraConsumo consumo={vista.consumo} />}
     </div>
   );
+}
+
+/** Lo que la cabecera lee de la vista (con `consumo` solo en el límite: decide qué límite se nombra). */
+const CAMPOS_CABECERA: readonly (keyof VistaSesion)[] = ["id", "titulo", "estado", "capacidades"];
+const consumoSiLimite = (v: VistaSesion) => (v.estado === "limite" ? v.consumo : null);
+
+/** La cabecera del chat, suscrita solo a lo que muestra. */
+function CabeceraDeSesion({ sesion, ...props }: { sesion: IdSesion } & Omit<React.ComponentProps<typeof CabeceraChat>, "vista">) {
+  const vista = useVistaPor(sesion, CAMPOS_CABECERA, consumoSiLimite);
+  return vista ? <CabeceraChat vista={vista} {...props} /> : null;
+}
+
+/** La barra de consumo, suscrita solo al consumo de la sesión. */
+function ConsumoDeSesion({ sesion }: { sesion: IdSesion }) {
+  const consumo = useVista(sesion, (v) => v.consumo);
+  return consumo ? <BarraConsumo consumo={consumo} /> : null;
 }
 
 /** ¿Está la sección dentro de otra de la lista? (Para no contar dos veces.) */

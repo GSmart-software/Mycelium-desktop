@@ -29,9 +29,6 @@ export type ModoGrafica = "claro" | "oscuro";
 /** Los grupos de archivos que comparten color en todas las gráficas. */
 export type GrupoGrafica = "notas" | "imagenes" | "pdf" | "visuales" | "otros";
 
-/** Orden del anillo y de la barra apilada; el último toca al primero. */
-export const ORDEN_ANILLO: readonly GrupoGrafica[] = ["notas", "imagenes", "pdf", "visuales", "otros"];
-
 /**
  * Orden de la torta por tamaño típico de un vault (lo que más pesa, primero).
  * Es el orden en que se declaran las porciones en Mermaid y, por eso, el de

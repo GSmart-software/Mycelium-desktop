@@ -102,7 +102,8 @@ export function estiloDeTexto(simbolo: string): "hecha" | "cancelada" | null {
  * Cambia el símbolo del marcador que empieza en `pos` (el `[`) dentro de
  * `texto`. Devuelve el texto nuevo, o `null` si en `pos` no hay un marcador —el
  * documento cambió desde que se dibujó la casilla—: mejor no tocar nada que
- * escribir sobre otra cosa.
+ * escribir sobre otra cosa. Es la regla que aplica `cambiarSimboloTarea`
+ * (`lib/editor/tareas.ts`) antes de escribir en el editor.
  */
 export function cambiarSimboloEn(texto: string, pos: number, nuevo: string): string | null {
   if (!esMarcadorDeTarea(texto.slice(pos, pos + 3))) return null;

@@ -11,13 +11,15 @@
  */
 import {
   CLAVES_ALIAS,
+  aliasesDeFilas,
   aliasesDeValores,
   cuerpoDe,
+  filasDePropiedades,
   mismosAliases,
-  esClaveAlias,
   separarFrontmatter,
+  valoresIndexables,
+  type FilaPropiedad,
   type Frontmatter,
-  type Propiedad,
 } from "@/lib/frontmatter";
 import { textoBuscable } from "@/lib/textoBuscable";
 import { execute, select } from "./client";
@@ -26,16 +28,6 @@ import { enTandas, marcadores } from "./ftsIndice";
 import { huellaDe } from "./util";
 
 export type PropiedadDto = { clave: string; valor: string; tipo: string; orden: number };
-
-/** Un escalar del frontmatter normalizado a texto (así se guarda en el índice). */
-function escalarATexto(valor: string | number | boolean): string {
-  return typeof valor === "boolean" ? (valor ? "true" : "false") : String(valor);
-}
-
-/** Valores indexables de una propiedad: una entrada por elemento de la lista. */
-function valoresDe(p: Propiedad): string[] {
-  return Array.isArray(p.valor) ? p.valor.map((v) => String(v)) : [escalarATexto(p.valor)];
-}
 
 /**
  * Lo que va al índice FTS (`DEF-148`): el CUERPO como se lee (`textoBuscable`:
@@ -52,25 +44,13 @@ function valoresDe(p: Propiedad): string[] {
  */
 function textoIndexableDe(texto: string, fm: Frontmatter, tipo: string): { contenido: string; extra: string } {
   const { visible, oculto } = textoBuscable(cuerpoDe(texto, fm), tipo);
-  const valores = !fm.hay || !fm.soportado ? [] : fm.props.flatMap(valoresDe).filter((v) => v.length > 0);
+  const valores = !fm.hay || !fm.soportado ? [] : fm.props.flatMap(valoresIndexables).filter((v) => v.length > 0);
   return { contenido: visible, extra: [...valores, ...oculto].join("\n") };
 }
 
-/** Una fila de `propiedades` de una nota: clave, valor, tipo y orden en su lista. */
-export type FilaPropiedad = { c: string; v: string; t: string; o: number };
-
-/** Las filas de `propiedades` que salen del frontmatter (una por elemento de lista). */
-function filasDe(fm: Frontmatter): FilaPropiedad[] {
-  if (!fm.hay || !fm.soportado) return [];
-  const filas: FilaPropiedad[] = [];
-  for (const p of fm.props) {
-    const valores = valoresDe(p);
-    for (let i = 0; i < valores.length; i++) {
-      filas.push({ c: p.clave, v: valores[i], t: p.tipo, o: i });
-    }
-  }
-  return filas;
-}
+// Las filas y los alias que salen de ellas viven en `lib/frontmatter.ts`, que es
+// puro: así `test-frontmatter.mjs` prueba las mismas funciones que usa el índice.
+export { aliasesDeFilas, type FilaPropiedad };
 
 /** Lo que el índice deriva del texto de una nota (ver `derivarIndice`). */
 export type DerivadoIndice = {
@@ -95,7 +75,7 @@ export type DerivadoIndice = {
 export function derivarIndice(texto: string, tipo = "markdown"): DerivadoIndice {
   const fm = separarFrontmatter(texto);
   const { contenido, extra } = textoIndexableDe(texto, fm, tipo);
-  const propiedades = filasDe(fm);
+  const propiedades = filasDePropiedades(fm);
   const huella = huellaDe(`${JSON.stringify(propiedades)}\u0000${contenido}\u0000${extra}`);
   return { contenido, extra, propiedades, huella };
 }
@@ -267,11 +247,6 @@ export async function aliasesPorNota(ids: readonly string[] | null): Promise<Map
     if (aliases.length > 0) salida.set(id, aliases);
   }
   return salida;
-}
-
-/** Los alias que declaran unas filas ya derivadas (`derivarIndice`) de una nota. */
-export function aliasesDeFilas(filas: readonly FilaPropiedad[]): string[] {
-  return aliasesDeValores(filas.filter((f) => esClaveAlias(f.c)).map((f) => f.v));
 }
 
 export { mismosAliases };

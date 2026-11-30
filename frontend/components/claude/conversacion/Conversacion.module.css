@@ -38,7 +38,7 @@
 :global(:root[data-dark='true']) .tokens { --cv-enlace: color-mix(in srgb, var(--mic-enlace) 78%, var(--mic-text-primary)); }
 :global([data-atmosfera='niebla']) .tokens { --cv-luz: 3%; --cv-red: 0.06; }
 :global([data-atmosfera='bosque']) .tokens { --cv-luz: 10%; --cv-red: 0.11; }
-:global([data-atmosfera='aurora']) .tokens { --cv-luz: 16%; --cv-red: 0.13; }
+:global(:root[data-atmosfera='aurora']) .tokens { --cv-luz: 16%; --cv-red: 0.13; }
 
 /* ── La única animación: la de entrada ── */
 @keyframes entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -205,6 +205,27 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .rama b { color: var(--mic-text-primary); font-weight: 600; }
 .rama .ah { color: var(--mic-glow-texto); }
 
+/* El bloque «Subagentes» del final del chat (DEF-222): los que trabajan, uno por
+   fila, colgando de una hifa punteada (la marca de lo que es un subagente). El
+   nodo es fijo: anillo en glow si trabaja, ámbar si espera tu permiso. */
+.subagentes { align-self: stretch; max-width: 680px; margin-top: 4px; padding: 8px 10px 6px; border: 1px dashed color-mix(in srgb, var(--cv-hifa) 45%, var(--mic-border)); border-radius: 12px; background: color-mix(in srgb, var(--cv-hifa) 5%, var(--mic-bg-surface)); }
+.subagentesCab { margin: 0 0 4px; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cv-tenue); }
+.subagentesCab span { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--mic-glow-texto); }
+.subagentesLista { list-style: none; margin: 0; padding: 0 0 0 4px; position: relative; display: flex; flex-direction: column; }
+.subagentesLista::before { content: ''; position: absolute; left: 9px; top: 0; bottom: 14px; border-left: 2px dashed color-mix(in srgb, var(--cv-hifa) 45%, transparent); }
+.subagentes .subagente { position: relative; display: flex; flex-direction: column; width: 100%; text-align: left; padding: 5px 8px 5px 26px; border-radius: 8px; line-height: 1.35; min-width: 0; }
+.subagente:hover:not(:disabled) { background: var(--mic-bg-hover); }
+.subagente:disabled { cursor: default; }
+.subagente::before { content: ''; position: absolute; left: 7px; top: 13px; width: 12px; border-top: 2px dashed color-mix(in srgb, var(--cv-hifa) 45%, transparent); }
+.subagenteNodo { position: absolute; left: 2px; top: 8px; width: 11px; height: 11px; border-radius: 50%; background: var(--mic-bg-surface); border: 2px solid var(--mic-glow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mic-glow) 22%, transparent); }
+.subagente[data-tono='aviso'] .subagenteNodo { border-color: var(--cv-aviso); background: var(--cv-aviso); box-shadow: none; }
+.subagenteL1 { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.subagenteL1 b { font-weight: 600; font-size: 12.5px; color: var(--mic-text-primary); white-space: nowrap; }
+.subagenteL1 small { margin-left: auto; font-size: 11px; color: var(--mic-glow-texto); white-space: nowrap; }
+.subagente[data-tono='aviso'] .subagenteL1 small { color: var(--cv-aviso-txt); }
+.subagenteTarea { font-size: 12px; color: var(--mic-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.subagenteAhora { font-size: 11.5px; color: var(--cv-paso); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* ── La compuerta: elemento propio sobre la hifa ── */
 .compuerta { position: relative; margin: 4px 0; max-width: 560px; background: color-mix(in srgb, var(--cv-aviso) 8%, var(--mic-bg-surface)); border: 1px solid color-mix(in srgb, var(--cv-aviso) 60%, var(--mic-border)); border-left: 3px solid var(--cv-aviso); border-radius: 0 12px 12px 0; padding: 10px 13px; }
 .compuerta::before { content: ''; position: absolute; left: -26px; top: 12px; width: 12px; height: 12px; border-radius: 3px; transform: rotate(45deg); background: var(--cv-aviso); box-shadow: 0 0 0 3px var(--mic-bg-canvas); }
@@ -244,10 +265,9 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .prim { background: var(--mic-accent) !important; color: var(--cv-sobre-acento) !important; border-color: transparent !important; font-weight: 600; }
 .prim:hover { background: color-mix(in srgb, var(--mic-accent) 88%, var(--mic-text-primary)) !important; }
 .chico { height: 24px; padding: 0 9px !important; font-size: 12px !important; }
-:global([data-atmosfera='aurora'][data-dark='true']) .prim,
-:global([data-atmosfera='aurora'][data-dark='true']) .enviar { background: linear-gradient(120deg, var(--mic-glow), var(--mic-accent)) !important; color: var(--mic-raw-base) !important; }
-:global([data-atmosfera='aurora']:not([data-dark='true'])) .prim,
-:global([data-atmosfera='aurora']:not([data-dark='true'])) .enviar { background: linear-gradient(120deg, color-mix(in srgb, var(--mic-raw-glow) 55%, var(--mic-raw-base-deep)), color-mix(in srgb, var(--mic-raw-accent) 70%, var(--mic-raw-base-deep))) !important; color: #fff !important; }
+/* Aurora: el degradado del tema y su texto, por modo, salen de styles/aurora.css. */
+:global(:root[data-atmosfera='aurora']) .prim,
+:global(:root[data-atmosfera='aurora']) .enviar { background: var(--aurora-degradado) !important; color: var(--aurora-sobre-degradado) !important; }
 
 /* ── Tareas: plan de Claude + pendientes, sobre la línea de actividad ── */
 .tareas { flex: none; position: relative; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-height: 44%; overflow: auto; background: var(--mic-bg-surface); border-top: 1px solid var(--mic-border); }
@@ -271,14 +291,17 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .cu { display: block; font-weight: 400; font-size: 11px; color: var(--mic-glow-texto); }
 .planVacio { font-size: 12px; color: var(--cv-tenue); margin: 4px 0 0; }
 
-/* ── La cola: una pila a la derecha, sobre la línea de actividad ── */
-.cola { flex: none; position: relative; z-index: 3; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 8px 12px; max-height: 40%; overflow: auto; background: color-mix(in srgb, var(--mic-bg-canvas) 92%, transparent); border-top: 1px solid var(--mic-border); }
-.colaCab { align-self: stretch; display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--cv-tenue); }
-.colaCab b { color: var(--mic-text-primary); font-weight: 600; }
-.encola { width: min(100%, 520px); border: 1.5px dashed color-mix(in srgb, var(--mic-accent) 55%, transparent); background: var(--mic-bg-surface); border-radius: 14px 14px 4px 14px; padding: 7px 10px 6px; outline: none; }
+/* ── La cola, al final del chat (DEF-224): globos del usuario TENUES, debajo del
+   bloque «Subagentes». Tenues por color y borde punteado, no por opacidad, para
+   no perder contraste: todavía no se dijeron. ── */
+.cola { align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-top: 2px; }
+.encola { width: min(76%, 520px); border: 1.5px dashed color-mix(in srgb, var(--mic-accent) 45%, var(--mic-border)); background: color-mix(in srgb, var(--mic-accent) 7%, var(--mic-bg-canvas)); color: var(--cv-tenue); border-radius: 18px 18px 4px 18px; padding: 6px 10px 6px 12px; outline: none; }
 .encola:focus-visible { outline: 2px solid var(--mic-focus); outline-offset: 2px; }
+.encola[data-no-enviado] { border-color: color-mix(in srgb, var(--cv-aviso) 60%, var(--mic-border)); }
+.encolaCab { display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+.encolaEt { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--cv-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .encolaFila { display: flex; gap: 8px; align-items: flex-start; }
-.orden { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--mic-accent) 18%, transparent); color: var(--mic-text-primary); }
+.orden { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--mic-accent) 18%, transparent); color: var(--mic-text-primary); }
 .encola p { margin: 0; flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .encola textarea { flex: 1; min-width: 0; font: 13px/1.5 var(--mic-font-sans); resize: vertical; background: var(--mic-bg-canvas); color: var(--mic-text-primary); border: 1px solid var(--mic-border); border-radius: 8px; padding: 4px 8px; min-height: 48px; }
 .encolaAcc { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 6px; }
@@ -417,3 +440,14 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .globo:hover > .chincheta, .globo:focus-within > .chincheta, .paso:hover > .chincheta, .sub:hover > .chincheta { opacity: 1; }
 .chinchetaFija { opacity: 1; color: var(--mic-enlace); }
 .chinchetaPaso { position: static; width: 20px; height: 20px; vertical-align: middle; margin-left: 4px; }
+
+/* Lo cargado al subir (DEF-221): sin caja propia, sus bloques siguen en la columna del hilo. */
+.anteriores { display: contents; }
+.anteriores > * { flex-shrink: 0; }
+.cargarAnteriores {
+  align-self: center; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  padding: 3px 12px; border-radius: 999px; font: inherit; font-size: 11.5px; color: var(--cv-tenue);
+  background: var(--mic-bg-surface); border: 1px dashed var(--mic-border); cursor: pointer;
+}
+.cargarAnteriores .ico { width: 12px; height: 12px; }
+.cargarAnteriores:hover, .cargarAnteriores:focus-visible { color: var(--mic-text-primary); border-color: var(--mic-accent); }

@@ -73,7 +73,9 @@ out/
 ```
 
 La carpeta `.mycelium/`, donde Mycelium guarda lo suyo, se ignora siempre, la nombres o no:
-ningún `!` la muestra.
+ningún `!` la muestra. Lo mismo `.claude/worktrees/`, en cualquier nivel: ahí Claude Code
+guarda una copia entera del repositorio por cada subagente, con miles de archivos que no son
+notas. El resto de `.claude/` sigue lo que diga tu `.mycignore`.
 
 ## La lista por defecto
 
