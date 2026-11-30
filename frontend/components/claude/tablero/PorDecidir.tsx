@@ -17,6 +17,7 @@ import type { PorDecidir } from "@/lib/ia/sesion/tablero";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
+import { cargarHastaEnHilo } from "@/components/claude/conversacion/ventanaHilo";
 import { horaCorta, useVistoAlVer } from "./comun";
 import styles from "./Tablero.module.css";
 
@@ -27,11 +28,13 @@ const CONTEXTO_CORTO = 180;
 
 /**
  * Lleva al globo de la conversación donde Claude planteó la pregunta. Lo busca
- * en la pestaña de esta sesión por `data-globo`; si ya no está a la vista (otra
- * vista, un subagente), lo dice.
+ * en la pestaña de esta sesión por `data-globo` (cargando los turnos anteriores
+ * si hace falta); si ya no está a la vista (otra vista, un subagente), lo dice.
  */
 function irAlMensaje(desde: HTMLElement | null, mensaje: string) {
   const raiz = desde?.closest<HTMLElement>("[data-pestana-claude]") ?? document;
+  // La conversación monta solo los últimos turnos: si es de antes, se carga (`DEF-221`).
+  cargarHastaEnHilo(raiz, { globo: mensaje });
   const globo = raiz.querySelector<HTMLElement>(`[data-globo="${CSS.escape(mensaje)}"]`);
   if (!globo) {
     avisar("Ese mensaje no está a la vista en la conversación.");
