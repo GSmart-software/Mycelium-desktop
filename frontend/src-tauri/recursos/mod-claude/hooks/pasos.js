@@ -270,3 +270,14 @@ export function salidaComando(texto) {
   if (limpio.length <= TOPE_SALIDA) return limpio;
   return `${limpio.slice(0, TOPE_SALIDA)}\n… [${limpio.length - TOPE_SALIDA} caracteres más]`;
 }
+
+/**
+ * El aviso que el motor le escribe a Claude cuando termina algo que corría en
+ * segundo plano (un subagente, un comando): llega como un mensaje `user` que
+ * empieza con `<task-notification>` (Claude Code 2.1.332, `DEF-223`), con
+ * `isMeta` sin marcar. No lo escribió la persona: no es un globo del usuario.
+ * El fin del subagente ya lo cuenta `agente_fin` (§ 4.11).
+ */
+export function esAvisoDeTarea(texto) {
+  return typeof texto === "string" && /^\s*<task-notification>/.test(texto);
+}

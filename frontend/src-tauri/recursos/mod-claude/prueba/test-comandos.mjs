@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { comandoEscrito, salidaComando } from "../hooks/pasos.js";
+import { comandoEscrito, esAvisoDeTarea, salidaComando } from "../hooks/pasos.js";
 
 test("un comando solo, con argumentos, con espacios alrededor", () => {
   assert.deepEqual(comandoEscrito("/context"), { nombre: "context" });
@@ -29,4 +29,12 @@ test("la salida de un comando: sin colores, sin espacios al final, recortada", (
   assert.equal(salidaComando(undefined), undefined);
   const largo = salidaComando("x".repeat(9000));
   assert.match(largo, /caracteres más\]$/);
+});
+
+test("el aviso del motor de que terminó algo en segundo plano no es un mensaje de la persona (DEF-223)", () => {
+  assert.equal(esAvisoDeTarea("<task-notification>\n<task-id>a1</task-id>\n</task-notification>"), true);
+  assert.equal(esAvisoDeTarea("\n  <task-notification><status>completed</status></task-notification>"), true);
+  assert.equal(esAvisoDeTarea("Mira el <task-notification> de antes"), false);
+  assert.equal(esAvisoDeTarea("/context"), false);
+  assert.equal(esAvisoDeTarea(undefined), false);
 });

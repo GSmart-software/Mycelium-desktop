@@ -45,6 +45,7 @@ import {
   argumentos,
   clasePaso,
   comandoEscrito,
+  esAvisoDeTarea,
   nombreModelo,
   crearRelativizador,
   objetoPaso,
@@ -245,6 +246,9 @@ export const register = (on) => {
     let texto = null;
     try {
       if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
+      // El aviso del motor de que terminó un subagente o un comando en segundo
+      // plano no lo escribió la persona (`DEF-223`): no lleva globo del usuario.
+      if (!e.command && esAvisoDeTarea(e.text)) texto = "";
       // El pedido de un comando que corrió la pestaña: ya se ve como comando.
       const reciente = st.comandoReciente;
       if (e.command && reciente && reciente.nombre === e.command.name && Date.now() <= reciente.hasta) {
@@ -283,6 +287,8 @@ export const register = (on) => {
           let texto = st.mensajePendiente !== null ? st.mensajePendiente : e.text || null;
           // El turno que sigue a un `!` empieza con su salida: ya se ve como bloque.
           if (esTextoBash(texto)) texto = null;
+          // Ni el aviso del motor de que terminó algo en segundo plano (`DEF-223`).
+          if (esAvisoDeTarea(texto)) texto = null;
           let adjuntos;
           const envio = st.envio;
           st.mensajePendiente = null;
