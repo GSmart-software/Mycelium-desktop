@@ -1018,6 +1018,14 @@ fn marcar(_ruta: &Path, _zona: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Si el nombre de una entrada de zip empieza con una raíz (`/`, `\`) o una
+/// unidad (`C:`), en cualquier sistema: el formato no las permite y un zip que
+/// las trae no se extrae.
+fn es_ruta_con_raiz(nombre: &str) -> bool {
+    let b = nombre.as_bytes();
+    nombre.starts_with(['/', '\\']) || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+}
+
 /// Extrae el `.zip` `zip` dentro de la carpeta `dir` y devuelve cuántos archivos
 /// escribió. Antes lo abría la webview con JSZip y bajaba cada archivo por
 /// `escribir_trozo`: Rust no sabía de qué zip venían, y los archivos llegaban al
@@ -1042,8 +1050,19 @@ pub(crate) fn extraer_zip_en(zip: &Path, dir: &Path) -> Result<usize, String> {
     for i in 0..zip_archivo.len() {
         let mut entrada =
             zip_archivo.by_index(i).map_err(|e| format!("No se pudo leer el .zip: {e}"))?;
-        let nombre = entrada.name().to_string();
-        // `enclosed_name` ya rechaza `..` y lo absoluto; `ruta_segura` es la
+        // Desde zip 9 el nombre puede no decodificarse (codificación inválida):
+        // es un error, como la ruta no permitida de abajo.
+        let nombre = entrada
+            .name()
+            .map_err(|e| format!("El .zip tiene un nombre de archivo ilegible: {e}"))?
+            .to_string();
+        // Desde zip 9, `enclosed_name` ya no rechaza una ruta absoluta o con
+        // unidad al principio (`/x`, `C:/x`): le quita la raíz y la deja
+        // relativa. Un zip así no es un vault, así que se rechaza acá, antes.
+        if es_ruta_con_raiz(&nombre) {
+            return Err(format!("El .zip tiene una ruta no permitida: {nombre}"));
+        }
+        // `enclosed_name` rechaza los `..` que se salen; `ruta_segura` es la
         // misma defensa que usa el resto de la app, por las dudas.
         let relativa = entrada
             .enclosed_name()
