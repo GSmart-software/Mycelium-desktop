@@ -30,7 +30,8 @@ import { useClaudeUi, type SeccionTablero } from "@/stores/claudeUiStore";
 import { usePanelClaude, useVista } from "@/stores/panelClaudeStore";
 import { estadoDeRuta, useTablero } from "@/stores/tableroStore";
 import { useVaultStore } from "@/stores/vaultStore";
-import { horaCorta, useVistoAlVer } from "./comun";
+import { useVistoAlVer } from "./comun";
+import { horaConDia } from "@/lib/ia/sesion/formato";
 import LlevarAlVault, { type InicialLlevar } from "./LlevarAlVault";
 import { SeccionPorDecidir } from "./PorDecidir";
 import styles from "./Tablero.module.css";
@@ -287,7 +288,7 @@ function Autor({ autor, creado, nuevo, extra }: { autor: "usuario" | "ia"; cread
   return (
     <span className={styles.por}>
       <span className={autor === "usuario" ? styles.porTu : styles.porIa}>{autor === "usuario" ? "Tú" : "Claude"}</span>
-      {extra ? ` · ${extra}` : ""} · {horaCorta(creado)}
+      {extra ? ` · ${extra}` : ""} · {horaConDia(creado)}
       {nuevo && <span className={styles.nv}> · nuevo</span>}
     </span>
   );

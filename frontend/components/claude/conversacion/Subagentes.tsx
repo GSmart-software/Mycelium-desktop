@@ -16,7 +16,7 @@ import { memo, useMemo } from "react";
 import { GitFork } from "lucide-react";
 import type { VistaAgente } from "@/lib/ia/sesion/modelo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
-import { fraseDeActividad } from "@/lib/claude/estado";
+import { fraseDeActividad } from "@/lib/ia/sesion/formato";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import s from "./Conversacion.module.css";
 

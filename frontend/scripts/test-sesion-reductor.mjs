@@ -661,7 +661,7 @@ test("el aviso del motor de que terminó un subagente no es un globo del usuario
 // ── Lo que cuesta un lote en la pestaña (DEF-221) ───────────────────────────
 
 const AE = await import(await fuente("../components/claude/conversacion/accionesEstables.ts"));
-const E = await import(await fuente("../lib/claude/estado.ts"));
+const E = await import(await fuente("../lib/claude/estado.ts", { "@/lib/ia/sesion/formato": formatoUrl }));
 
 test("«pensando» de un subagente que ya piensa no cambia nada: ni la identidad, ni el «desde» (DEF-221)", () => {
   const v = aplicar([
@@ -1024,4 +1024,35 @@ test("¿está viva? Una sola regla para la pestaña, el panel de sesiones y solt
   for (const k of ["lanzada", "demo", "enLista"]) {
     assert.equal(E.estaViva({ ...base, [k]: true, estado: "terminada" }), false, `terminada gana a ${k}`);
   }
+});
+
+test("un solo módulo de formato: «hace X», la hora con día, los tokens y la frase abreviada", () => {
+  const MIN = 60_000;
+  assert.equal(F.haceCuanto(T0, T0 + 30_000), "hace un momento");
+  assert.equal(F.haceCuanto(T0, T0 + 90_000), "hace 1 min", "minutos cumplidos, hacia abajo");
+  assert.equal(F.haceCuanto(T0, T0 + 150 * MIN), "hace 2 h");
+  assert.equal(F.haceCuanto(T0, T0 + 30 * 60 * MIN), "ayer");
+  assert.equal(F.haceCuanto(T0, T0 + 5 * 24 * 60 * MIN), "hace 5 días");
+  assert.equal(F.haceCuanto(T0 + MIN, T0), "hace un momento", "un futuro no da negativos");
+  const hoy = new Date(2026, 10, 28, 14, 20).getTime();
+  assert.equal(F.horaConDia(hoy, hoy + 60 * MIN), "14:20");
+  assert.equal(F.horaConDia(hoy - 24 * 60 * MIN, hoy), "ayer 14:20");
+  assert.equal(F.horaConDia(new Date(2026, 10, 2, 9, 5).getTime(), hoy), "02/11 09:05");
+  assert.equal(F.miles(950), "950");
+  assert.equal(F.miles(41_234), "41,2 k");
+  assert.equal(F.miles(41_000), "41 k");
+  assert.equal(F.miles(1_250_000), "1,3 M");
+  // La línea de estado es la línea de actividad abreviada (§ 3.3): sin agente ni detalle.
+  const a = { verbo: "Leyendo", objeto: "Notas/Bandeja.md", desde: T0, tono: "trabaja", agente: { tipo: "Explore", verbo: "Buscando" }, detalle: "x" };
+  assert.equal(F.fraseDeActividad(a), "Leyendo Bandeja");
+  assert.equal(F.textoActividad(a), "Leyendo Bandeja · Explore está buscando · x");
+  assert.equal(F.fraseDeActividad({ verbo: "Ejecutando", objeto: "npm test" }), "Ejecutando npm test");
+});
+
+test("el cascarón dice el límite con el nombre de su ventana (`nombreVentana`)", () => {
+  const v = (ventana) => ({ estado: "limite", consumo: { limites: [{ ventana, usado: 100 }] } });
+  assert.equal(E.estadoEnPalabras(v("semana")).texto, "Límite semanal alcanzado");
+  assert.equal(E.estadoEnPalabras(v("cinco_horas")).texto, "Límite de 5 horas alcanzado");
+  assert.equal(E.estadoEnPalabras({ estado: "limite", consumo: { limites: [] } }).texto, "Límite de 5 horas alcanzado");
+  assert.equal(E.estadoEnPalabras({ estado: "arrancando", consumo: { limites: [] } }).texto, "Arrancando");
 });

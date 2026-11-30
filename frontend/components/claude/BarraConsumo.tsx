@@ -21,7 +21,8 @@
  */
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import type { Consumo, LimiteUso } from "@/lib/ia/sesion/protocolo";
-import { dolares, nivelDe, reinicioDeLimite, tokensEnPalabras } from "@/lib/claude/estado";
+import { dolares, nivelDe, reinicioDeLimite } from "@/lib/claude/estado";
+import { miles } from "@/lib/ia/sesion/formato";
 import styles from "./BarraConsumo.module.css";
 import { useMinuto } from "./useMinuto";
 
@@ -120,9 +121,9 @@ export const BarraConsumo = memo(function BarraConsumo({ consumo }: { consumo: C
             <span
               className={`${styles.med} ${styles.tok}`}
               tabIndex={0}
-              aria-label={`${tokensEnPalabras(tokens)} tokens`}
+              aria-label={`${miles(tokens)} tokens`}
             >
-              {tokensEnPalabras(tokens)} tokens
+              {miles(tokens)} tokens
             </span>
           )}
           {tokens !== undefined && costo !== undefined && <span className={`${styles.sepv} ${styles.tok}`} aria-hidden />}
@@ -130,7 +131,7 @@ export const BarraConsumo = memo(function BarraConsumo({ consumo }: { consumo: C
             <span
               className={`${styles.med} ${styles.costo}`}
               tabIndex={0}
-              title={`${tokens !== undefined ? `${tokensEnPalabras(tokens)} tokens · ` : ""}costo estimado ${dolares(costo)}`}
+              title={`${tokens !== undefined ? `${miles(tokens)} tokens · ` : ""}costo estimado ${dolares(costo)}`}
               aria-label={`Costo estimado ${dolares(costo)}`}
             >
               <b>{dolares(costo)}</b>

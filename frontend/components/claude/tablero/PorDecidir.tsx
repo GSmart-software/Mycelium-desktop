@@ -18,7 +18,8 @@ import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { cargarHastaEnHilo } from "@/components/claude/conversacion/ventanaHilo";
-import { horaCorta, useVistoAlVer } from "./comun";
+import { useVistoAlVer } from "./comun";
+import { horaConDia } from "@/lib/ia/sesion/formato";
 import styles from "./Tablero.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -158,7 +159,7 @@ function ItemAbierto({ sesion, p }: { sesion: IdSesion; p: PorDecidir }) {
           </span>
         )}
         <span className={styles.por}>
-          <span className={styles.porIa}>Claude</span> · {horaCorta(p.creado)}
+          <span className={styles.porIa}>Claude</span> · {horaConDia(p.creado)}
           {nuevo && <span className={styles.nv}> · nuevo</span>}
         </span>
         {p.opciones && p.opciones.length > 0 && (
@@ -239,7 +240,7 @@ function ItemCerrado({ sesion, p }: { sesion: IdSesion; p: PorDecidir }) {
           {p.respuesta ? `: ${p.respuesta}` : ""}
         </span>
         <span className={styles.por}>
-          {p.respondidaEn ? horaCorta(p.respondidaEn) : horaCorta(p.creado)}
+          {p.respondidaEn ? horaConDia(p.respondidaEn) : horaConDia(p.creado)}
           {nuevo && <span className={styles.nv}> · nuevo</span>}
         </span>
       </div>

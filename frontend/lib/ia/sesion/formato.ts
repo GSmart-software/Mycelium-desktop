@@ -1,8 +1,11 @@
 /**
  * Formatos de la conversación con la IA (`FUN-XL-06`): horas, duraciones,
- * verbos de los pasos y la frase de la línea de actividad. Puro y sin
- * dependencias: lo usan el reductor, la pestaña, el panel izquierdo, la barra de
- * estado y el test del reductor.
+ * «hace X», cantidades, verbos de los pasos y la frase de la línea de
+ * actividad. Es la **única** fuente de esos textos: lo que se dice de una
+ * sesión fuera de la conversación (`lib/claude/estado.ts`), el tablero y el
+ * registro de sesiones del MCP (`lib/sesionesIa.ts`) los toman de acá. Puro y
+ * sin dependencias: lo usan el reductor, la pestaña, el panel izquierdo, la
+ * barra de estado y los tests.
  *
  * Las horas son **locales** (las del reloj del usuario) y se escriben con
  * números, sin `Intl`, para que se lean igual en cualquier configuración.
@@ -24,6 +27,15 @@ export function horaLarga(ts: number): string {
   return `${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`;
 }
 
+/** «14:20» si es de hoy, «ayer 18:10» si fue ayer, «28/11 09:00» si es más viejo (el tablero). */
+export function horaConDia(ts: number, ahora: number = Date.now()): string {
+  const fecha = fechaLocal(ts);
+  if (fecha === fechaLocal(ahora)) return horaCorta(ts);
+  if (fecha === fechaLocal(ahora - 86_400_000)) return `ayer ${horaCorta(ts)}`;
+  const d = new Date(ts);
+  return `${dos(d.getDate())}/${dos(d.getMonth() + 1)} ${horaCorta(ts)}`;
+}
+
 /** La fecha local `AAAA-MM-DD` de un instante. */
 export function fechaLocal(ts: number): string {
   const d = new Date(ts);
@@ -31,6 +43,10 @@ export function fechaLocal(ts: number): string {
 }
 
 const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+
+/** El día de la semana abreviado: «jue». */
+export const diaDeLaSemana = (ts: number) => DIAS[new Date(ts).getDay()];
+
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 /** «Hoy», «Ayer» o «jue 26 nov» para una fecha `AAAA-MM-DD`, respecto de `ahora`. */
@@ -50,7 +66,21 @@ export function diaEnPalabras(fecha: string, ahora: number = Date.now()): string
  */
 export function horaEnPalabras(ts: number, ahora: number = Date.now()): string {
   if (fechaLocal(ts) === fechaLocal(ahora)) return `a las ${horaCorta(ts)}`;
-  return `el ${DIAS[new Date(ts).getDay()]} ${horaCorta(ts)}`;
+  return `el ${diaDeLaSemana(ts)} ${horaCorta(ts)}`;
+}
+
+/**
+ * «hace un momento», «hace 12 min», «hace 3 h», «ayer», «hace 4 días». Cuenta
+ * minutos enteros (hacia abajo): «hace 1 min» desde el primer minuto cumplido.
+ */
+export function haceCuanto(ts: number, ahora: number): string {
+  const min = Math.floor(Math.max(0, ahora - ts) / 60_000);
+  if (min < 1) return "hace un momento";
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `hace ${h} h`;
+  if (h < 48) return "ayer";
+  return `hace ${Math.floor(h / 24)} días`;
 }
 
 /** «0,4 s», «14 s», «1 min 12 s», «1 h 5 min». */
@@ -65,10 +95,14 @@ export function duracion(ms: number): string {
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
 }
 
-/** «41,2 k». */
+/** Con un decimal como mucho y coma decimal: «41,2», «41». */
+const unDecimal = (x: number) => String(Math.round(x * 10) / 10).replace(".", ",");
+
+/** «950», «41,2 k», «1,3 M» (tokens). */
 export function miles(n: number): string {
   if (n < 1000) return String(n);
-  return `${(n / 1000).toFixed(1).replace(".", ",").replace(",0", "")} k`;
+  if (n < 1_000_000) return `${unDecimal(n / 1000)} k`;
+  return `${unDecimal(n / 1_000_000)} M`;
 }
 
 // ── Pasos ────────────────────────────────────────────────────────────────────
@@ -149,40 +183,6 @@ export function objetoPlano(objeto: string | undefined): string {
 
 // ── Estado y actividad, en palabras ──────────────────────────────────────────
 
-/** El estado de la sesión dicho con palabras (§ 7 y § 9) y su tono. */
-export function estadoEnPalabras(
-  estado: EstadoSesion,
-  limite?: { ventana: string },
-): { texto: string; tono: "normal" | "trabaja" | "aviso" | "error" | "quieta" } {
-  switch (estado) {
-    case "sin_conexion":
-      return { texto: "Conectando", tono: "quieta" };
-    case "arrancando":
-      return { texto: "Arrancando", tono: "quieta" };
-    case "quieta":
-      return { texto: "Lista", tono: "quieta" };
-    case "pensando":
-      return { texto: "Pensando", tono: "trabaja" };
-    case "escribiendo":
-      return { texto: "Escribiendo", tono: "trabaja" };
-    case "ejecutando":
-    case "esperando_agentes":
-      return { texto: "Trabajando", tono: "trabaja" };
-    case "esperando_permiso":
-      return { texto: "Esperando tu permiso", tono: "aviso" };
-    case "esperando_terminal":
-      return { texto: "Espera en la terminal", tono: "aviso" };
-    case "reintentando":
-      return { texto: "Reintentando", tono: "aviso" };
-    case "error":
-      return { texto: "Error", tono: "error" };
-    case "limite":
-      return { texto: `Límite ${nombreVentana(limite?.ventana ?? "cinco_horas")} alcanzado`, tono: "error" };
-    case "terminada":
-      return { texto: "Terminada", tono: "quieta" };
-  }
-}
-
 /** «de 5 horas», «semanal», o el nombre que mande el servicio. */
 export function nombreVentana(ventana: string): string {
   if (ventana === "cinco_horas") return "de 5 horas";
@@ -204,20 +204,29 @@ export function estaOcupada(estado: EstadoSesion): boolean {
 }
 
 /**
- * La línea de actividad como una sola frase de texto plano (§ 4.3): la misma
- * que se reusa, abreviada, en la línea de estado de la sesión, el `title` de la
- * pestaña y la barra de estado de Mycelium. Con `conHora`, agrega «desde …».
+ * La línea de actividad abreviada (§ 3.3): el verbo y su objeto, «Leyendo
+ * Bandeja de entrada», «Ejecutando npm test», sin el agente, el detalle ni la
+ * hora. Es la línea de estado de una sesión que trabaja (el panel de sesiones,
+ * la barra de estado de Mycelium) y la de un subagente.
  */
-export function textoActividad(a: Actividad, opciones: { conHora?: boolean; ahora?: number } = {}): string {
-  const partes: string[] = [];
-  let principal = a.verbo;
-  if (a.clase === "reintento" && a.hora) principal += ` a las ${horaLarga(a.hora)}`;
-  if (a.clase === "limite" && a.hora) principal += ` · vuelve ${horaEnPalabras(a.hora, opciones.ahora)}`;
+export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto" | "clase" | "hora">, ahora?: number): string {
+  let frase = a.verbo;
+  if (a.clase === "reintento" && a.hora) frase += ` a las ${horaLarga(a.hora)}`;
+  if (a.clase === "limite" && a.hora) frase += ` · vuelve ${horaEnPalabras(a.hora, ahora)}`;
   if (a.objeto) {
     const obj = objetoPlano(a.objeto);
-    principal += a.clase === "permiso" ? ` para ${obj}` : ` ${obj}`;
+    frase += a.clase === "permiso" ? ` para ${obj}` : ` ${obj}`;
   }
-  partes.push(principal);
+  return frase;
+}
+
+/**
+ * La línea de actividad como una sola frase de texto plano (§ 4.3): la
+ * abreviada (`fraseDeActividad`) más el agente y el detalle. Con `conHora`,
+ * agrega «desde …».
+ */
+export function textoActividad(a: Actividad, opciones: { conHora?: boolean; ahora?: number } = {}): string {
+  const partes: string[] = [fraseDeActividad(a, opciones.ahora)];
   if (a.agente) {
     const ob = a.agente.objeto ? ` ${objetoPlano(a.agente.objeto)}` : "";
     partes.push(`${a.agente.tipo} está ${a.agente.verbo.toLowerCase()}${ob}`);
