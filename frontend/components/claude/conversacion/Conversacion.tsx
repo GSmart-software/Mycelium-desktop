@@ -1,7 +1,8 @@
 "use client";
 /**
  * El área central de la pestaña de Claude (`FUN-XL-06`): conversación (o un
- * subagente, § 4.11), Tareas, la cola, la línea de actividad y el compositor.
+ * subagente, § 4.11) —con los subagentes que trabajan y la cola al final—,
+ * Tareas, la línea de actividad y el compositor.
  * La cabecera del chat es del cascarón: de acá monta `SelectorModelo` y
  * `MenuCambios`.
  *
@@ -204,16 +205,21 @@ export default function Conversacion({
               vista={vista}
               acciones={acciones}
               etiqueta="Conversación"
-              final={<Subagentes sesion={sesion} onAbrirAgente={onAbrirAgente} />}
+              final={
+                <>
+                  <Subagentes sesion={sesion} onAbrirAgente={onAbrirAgente} />
+                  {/* La cola, debajo de los subagentes: lo último del chat (`DEF-224`). */}
+                  <Cola
+                    sesion={sesion}
+                    cola={vista.cola}
+                    puedeAvisar={!terminada && vista.capacidades.includes("avisar")}
+                    conPermiso={!terminada && vista.permisosPendientes.length > 0}
+                  />
+                </>
+              }
             />
           </div>
           {conTareas && <Tareas sesion={sesion} plan={vista.plan} vivo={estaOcupada(vista.estado)} angosto={angosto} />}
-          {!terminada && (
-            <Cola sesion={sesion} cola={vista.cola} puedeAvisar={vista.capacidades.includes("avisar")} conPermiso={vista.permisosPendientes.length > 0} />
-          )}
-          {terminada && vista.cola.length > 0 && (
-            <Cola sesion={sesion} cola={vista.cola} puedeAvisar={false} conPermiso={false} />
-          )}
           {!terminada && <FranjaMods sesion={sesion} />}
           {!terminada && (
             <LineaActividad

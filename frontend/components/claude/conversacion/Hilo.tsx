@@ -42,7 +42,8 @@ export function Hilo({
   acciones: AccionesHilo;
   /**
    * Lo que va siempre al final, debajo de lo último de la conversación: el
-   * bloque «Subagentes» (`DEF-222`). Se dibuja solo; lo nuevo entra arriba.
+   * bloque «Subagentes» (`DEF-222`) y la cola (`DEF-224`). Se dibuja solo; lo
+   * nuevo entra arriba.
    */
   final?: React.ReactNode;
   /** Viendo un subagente: hifa punteada, encargo en vez de globo del usuario, sin compuertas. */
