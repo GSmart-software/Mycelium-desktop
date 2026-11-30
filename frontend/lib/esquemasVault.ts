@@ -50,11 +50,6 @@ function emitir() {
   for (const o of oyentes) o();
 }
 
-/** Los esquemas y los avisos del archivo, como están ahora (sin leer el disco). */
-export function esquemasActuales(): ArchivoEsquemas {
-  return archivo;
-}
-
 /** Lee (o relee) `esquemas.yml`. Sin archivo, sin esquemas. Nunca lanza. */
 export async function recargarEsquemas(): Promise<void> {
   let vault: string;

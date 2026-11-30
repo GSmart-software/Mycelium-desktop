@@ -621,12 +621,9 @@ fn pide_confirmacion(ruta: &Path) -> bool {
     PIDEN_CONFIRMACION.contains(&crate::archivos::extension_de(ruta).as_str())
 }
 
-/// Abre `ruta_rel` con la aplicación que el SO tenga asociada a su tipo.
-///
-/// Es la salida de emergencia del visor de solo lectura (`FUN-L-11`): lo que
-/// Mycelium no puede mostrar —un binario, un archivo de 500 MB, un tipo sin
-/// visor propio— se le pasa a quien sí sabe. Pariente de `revelar_en_sistema`,
-/// que en cambio **muestra** el archivo en el explorador sin abrirlo.
+/// La ruta real (canonicalizada) que abriría `abrir_con_sistema`, o el motivo
+/// para no abrirla: no existe, cae fuera del vault (un enlace que sale) o es un
+/// programa (`es_ejecutable`, con la extensión del archivo resuelto).
 ///
 /// > [!warning] No abre ejecutables (`DEF-161`)
 /// > «La aplicación asociada» de un `.bat`, un `.exe` o un `.lnk` es el propio
@@ -641,15 +638,6 @@ fn pide_confirmacion(ruta: &Path) -> bool {
 /// > del texto dejaba pasar todos. `ruta_segura` rechaza los dos primeros, y
 /// > esto canonicaliza la ruta y mira la extensión del archivo al que llega,
 /// > que es también lo que se le pasa al sistema para abrir.
-pub(crate) fn abrir_con_sistema_en(vault_ruta: String, ruta_rel: String) -> Result<(), String> {
-    let base = base_vault(&vault_ruta)?;
-    let real = resolver_para_abrir(&base, &ruta_rel)?;
-    lanzar_con_sistema(&real)
-}
-
-/// La ruta real (canonicalizada) que abriría `abrir_con_sistema`, o el motivo
-/// para no abrirla: no existe, cae fuera del vault (un enlace que sale) o es un
-/// programa (`es_ejecutable`, con la extensión del archivo resuelto).
 pub(crate) fn resolver_para_abrir(base: &Path, ruta_rel: &str) -> Result<PathBuf, String> {
     let destino = ruta_segura(base, ruta_rel)?;
     if !destino.exists() {
@@ -920,9 +908,17 @@ pub fn ia_borrar_anterior(ventana: tauri::Window, vault_ruta: String, ruta_rel: 
     ia_borrar_anterior_en(base(&ventana, &vault_ruta)?, ruta_rel)
 }
 
-/// Ver `abrir_con_sistema_en`. Solo rutas dentro del vault de la ventana: es
-/// el comando que **ejecuta** lo que toca (abre con el programa asociado), así
-/// que con una base libre bastaba un `.bat` cualquiera del disco.
+/// Abre `ruta_rel` con la aplicación que el SO tenga asociada a su tipo.
+///
+/// Es la salida de emergencia del visor de solo lectura (`FUN-L-11`): lo que
+/// Mycelium no puede mostrar —un binario, un archivo de 500 MB, un tipo sin
+/// visor propio— se le pasa a quien sí sabe. Pariente de `revelar_en_sistema`,
+/// que en cambio **muestra** el archivo en el explorador sin abrirlo. Qué se
+/// abre y qué no lo decide `resolver_para_abrir`.
+///
+/// Solo rutas dentro del vault de la ventana: es el comando que **ejecuta** lo
+/// que toca (abre con el programa asociado), así que con una base libre
+/// bastaba un `.bat` cualquiera del disco.
 ///
 /// Un documento con macros o una imagen de disco (`pide_confirmacion`) se abre
 /// solo si el usuario lo confirma en un diálogo **nativo**, que la webview no
@@ -1121,7 +1117,7 @@ mod tests {
         let v = base.to_string_lossy().to_string();
         for nombre in ["x.bat", "x.EXE", "acceso.lnk", "s.ps1", "w.vbs", "i.msi"] {
             escribir_nota_en(v.clone(), nombre.into(), "echo".into()).unwrap();
-            assert!(abrir_con_sistema_en(v.clone(), nombre.into()).is_err(), "{nombre}");
+            assert!(resolver_para_abrir(&base, nombre).is_err(), "{nombre}");
         }
         assert!(es_ejecutable(&base.join("x.cmd")));
         assert!(!es_ejecutable(&base.join("informe.pdf")));
@@ -1306,7 +1302,7 @@ mod tests {
         let v = base.to_string_lossy().to_string();
         escribir_nota_en(v.clone(), "marca.bat".into(), "rem".into()).unwrap();
         for pedido in ["marca.bat", "marca.bat.", "marca.bat ", "marca.bat::$DATA", "marca.bat:flujo", "MARCA.BAT"] {
-            assert!(abrir_con_sistema_en(v.clone(), pedido.into()).is_err(), "{pedido}");
+            assert!(resolver_para_abrir(&base, pedido).is_err(), "{pedido}");
         }
         // Lo normal se resuelve a sí mismo, sin el prefijo `\\?\` de Windows.
         escribir_nota_en(v.clone(), "informe.pdf".into(), "%PDF-".into()).unwrap();
@@ -1329,7 +1325,7 @@ mod tests {
         #[cfg(unix)]
         let hecho = std::os::unix::fs::symlink(base.join("x.bat"), base.join("doc.pdf")).is_ok();
         if hecho {
-            assert!(abrir_con_sistema_en(v.clone(), "doc.pdf".into()).is_err());
+            assert!(resolver_para_abrir(&base, "doc.pdf").is_err());
         }
         std::fs::remove_dir_all(&base).unwrap();
     }

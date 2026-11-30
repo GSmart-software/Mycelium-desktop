@@ -18,8 +18,6 @@ export const TOPE_POR_LLAMADA = 200;
 /** Cuántas palabras devuelve `listar` (con el total, si hay más). */
 export const TOPE_LISTAR = 500;
 
-export type Accion = "listar" | "agregar" | "quitar";
-
 type ErrorMcp = { codigo: string; mensaje: string; datos: unknown };
 export type Validado<T> = { ok: true; valor: T } | { ok: false; error: ErrorMcp };
 

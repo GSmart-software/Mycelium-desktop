@@ -16,7 +16,6 @@
 const CARACTERES_PROHIBIDOS = /[\\/:*?"<>|]/g;
 
 /** Caracteres de control (0x00–0x1F): tampoco válidos en nombres de archivo. */
-// eslint-disable-next-line no-control-regex
 const CARACTERES_CONTROL = /[\x00-\x1f]/g;
 
 /**

@@ -29,9 +29,11 @@ const fuente = await readFile(fileURLToPath(new URL("../lib/db/fts.ts", import.m
 const { outputText } = ts.transpileModule(fuente, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { buscarArchivosPorNombre, coincideNombreArchivo } = await import(
-  `data:text/javascript,${encodeURIComponent(outputText)}`
-);
+const { buscarArchivosPorNombre } = await import(`data:text/javascript,${encodeURIComponent(outputText)}`);
+
+/** ¿Este nombre suelto coincide? Con la misma función que usa el panel. */
+const coincideNombreArchivo = (nombre, q, exacto = false, campo = "ambos") =>
+  buscarArchivosPorNombre([{ nombre }], q, exacto, campo).total === 1;
 
 const DEL_USUARIO = "transporte_militar_v3_sana_2x_piso1_luz.png";
 
