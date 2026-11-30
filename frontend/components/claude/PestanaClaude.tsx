@@ -40,7 +40,6 @@ import {
   abiertaAlLado,
   asegurarVista,
   detectarClaude,
-  enviarPrimerMensaje,
   estaViva,
   iniciarSesionEnTerminal,
   lanzarSesion,
@@ -290,7 +289,6 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   const desprendida = useClaudeUi((s) => s.desprendidas[sesion]);
   const lanzada = useClaudeUi((s) => s.lanzadas[sesion]);
   const demo = useClaudeUi((s) => s.demos[sesion] === true);
-  const primerMensaje = useClaudeUi((s) => s.primerMensaje[sesion]);
   const izqGlobal = useClaudeUi((s) => s.izqPlegado);
   const tableroPlegado = useClaudeUi((s) => s.tableroPlegado);
   const anchoTablero = useClaudeUi((s) => s.anchoTablero);
@@ -351,11 +349,6 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   useEffect(() => {
     if (ancho === "ancho") setCajon(false);
   }, [ancho]);
-
-  // ── El primer mensaje de una sesión nueva sale cuando el adaptador saluda ──
-  useEffect(() => {
-    if (primerMensaje && estado === "quieta") enviarPrimerMensaje(sesion);
-  }, [primerMensaje, estado, sesion]);
 
   // ── «El complemento no respondió»: una sola espera, sin cronómetro ──
   const esperandoHola = !!lanzada && (!hayVista || estado === "sin_conexion");

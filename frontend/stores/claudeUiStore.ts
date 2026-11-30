@@ -17,9 +17,6 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
  * reiniciar no vale (las ventanas y los procesos no sobreviven).
  */
 
-/** Lo que espera una sesión recién creada para mandarlo cuando diga `hola`. */
-export type PrimerMensaje = { texto: string; adjuntos: string[] };
-
 type Estado = {
   // ── Preferencias de forma (persistidas) ──
   /** El panel izquierdo oculto en su tira de 48px. */
@@ -50,8 +47,6 @@ type Estado = {
   desprendidas: Record<IdSesion, string>;
   /** Cuándo se lanzó cada sesión de esta corrida (para «El complemento no respondió»). */
   lanzadas: Record<IdSesion, number>;
-  /** El primer mensaje de una sesión nueva, que sale cuando el adaptador saluda. */
-  primerMensaje: Record<IdSesion, PrimerMensaje>;
   /** Sesiones de demostración cargadas en esta corrida (modo desarrollo). */
   demos: Record<IdSesion, true>;
 
@@ -69,7 +64,6 @@ type Estado = {
   setTituloResumen: (sesion: IdSesion, titulo: string) => void;
   marcarDesprendida: (sesion: IdSesion, label: string | null) => void;
   marcarLanzada: (sesion: IdSesion) => void;
-  setPrimerMensaje: (sesion: IdSesion, m: PrimerMensaje | null) => void;
   marcarDemo: (sesion: IdSesion) => void;
 };
 
@@ -97,7 +91,6 @@ export const useClaudeUi = create<Estado>()(
       resumenes: [],
       desprendidas: {},
       lanzadas: {},
-      primerMensaje: {},
       demos: {},
 
       setIzqPlegado: (izqPlegado) => set({ izqPlegado }),
@@ -125,11 +118,6 @@ export const useClaudeUi = create<Estado>()(
           return { desprendidas: label ? { ...resto, [sesion]: label } : resto };
         }),
       marcarLanzada: (sesion) => set((s) => ({ lanzadas: { ...s.lanzadas, [sesion]: Date.now() } })),
-      setPrimerMensaje: (sesion, m) =>
-        set((s) => {
-          const { [sesion]: _, ...resto } = s.primerMensaje;
-          return { primerMensaje: m ? { ...resto, [sesion]: m } : resto };
-        }),
       marcarDemo: (sesion) => set((s) => ({ demos: { ...s.demos, [sesion]: true } })),
     }),
     {

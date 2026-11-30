@@ -221,8 +221,10 @@ function reapuntar(de: IdSesion, a: IdSesion) {
 }
 
 /**
- * Lanza Claude Code para una pestaña de sesión nueva y deja el primer mensaje
- * esperando a que el adaptador salude (spec § 7, «Arrancando»).
+ * Lanza Claude Code para una pestaña de sesión nueva (spec § 7, «Arrancando»).
+ * El primer mensaje es un mensaje más de la cola: sale solo cuando la sesión
+ * queda quieta y puede escribir, y si falla vuelve al compositor con el error
+ * al pie, como cualquier otro.
  */
 export async function lanzarSesion(borrador: IdSesion, texto: string, adjuntos: string[] = [], navegar?: Navegar) {
   const vault = vaultActual();
@@ -231,25 +233,15 @@ export async function lanzarSesion(borrador: IdSesion, texto: string, adjuntos: 
     const sesion = await panelClaude.crear({ vault });
     const ui = useClaudeUi.getState();
     ui.marcarLanzada(sesion);
-    if (texto.trim()) ui.setPrimerMensaje(sesion, { texto, adjuntos });
-    usePanelClaude.getState().aplicar(sesion, []);
+    const panel = usePanelClaude.getState();
+    panel.aplicar(sesion, []);
+    if (texto.trim() || adjuntos.length) panel.encolar(sesion, texto.trim(), adjuntos);
     reapuntar(borrador, sesion);
     sincronizar(navegar);
     void refrescarSesiones();
   } catch (e) {
     avisarFallo("iniciar la sesión de Claude")(e);
   }
-}
-
-/** Manda el primer mensaje pendiente de una sesión que ya está quieta. */
-export function enviarPrimerMensaje(sesion: IdSesion) {
-  const ui = useClaudeUi.getState();
-  const m = ui.primerMensaje[sesion];
-  if (!m) return;
-  ui.setPrimerMensaje(sesion, null);
-  void panelClaude
-    .ordenar(sesion, { orden: "enviar", id: crypto.randomUUID(), texto: m.texto, adjuntos: m.adjuntos })
-    .catch(avisarFallo("enviar el mensaje a Claude"));
 }
 
 /**
