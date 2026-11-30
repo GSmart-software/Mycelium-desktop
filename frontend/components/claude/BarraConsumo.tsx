@@ -11,8 +11,8 @@
  *   siempre en el `title` y en el nombre accesible. Lo que falta se renueva
  *   con un tic de un minuto, solo mientras la barra está a la vista
  *   (`useMinuto` + un `IntersectionObserver`).
- * - ≥ 80 %: ámbar y «queda poco» (en el contexto, «se compactará pronto»).
- *   ≥ 100 %: rojo y «alcanzado · vuelve a las 17:00».
+ * - ≥ 80 %: ámbar (en el contexto, «se compactará pronto»). ≥ 100 %: rojo.
+ *   El texto del reinicio no cambia: el porcentaje y el color ya lo dicen.
  * - Sin lectura todavía (el servicio no respondió nada aún): barras punteadas
  *   y «—». Nunca un 0 % inventado.
  * - Lo que el adaptador no da (el costo con suscripción) no aparece.

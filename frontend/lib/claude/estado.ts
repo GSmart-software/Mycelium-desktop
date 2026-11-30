@@ -270,19 +270,15 @@ export function faltaParaReinicio(reinicio: number, ahora: number): string {
 /**
  * Lo que dice la barra de consumo junto a un límite (5 h, semana u otro):
  *
- * - normal: «reinicio 19:40 · 49m», «reinicio mar 19:00 · 1d 2h» / corto «↻ 19:40 · 49m»;
- * - ≥ 80 %: «queda poco · reinicio …» con lo mismo al lado;
- * - ≥ 100 %: «alcanzado · vuelve 19:40 · 49m» / «hasta 19:40 · 49m».
- *
- * Sin hora de reinicio, solo «alcanzado» si se alcanzó (o nada).
+ * «reinicio 19:40 · 49m», «reinicio mar 19:00 · 1d 2h» / corto «↻ 19:40 · 49m», en cualquier
+ * nivel: el porcentaje y el color ya dicen si queda poco o se alcanzó (pedido del usuario,
+ * 2026-11-30). Sin hora de reinicio, nada.
  */
 export function reinicioDeLimite(l: Pick<LimiteUso, "usado" | "reinicia">, ahora: number): { largo: string; corto: string } {
   const r = l.reinicia ? reinicioEnPalabras(l.reinicia, ahora) : null;
-  const nivel = nivelDe(l.usado);
-  if (!r) return nivel === "tope" ? { largo: "alcanzado", corto: "alcanzado" } : { largo: "", corto: "" };
-  if (nivel === "tope") return { largo: `alcanzado · vuelve ${r.hora} · ${r.falta}`, corto: `hasta ${r.corto} · ${r.falta}` };
+  if (!r) return { largo: "", corto: "" };
   return {
-    largo: `${nivel === "alto" ? "queda poco · " : ""}reinicio ${r.hora} · ${r.falta}`,
+    largo: `reinicio ${r.hora} · ${r.falta}`,
     corto: `↻ ${r.corto} · ${r.falta}`,
   };
 }

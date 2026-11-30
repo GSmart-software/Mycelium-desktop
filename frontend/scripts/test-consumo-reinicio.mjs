@@ -82,12 +82,12 @@ test("lo que dice la barra junto a cada límite (normal, 80 %, 100 %, sin hora)"
     corto: "↻ 19:40 · 49m",
   });
   assert.deepEqual(E.reinicioDeLimite({ usado: 85, reinicia: hoy }, AHORA), {
-    largo: "queda poco · reinicio 19:40 · 49m",
+    largo: "reinicio 19:40 · 49m",
     corto: "↻ 19:40 · 49m",
   });
   assert.deepEqual(E.reinicioDeLimite({ usado: 100, reinicia: hoy }, AHORA), {
-    largo: "alcanzado · vuelve 19:40 · 49m",
-    corto: "hasta 19:40 · 49m",
+    largo: "reinicio 19:40 · 49m",
+    corto: "↻ 19:40 · 49m",
   });
   // La semana: otro día, días y horas.
   assert.deepEqual(E.reinicioDeLimite({ usado: 12, reinicia: otroDia }, AHORA), {
@@ -97,12 +97,12 @@ test("lo que dice la barra junto a cada límite (normal, 80 %, 100 %, sin hora)"
   // El ejemplo del pedido: el martes a las 19:00, dentro de 1 d 2 h.
   const mar19 = new Date(2026, 10, 24, 19, 0).getTime() + 7 * D;
   assert.equal(E.reinicioDeLimite({ usado: 10, reinicia: new Date(mar19).toISOString() }, mar19 - D - 2 * H).largo, "reinicio mar 19:00 · 1d 2h");
-  // Sin hora de reinicio: solo «alcanzado» si se alcanzó.
+  // Sin hora de reinicio: nada, tampoco al alcanzarlo (lo dicen el porcentaje y el color).
   assert.deepEqual(E.reinicioDeLimite({ usado: 30 }, AHORA), { largo: "", corto: "" });
-  assert.deepEqual(E.reinicioDeLimite({ usado: 100 }, AHORA), { largo: "alcanzado", corto: "alcanzado" });
+  assert.deepEqual(E.reinicioDeLimite({ usado: 100 }, AHORA), { largo: "", corto: "" });
   // Ya pasó, sin lectura nueva todavía.
   assert.equal(
     E.reinicioDeLimite({ usado: 100, reinicia: new Date(2026, 10, 24, 18, 0).toISOString() }, AHORA).largo,
-    "alcanzado · vuelve 18:00 · 1m",
+    "reinicio 18:00 · 1m",
   );
 });

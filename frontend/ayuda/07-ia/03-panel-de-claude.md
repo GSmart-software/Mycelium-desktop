@@ -226,8 +226,8 @@ actualiza solo, una vez por minuto. Si la barra queda angosta (con el tablero ab
 ventana chica) se abrevia («↻ 19:40 · 49m») y, más angosta, deja solo los porcentajes; el texto
 completo aparece al pasar el puntero.
 
-- Desde el **80 %**, la medida se pone ámbar y dice «queda poco» (el contexto, «se compactará
-  pronto»). Al **100 %**, roja: «alcanzado · vuelve 17:00 · 49m».
+- Desde el **80 %**, la medida se pone ámbar (el contexto, además, dice «se compactará
+  pronto»). Al **100 %**, roja. El texto del reinicio es el mismo en todos los casos.
 - Hasta la primera respuesta no hay datos: se ve «—», nunca un 0 % inventado.
 - Lo que Claude Code no informa (por ejemplo, el costo con una suscripción) no aparece.
 
