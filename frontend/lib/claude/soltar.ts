@@ -10,13 +10,13 @@ import { useClaudeUi } from "@/stores/claudeUiStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 
 export async function soltarSesionesDeVault(): Promise<void> {
-  const ui = useClaudeUi.getState();
   const panel = usePanelClaude.getState();
-  const vivas = Object.values(panel.sesiones).filter((v) => v.estado !== "terminada" && !ui.demos[v.id]);
+  // Las que tienen proceso: una demostración no tiene, y una terminada tampoco.
+  const vivas = Object.values(panel.sesiones).filter((v) => !panel.demos[v.id] && v.estado !== "terminada");
   await Promise.all(
     vivas.map((v) => panelClaude.terminar(v.id).catch(() => undefined)),
   );
   for (const id of Object.keys(panel.sesiones)) usePanelClaude.getState().olvidar(id);
   olvidarRehidratadas();
-  useClaudeUi.setState({ resumenes: [], lanzadas: {}, demos: {} });
+  useClaudeUi.setState({ resumenes: [], lanzadas: {} });
 }

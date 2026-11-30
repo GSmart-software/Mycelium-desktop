@@ -28,7 +28,7 @@ import {
   type Navegar,
   type Origen,
 } from "@/lib/claude/acciones";
-import { alMinuto, haceCuanto, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
+import { alMinuto, estaViva, haceCuanto, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
 import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
@@ -88,7 +88,7 @@ export function PanelSesiones({
   const resumenes = useClaudeUi((s) => s.resumenes);
   const desprendidas = useClaudeUi((s) => s.desprendidas);
   const lanzadas = useClaudeUi((s) => s.lanzadas);
-  const demos = useClaudeUi((s) => s.demos);
+  const demos = usePanelClaude((s) => s.demos);
   // El resumen de cada sesión, no la vista: cambia cuando cambia lo que dice la
   // red, no con cada evento (`DEF-221`).
   const vistas = usePanelClaude((s) => s.filas);
@@ -117,10 +117,10 @@ export function PanelSesiones({
       const base = v
         ? { ...filaDeVista(v, ahora), titulo: tituloElegido(v.titulo, r.titulo) }
         : { id: r.id, titulo: r.titulo, linea: r.viva ? "Lista" : haceCuanto(r.actualizada, ahora), tono: "quieta" as Tono, permisos: 0, relativa: !r.viva };
-      porId.set(r.id, { ...base, viva: r.viva && v?.estado !== "terminada", dondeMas: "" });
+      porId.set(r.id, { ...base, viva: estaViva({ estado: v?.estado, lanzada: false, demo: false, enLista: r.viva }), dondeMas: "" });
     }
     for (const v of Object.values(vistas)) {
-      const viva = (lanzadas[v.id] !== undefined || demos[v.id] !== undefined) && v.estado !== "terminada";
+      const viva = estaViva({ estado: v.estado, lanzada: lanzadas[v.id] !== undefined, demo: demos[v.id] !== undefined, enLista: false });
       if (!porId.has(v.id)) porId.set(v.id, { ...filaDeVista(v, ahora), viva, dondeMas: "" });
       else if (viva) porId.set(v.id, { ...porId.get(v.id)!, viva: true });
     }

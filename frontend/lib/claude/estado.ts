@@ -65,9 +65,16 @@ function textoDeLimite(limites: readonly LimiteUso[]): string {
 /** ¿Está trabajando? (Para contar «N trabajan».) */
 export const trabaja = (v: Pick<VistaSesion, "estado">) => TRABAJA.includes(v.estado);
 
-/** ¿Espera algo del usuario? (El punto ámbar del rail.) */
-export const esperaAlUsuario = (v: Pick<VistaSesion, "estado" | "permisosPendientes">) =>
-  v.estado === "esperando_permiso" || v.estado === "esperando_terminal" || v.permisosPendientes.length > 0;
+/**
+ * ¿La sesión tiene proceso? Terminada, no; si no, la lanzó esta corrida, es una
+ * demostración (que no tiene proceso pero se porta como viva) o la lista de
+ * sesiones dice que está viva. Lo usan la pestaña (*Retomar*), el panel de
+ * sesiones (vivas y anteriores) y soltar el vault (qué terminar).
+ */
+export function estaViva(s: { estado?: EstadoSesion; lanzada: boolean; demo: boolean; enLista: boolean }): boolean {
+  if (s.estado === "terminada") return false;
+  return s.lanzada || s.demo || s.enLista;
+}
 
 /** El nombre corto de un objeto: la nota sin carpeta ni `.md`; un comando, tal cual. */
 export function objetoCorto(objeto: string): string {
@@ -218,7 +225,7 @@ export function filasDe(
   return cambio ? filas : (previas as Record<IdSesion, FilaSesion>);
 }
 
-/** ¿Espera algo del usuario? (El punto ámbar del rail.) Como `esperaAlUsuario`, sobre una fila. */
+/** ¿Espera algo del usuario? (El punto ámbar del rail.) */
 export const filaEspera = (f: Pick<FilaSesion, "estado" | "permisos">) =>
   f.estado === "esperando_permiso" || f.estado === "esperando_terminal" || f.permisos > 0;
 
