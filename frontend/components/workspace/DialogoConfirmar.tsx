@@ -7,7 +7,8 @@ import styles from "./DialogoConfirmar.module.css";
 
 /**
  * La pregunta antes de algo irreversible (`FUN-M-33`). Antes la hacía el
- * diálogo del sistema (`@tauri-apps/plugin-dialog`), con su tipografía y su
+ * diálogo del sistema (el plugin de diálogos de Tauri; hoy solo lo abre Rust,
+ * en `dialogos.rs` y `vault_fs.rs`), con su tipografía y su
  * marco, encima de una app que se sacó la barra de título de Windows justo para
  * no parecerse a eso (crítica del cascarón, 2026-09-20).
  *
