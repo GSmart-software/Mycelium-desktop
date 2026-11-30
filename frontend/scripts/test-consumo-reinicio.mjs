@@ -12,11 +12,16 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import ts from "typescript";
 
-const codigo = await readFile(fileURLToPath(new URL("../lib/claude/estado.ts", import.meta.url)), "utf8");
-const { outputText } = ts.transpileModule(codigo, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-});
-const E = await import(`data:text/javascript,${encodeURIComponent(outputText)}`);
+/** Un módulo TS como `data:` importable, con sus importaciones de `@/` cambiadas por otras `data:`. */
+async function fuente(ruta, mapa = {}) {
+  const codigo = await readFile(fileURLToPath(new URL(ruta, import.meta.url)), "utf8");
+  let { outputText } = ts.transpileModule(codigo, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  for (const [especificador, url] of Object.entries(mapa)) outputText = outputText.split(`"${especificador}"`).join(`"${url}"`);
+  return `data:text/javascript,${encodeURIComponent(outputText)}`;
+}
+const E = await import(await fuente("../lib/claude/estado.ts", { "@/lib/ia/sesion/formato": await fuente("../lib/ia/sesion/formato.ts") }));
 
 const MIN = 60_000;
 const H = 60 * MIN;

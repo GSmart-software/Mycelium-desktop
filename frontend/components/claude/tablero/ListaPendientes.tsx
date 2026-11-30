@@ -14,7 +14,8 @@ import type { Pendiente } from "@/lib/ia/sesion/tablero";
 import { pendientesOrdenados } from "@/lib/ia/sesion/tableroLogica";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
-import { horaCorta, useVistoAlVer } from "./comun";
+import { useVistoAlVer } from "./comun";
+import { horaConDia } from "@/lib/ia/sesion/formato";
 import styles from "./ListaPendientes.module.css";
 
 export default function ListaPendientes({ sesion, angosto }: { sesion: IdSesion; angosto?: boolean }) {
@@ -88,7 +89,7 @@ function ItemPendiente({ p }: { p: Pendiente }) {
         <span className={styles.t}>{p.texto}</span>
         <span className={styles.por}>
           <span className={p.autor === "usuario" ? styles.porTu : styles.porIa}>{autor}</span>
-          {p.autor === "ia" && origen === "para después" ? ` · para después · ${horaCorta(p.creado)}` : ` · ${horaCorta(p.creado)}${origen ? ` · ${origen}` : ""}`}
+          {p.autor === "ia" && origen === "para después" ? ` · para después · ${horaConDia(p.creado)}` : ` · ${horaConDia(p.creado)}${origen ? ` · ${origen}` : ""}`}
           {nuevo && <span className={styles.nv}> · nuevo</span>}
         </span>
       </span>

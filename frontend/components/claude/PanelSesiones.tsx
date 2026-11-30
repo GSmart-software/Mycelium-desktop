@@ -28,7 +28,8 @@ import {
   type Navegar,
   type Origen,
 } from "@/lib/claude/acciones";
-import { alMinuto, estaViva, haceCuanto, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
+import { alMinuto, estaViva, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
+import { haceCuanto } from "@/lib/ia/sesion/formato";
 import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";

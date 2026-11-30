@@ -7,22 +7,20 @@
  * Lógica pura sobre `VistaSesion` (`lib/ia/sesion/modelo.ts`): no lee stores ni
  * toca el DOM. La comparten la pestaña, su nombre, el panel de sesiones, el
  * rail y la barra de estado de Mycelium, para que digan lo mismo.
+ *
+ * Solo lo del cascarón: el tono, el resumen de las sesiones y el consumo. Las
+ * horas, las duraciones, «hace X», las cantidades y la frase de la actividad
+ * son de `lib/ia/sesion/formato.ts`, la única fuente de esos textos.
  */
-import type { Actividad, EstadoSesion, VistaSesion } from "@/lib/ia/sesion/modelo";
+import type { EstadoSesion, VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { IdSesion, LimiteUso } from "@/lib/ia/sesion/protocolo";
+import { diaDeLaSemana, fraseDeActividad, haceCuanto, horaCorta, horaEnPalabras, nombreVentana } from "@/lib/ia/sesion/formato";
 
-/** El tono con el que se pinta un estado: el color acompaña a la palabra. */
+/**
+ * El tono con el que se pinta un estado: el color acompaña a la palabra.
+ * `trabaja` es el nodo con anillo en glow (también al arrancar).
+ */
 export type Tono = "trabaja" | "aviso" | "error" | "quieta";
-
-/** ¿La sesión está trabajando (el nodo con anillo en glow)? */
-const TRABAJA: readonly EstadoSesion[] = [
-  "sin_conexion",
-  "arrancando",
-  "pensando",
-  "escribiendo",
-  "ejecutando",
-  "esperando_agentes",
-];
 
 /** La palabra del estado (spec § 9, «Estado») y su tono. */
 export function estadoEnPalabras(v: Pick<VistaSesion, "estado" | "consumo">): { texto: string; tono: Tono } {
@@ -57,13 +55,15 @@ export function estadoEnPalabras(v: Pick<VistaSesion, "estado" | "consumo">): { 
 /** «Límite de 5 horas alcanzado» o el de la ventana que lo alcanzó. */
 function textoDeLimite(limites: readonly LimiteUso[]): string {
   const tope = limites.find((l) => l.usado >= 100);
-  if (tope?.ventana === "semana") return "Límite semanal alcanzado";
-  if (tope && tope.ventana !== "cinco_horas") return `Límite ${tope.ventana} alcanzado`;
-  return "Límite de 5 horas alcanzado";
+  return `Límite ${nombreVentana(tope?.ventana ?? "cinco_horas")} alcanzado`;
 }
 
-/** ¿Está trabajando? (Para contar «N trabajan».) */
-export const trabaja = (v: Pick<VistaSesion, "estado">) => TRABAJA.includes(v.estado);
+/** ¿Está trabajando (el nodo con anillo en glow, también al arrancar)? Para contar «N trabajan». */
+const trabaja = (f: Pick<FilaSesion, "tono">) => f.tono === "trabaja";
+
+/** ¿Ya hace algo que la línea de actividad sepa decir? (Al arrancar, no: dice «Arrancando».) */
+const conActividad = (f: Pick<FilaSesion, "tono" | "estado">) =>
+  trabaja(f) && f.estado !== "sin_conexion" && f.estado !== "arrancando";
 
 /**
  * ¿La sesión tiene proceso? Terminada, no; si no, la lanzó esta corrida, es una
@@ -76,55 +76,8 @@ export function estaViva(s: { estado?: EstadoSesion; lanzada: boolean; demo: boo
   return s.lanzada || s.demo || s.enLista;
 }
 
-/** El nombre corto de un objeto: la nota sin carpeta ni `.md`; un comando, tal cual. */
-export function objetoCorto(objeto: string): string {
-  if (!/[\\/]/.test(objeto) || /\s/.test(objeto.split(/[\\/]/)[0])) return objeto;
-  const nombre = objeto.slice(Math.max(objeto.lastIndexOf("/"), objeto.lastIndexOf("\\")) + 1);
-  return nombre.endsWith(".md") ? nombre.slice(0, -3) : nombre;
-}
-
-/** La línea de actividad en una frase: «Leyendo Bandeja de entrada». */
-export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto">): string {
-  return a.objeto ? `${a.verbo} ${objetoCorto(a.objeto)}` : a.verbo;
-}
-
-/**
- * La línea de estado de una sesión (spec § 3.3): si trabaja, su línea de
- * actividad abreviada; si no, la palabra del estado.
- */
-export function lineaDeEstado(v: VistaSesion, ahora = Date.now()): string {
-  if (trabaja(v) && v.estado !== "sin_conexion" && v.estado !== "arrancando") return fraseDeActividad(v.actividad);
-  if (lineaConHace(v)) return `Lista · ${haceCuanto(v.actualizada, ahora)}`;
-  return estadoEnPalabras(v).texto;
-}
-
 /** Si la línea de estado dice «Lista · hace X»: cambia con el reloj, no con la sesión. */
-export const lineaConHace = (v: Pick<VistaSesion, "estado" | "ultimoTurnoMs">) => v.estado === "quieta" && v.ultimoTurnoMs !== undefined;
-
-/** «hace 12 min», «hace 3 h», «ayer». */
-export function haceCuanto(ts: number, ahora: number): string {
-  const min = Math.round((ahora - ts) / 60_000);
-  if (min < 1) return "hace un momento";
-  if (min < 60) return `hace ${min} min`;
-  const h = Math.round(min / 60);
-  if (h < 24) return `hace ${h} h`;
-  if (h < 48) return "ayer";
-  return `hace ${Math.round(h / 24)} días`;
-}
-
-const HORA = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hour12: false });
-const HORA_SEGUNDOS = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-
-/** «14:20:52» en hora local. */
-export const horaLocal = (ts: number, conSegundos = false) => (conSegundos ? HORA_SEGUNDOS : HORA).format(ts);
-
-/** «9 s», «1 min 20 s». */
-export function duracion(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  return s % 60 === 0 ? `${m} min` : `${m} min ${s % 60} s`;
-}
+const lineaConHace = (v: Pick<VistaSesion, "estado" | "ultimoTurnoMs">) => v.estado === "quieta" && v.ultimoTurnoMs !== undefined;
 
 /** El nombre de la pestaña (spec § 3.1): «Claude · Procesar la bandeja». */
 export const nombreDePestana = (titulo: string) => `Claude · ${titulo}`;
@@ -229,9 +182,12 @@ export function filasDe(
 export const filaEspera = (f: Pick<FilaSesion, "estado" | "permisos">) =>
   f.estado === "esperando_permiso" || f.estado === "esperando_terminal" || f.permisos > 0;
 
-/** La línea de estado de una fila: lo mismo que `lineaDeEstado` sobre su vista. */
+/**
+ * La línea de estado de una sesión (spec § 3.3): si trabaja, su línea de
+ * actividad abreviada (`fraseDeActividad`); si no, la palabra del estado.
+ */
 export function lineaDeFila(f: FilaSesion, ahora = Date.now()): string {
-  if (trabaja(f) && f.estado !== "sin_conexion" && f.estado !== "arrancando") return f.frase;
+  if (conActividad(f)) return f.frase;
   if (f.conHace && f.hace !== undefined) return `Lista · ${haceCuanto(f.hace, ahora)}`;
   return f.texto;
 }
@@ -262,8 +218,6 @@ export function resumenDeSesiones(filas: readonly FilaSesion[]): { texto: string
 
 // ── La barra de consumo (spec § 6) ───────────────────────────────────────────
 
-const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
-
 /**
  * La hora de reinicio en hora local y en palabras: «a las 17:00» si es hoy,
  * «el jue 09:00» si es otro día; y la versión corta para el ancho mediano
@@ -275,13 +229,11 @@ export function reinicioEnPalabras(
 ): { largo: string; corto: string; falta: FaltaReinicio; hora: string } | null {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return null;
-  const d = new Date(ts);
-  const hoy = new Date(ahora);
-  const hora = horaLocal(ts);
-  const mismoDia = d.toDateString() === hoy.toDateString();
-  const largo = mismoDia ? `a las ${hora}` : `el ${DIAS[d.getDay()]} ${hora}`;
-  const corto = mismoDia ? hora : DIAS[d.getDay()];
-  return { largo, corto, falta: faltaParaReinicio(ts, ahora), hora: mismoDia ? hora : `${DIAS[d.getDay()]} ${hora}` };
+  const hora = horaCorta(ts);
+  const largo = horaEnPalabras(ts, ahora);
+  const mismoDia = largo.startsWith("a las ");
+  const dia = diaDeLaSemana(ts);
+  return { largo, corto: mismoDia ? hora : dia, falta: faltaParaReinicio(ts, ahora), hora: mismoDia ? hora : `${dia} ${hora}` };
 }
 
 /** Cuánto falta para un reinicio: «en 49 min» (`largo`) y «49 min» (`corto`). */
@@ -350,17 +302,9 @@ export function nivelDe(pct: number | undefined): NivelMedida {
   return "normal";
 }
 
-// Los formateadores, una vez: `toLocaleString` arma uno nuevo en cada llamada,
+// El formateador, una vez: `toLocaleString` arma uno nuevo en cada llamada,
 // y la barra de consumo se dibuja con cada lectura (`DEF-221`).
-const UN_DECIMAL = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
 const DOS_DECIMALES = new Intl.NumberFormat("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** «41,2 k». */
-export function tokensEnPalabras(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${UN_DECIMAL.format(n / 1000)} k`;
-  return `${UN_DECIMAL.format(n / 1_000_000)} M`;
-}
 
 /** «US$ 0,62». */
 export const dolares = (n: number) => `US$ ${DOS_DECIMALES.format(n)}`;
