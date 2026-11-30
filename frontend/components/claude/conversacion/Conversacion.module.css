@@ -38,7 +38,7 @@
 :global(:root[data-dark='true']) .tokens { --cv-enlace: color-mix(in srgb, var(--mic-enlace) 78%, var(--mic-text-primary)); }
 :global([data-atmosfera='niebla']) .tokens { --cv-luz: 3%; --cv-red: 0.06; }
 :global([data-atmosfera='bosque']) .tokens { --cv-luz: 10%; --cv-red: 0.11; }
-:global([data-atmosfera='aurora']) .tokens { --cv-luz: 16%; --cv-red: 0.13; }
+:global(:root[data-atmosfera='aurora']) .tokens { --cv-luz: 16%; --cv-red: 0.13; }
 
 /* ── La única animación: la de entrada ── */
 @keyframes entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -265,10 +265,9 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .prim { background: var(--mic-accent) !important; color: var(--cv-sobre-acento) !important; border-color: transparent !important; font-weight: 600; }
 .prim:hover { background: color-mix(in srgb, var(--mic-accent) 88%, var(--mic-text-primary)) !important; }
 .chico { height: 24px; padding: 0 9px !important; font-size: 12px !important; }
-:global([data-atmosfera='aurora'][data-dark='true']) .prim,
-:global([data-atmosfera='aurora'][data-dark='true']) .enviar { background: linear-gradient(120deg, var(--mic-glow), var(--mic-accent)) !important; color: var(--mic-raw-base) !important; }
-:global([data-atmosfera='aurora']:not([data-dark='true'])) .prim,
-:global([data-atmosfera='aurora']:not([data-dark='true'])) .enviar { background: linear-gradient(120deg, color-mix(in srgb, var(--mic-raw-glow) 55%, var(--mic-raw-base-deep)), color-mix(in srgb, var(--mic-raw-accent) 70%, var(--mic-raw-base-deep))) !important; color: #fff !important; }
+/* Aurora: el degradado del tema y su texto, por modo, salen de styles/aurora.css. */
+:global(:root[data-atmosfera='aurora']) .prim,
+:global(:root[data-atmosfera='aurora']) .enviar { background: var(--aurora-degradado) !important; color: var(--aurora-sobre-degradado) !important; }
 
 /* ── Tareas: plan de Claude + pendientes, sobre la línea de actividad ── */
 .tareas { flex: none; position: relative; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-height: 44%; overflow: auto; background: var(--mic-bg-surface); border-top: 1px solid var(--mic-border); }

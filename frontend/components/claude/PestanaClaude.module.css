@@ -58,7 +58,7 @@
   --mic-claude-luz: 10%;
   --mic-claude-red: 0.11;
 }
-:global(:root[data-atmosfera="aurora"]) .cc {
+:global(:root[data-atmosfera='aurora']) .cc {
   --mic-claude-luz: 16%;
   --mic-claude-red: 0.13;
 }
@@ -386,17 +386,10 @@
 :global(:root:not([data-dark="true"])) .prim {
   color: #fff !important;
 }
-:global(:root[data-atmosfera="aurora"][data-dark="true"]) .prim {
-  background: linear-gradient(120deg, var(--mic-glow), var(--mic-accent)) !important;
-  color: var(--mic-raw-base) !important;
-}
-:global(:root[data-atmosfera="aurora"]:not([data-dark="true"])) .prim {
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--mic-raw-glow) 55%, var(--mic-raw-base-deep)),
-    color-mix(in srgb, var(--mic-raw-accent) 70%, var(--mic-raw-base-deep))
-  ) !important;
-  color: #fff !important;
+/* Aurora: el degradado del tema y su texto, por modo, salen de styles/aurora.css. */
+:global(:root[data-atmosfera='aurora']) .prim {
+  background: var(--aurora-degradado) !important;
+  color: var(--aurora-sobre-degradado) !important;
 }
 .chico {
   height: 24px;
