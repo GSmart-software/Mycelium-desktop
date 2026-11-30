@@ -41,7 +41,23 @@ type Instancia = {
   serialize: SerializeAddon;
   /** true cuando el PTY de Rust ya está corriendo. */
   ptyAbierto: boolean;
+  /** Salida que llegó con la consola oculta y todavía no se escribió (ver `recibirSalida`). */
+  pendiente: string[];
+  /** Largo total de `pendiente`, en unidades UTF-16. */
+  pendienteLargo: number;
 };
+
+/**
+ * Tope de la salida retenida de una consola oculta: al pasarlo se escribe en
+ * el xterm igual, en un solo trozo. Acota la memoria sin perder nada.
+ */
+const TOPE_PENDIENTE = 512 * 1024;
+
+/**
+ * Cuánto de lo retenido se agrega al scrollback que se guarda al salir. Más que
+ * eso no entra en el `localStorage`; ver `serializar`.
+ */
+const TOPE_PENDIENTE_EN_SCROLLBACK = 64 * 1024;
 
 const instancias = new Map<string, Instancia>();
 /** Creadas NUEVAS en esta corrida (no restauradas): no replayean scrollback. */
@@ -288,7 +304,7 @@ export function getInstancia(termId: string): Instancia {
     return true;
   });
 
-  inst = { term, fit, serialize, ptyAbierto: false };
+  inst = { term, fit, serialize, ptyAbierto: false, pendiente: [], pendienteLargo: 0 };
   instancias.set(termId, inst);
   ensureInfra();
   return inst;
@@ -315,7 +331,7 @@ export async function abrirPty(termId: string): Promise<void> {
     try {
       await invoke("terminal_abrir", { id: termId, shell: "", cwd: null, cols: inst.term.cols, rows: inst.term.rows });
     } catch {
-      inst.term.write("\x1b[2mLa sesión de Claude de esta terminal cruda ya no está corriendo.\x1b[0m\r\n");
+      escribir(inst, "\x1b[2mLa sesión de Claude de esta terminal cruda ya no está corriendo.\x1b[0m\r\n");
       // Que la próxima vez se vuelva a intentar: si la sesión se retoma, la misma
       // consola tiene que poder adjuntarse al proceso nuevo.
       inst.ptyAbierto = false;
@@ -325,13 +341,13 @@ export async function abrirPty(termId: string): Promise<void> {
 
   // Historial de la sesión anterior (restauración, CA6) antes de la shell nueva.
   if (!nuevasEstaCorrida.has(termId) && prefs.restaurarScrollback && sesion?.scrollback) {
-    inst.term.write(sesion.scrollback);
-    inst.term.write("\r\n\x1b[2m── sesión anterior restaurada ──\x1b[0m\r\n");
+    escribir(inst, sesion.scrollback);
+    escribir(inst, "\r\n\x1b[2m── sesión anterior restaurada ──\x1b[0m\r\n");
   }
 
   const shells = await listarShells();
   if (shells.length === 0) {
-    inst.term.write("\x1b[31mNo se detectó ninguna shell en el sistema.\x1b[0m\r\n");
+    escribir(inst, "\x1b[31mNo se detectó ninguna shell en el sistema.\x1b[0m\r\n");
     return;
   }
   const elegida =
@@ -352,8 +368,70 @@ export async function abrirPty(termId: string): Promise<void> {
       rows: inst.term.rows,
     });
   } catch (error) {
-    inst.term.write(`\x1b[31m${String(error)}\x1b[0m\r\n`);
+    escribir(inst, `\x1b[31m${String(error)}\x1b[0m\r\n`);
   }
+}
+
+// ── Salida del PTY ────────────────────────────────────────────────────────────
+
+/**
+ * Escribe la salida de un PTY en su xterm, o la retiene si la consola no se ve
+ * (auditoría de eficiencia del 2026-11-30).
+ *
+ * Cada evento de `terminal-datos` era un `term.write` aparte, también con la
+ * consola oculta (pestaña de fondo, o cerrada con el shell vivo). Medido en
+ * Chromium con el xterm real, un comando que escupe 8 MB en trozos de 4 KB
+ * costaba ~5,7 s de script en una consola oculta escrito evento por evento, y
+ * ~0,7 s escrito de una vez; una TUI con 3.000 redibujos chicos, 0,78 s contra
+ * 0,1 s. Lo caro no es interpretar los bytes sino el trabajo fijo de cada
+ * escritura.
+ *
+ * Así que, oculta, la salida se junta en `pendiente` y se escribe entera, en el
+ * mismo orden, al mostrarla (`volcarSalidaPendiente`, desde `TerminalView`) o
+ * al pasar `TOPE_PENDIENTE`. «Se ve» es que el elemento del xterm esté en el
+ * documento: al cambiar de pestaña `TerminalView` se desmonta y lo deja suelto.
+ */
+function recibirSalida(inst: Instancia, datos: string) {
+  if (inst.term.element?.isConnected) {
+    escribir(inst, datos);
+    return;
+  }
+  inst.pendiente.push(datos);
+  inst.pendienteLargo += datos.length;
+  if (inst.pendienteLargo >= TOPE_PENDIENTE) volcar(inst);
+}
+
+/** Escribe en el xterm detrás de lo retenido: nada se adelanta a la salida pendiente. */
+function escribir(inst: Instancia, datos: string) {
+  volcar(inst);
+  inst.term.write(datos);
+}
+
+function volcar(inst: Instancia) {
+  if (inst.pendiente.length === 0) return;
+  const texto = inst.pendiente.length === 1 ? inst.pendiente[0] : inst.pendiente.join("");
+  inst.pendiente = [];
+  inst.pendienteLargo = 0;
+  inst.term.write(texto);
+}
+
+/** La consola se acaba de mostrar: escribe lo que llegó mientras estaba oculta. */
+export function volcarSalidaPendiente(termId: string) {
+  const inst = instancias.get(termId);
+  if (inst) volcar(inst);
+}
+
+/**
+ * El scrollback para restaurar la consola (CA6). `term.write` interpreta en
+ * diferido, así que lo retenido todavía no está en el xterm: se agrega crudo
+ * detrás de lo serializado, y al restaurarse se reproduce igual que si ya se
+ * hubiera escrito. Si es mucho no entra en el `localStorage` y queda afuera,
+ * como ya pasaba con lo que el xterm no había llegado a interpretar.
+ */
+function serializar(inst: Instancia): string {
+  const texto = inst.serialize.serialize({ scrollback: 200 });
+  if (inst.pendienteLargo === 0 || inst.pendienteLargo > TOPE_PENDIENTE_EN_SCROLLBACK) return texto;
+  return texto + inst.pendiente.join("");
 }
 
 /**
@@ -448,7 +526,7 @@ export function soltarConsolasDeVault() {
   for (const [termId, inst] of instancias) {
     if (prefs.restaurarScrollback) {
       try {
-        guardarScrollback(termId, inst.serialize.serialize({ scrollback: 200 }));
+        guardarScrollback(termId, serializar(inst));
       } catch {
         // serializar es best-effort
       }
@@ -512,7 +590,8 @@ function ensureInfra() {
 
   // Salida del PTY → xterm de la instancia correspondiente.
   void ventana.listen<{ id: string; datos: string }>("terminal-datos", (e) => {
-    instancias.get(e.payload.id)?.term.write(e.payload.datos);
+    const inst = instancias.get(e.payload.id);
+    if (inst) recibirSalida(inst, e.payload.datos);
   });
 
   // Proceso terminado por sí mismo (p. ej. `exit`) → finalizar la consola (CA7).
@@ -558,7 +637,7 @@ function ensureInfra() {
     if (!prefs.restaurarScrollback) return;
     for (const [termId, inst] of instancias) {
       try {
-        guardarScrollback(termId, inst.serialize.serialize({ scrollback: 200 }));
+        guardarScrollback(termId, serializar(inst));
       } catch {
         // serializar es best-effort
       }
