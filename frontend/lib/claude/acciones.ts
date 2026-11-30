@@ -15,6 +15,7 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { esBorrador, esTabClaude, nuevoBorrador, sesionDeTab, tabIdDeSesion } from "@/lib/claude/pestana";
 import { nombreDePestana } from "@/lib/claude/estado";
+import { tituloElegido, tituloQueFalta } from "@/lib/claude/titulo";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
@@ -106,13 +107,24 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
     // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía.
     usePanelClaude.getState().aplicar(sesion, []);
   }
-  if (!useClaudeUi.getState().resumenes.length) await refrescarSesiones();
+  await completarDesdeIndice(sesion, !useClaudeUi.getState().resumenes.length);
+}
+
+/**
+ * Lo que una vista rehecha desde su registro no trae y el índice sí
+ * (`DEF-225`): el título —un renombre (que solo escribe el índice), el de una
+ * anterior— y si el proceso ya no existe. `refrescar` vuelve a pedir la lista
+ * antes: la de esta ventana puede ser vieja si la sesión se renombró en otra
+ * (la desprendida).
+ */
+export async function completarDesdeIndice(sesion: IdSesion, refrescar: boolean): Promise<void> {
+  if (refrescar) await refrescarSesiones();
   const v = usePanelClaude.getState().sesiones[sesion];
+  if (!v) return;
   const resumen = useClaudeUi.getState().resumenes.find((r) => r.id === sesion);
-  if (v && resumen && v.titulo === "Nueva sesión") {
-    usePanelClaude.getState().aplicar(sesion, [{ tipo: "titulo", sesion, ts: v.actualizada, titulo: resumen.titulo }]);
-  }
-  if (v && v.estado !== "terminada" && !estaViva(sesion)) {
+  const falta = tituloQueFalta(v.titulo, resumen?.titulo);
+  if (falta) usePanelClaude.getState().aplicar(sesion, [{ tipo: "titulo", sesion, ts: v.actualizada, titulo: falta }]);
+  if (v.estado !== "terminada" && !estaViva(sesion)) {
     usePanelClaude.getState().aplicar(sesion, [{ tipo: "chau", sesion, ts: Date.now(), motivo: "sin proceso" }]);
   }
 }
@@ -142,10 +154,9 @@ function activar(o: Origen) {
 
 /** El título que se ve de una sesión (vista, lista o «Nueva sesión»). */
 export function tituloDeSesion(sesion: IdSesion): string {
-  return (
-    usePanelClaude.getState().sesiones[sesion]?.titulo ??
-    useClaudeUi.getState().resumenes.find((r) => r.id === sesion)?.titulo ??
-    "Nueva sesión"
+  return tituloElegido(
+    usePanelClaude.getState().sesiones[sesion]?.titulo,
+    useClaudeUi.getState().resumenes.find((r) => r.id === sesion)?.titulo,
   );
 }
 

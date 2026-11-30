@@ -40,6 +40,7 @@ import {
   type Tono,
 } from "@/lib/claude/estado";
 import { esBorrador } from "@/lib/claude/pestana";
+import { tituloElegido } from "@/lib/claude/titulo";
 import type { VistaAgente, VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
@@ -157,7 +158,7 @@ export function PanelSesiones({
     for (const r of resumenes) {
       const v = vistas[r.id];
       const base = v
-        ? filaDeVista(v, ahora)
+        ? { ...filaDeVista(v, ahora), titulo: tituloElegido(v.titulo, r.titulo) }
         : { id: r.id, titulo: r.titulo, linea: r.viva ? "Lista" : haceCuanto(r.actualizada, ahora), tono: "quieta" as Tono, permisos: 0, relativa: !r.viva };
       porId.set(r.id, { ...base, viva: r.viva && v?.estado !== "terminada", dondeMas: "" });
     }

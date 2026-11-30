@@ -9,6 +9,7 @@ import { useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { esBorrador } from "@/lib/claude/pestana";
 import { estadoEnPalabras, nombreDePestana, type Tono } from "@/lib/claude/estado";
+import { TITULO_POR_DEFECTO, tituloElegido } from "@/lib/claude/titulo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 
@@ -41,9 +42,10 @@ export function useTituloClaude(): (sesion: string) => string {
       for (const r of resumenes) todas.set(r.id, { titulo: r.titulo, creada: r.creada });
       for (const t of titulos) {
         const [id, titulo, creada] = t.split("\u0000");
-        todas.set(id, { titulo, creada: Number(creada) });
+        // La vista manda, salvo que solo tenga el título por defecto (`DEF-225`).
+        todas.set(id, { titulo: tituloElegido(titulo, todas.get(id)?.titulo), creada: Number(creada) });
       }
-      const propia = todas.get(sesion) ?? { titulo: "Nueva sesión", creada: Date.now() };
+      const propia = todas.get(sesion) ?? { titulo: TITULO_POR_DEFECTO, creada: Date.now() };
       // Si dos sesiones se llaman igual, la más vieja suma su fecha.
       const masNueva = [...todas.entries()].some(
         ([id, o]) => id !== sesion && o.titulo === propia.titulo && o.creada > propia.creada,
