@@ -223,6 +223,15 @@
  *   **Patch**: corrige y completa lo que ya existe (pegar completa lo de soltar
  *   archivos). Ver `docs/estado/Version 2.10.1.md`.
  *
+ * - `2.10.2` — **el panel de Claude, liviano**: de un núcleo entero a ~4 ms por lote con
+ *   sesiones largas (`DEF-221`); subagentes y cola en el chat (`DEF-222`, `DEF-224`); el aviso
+ *   interno ya no es un mensaje del usuario (`DEF-223`); el nombre de la sesión es el de Claude
+ *   Code (`DEF-225`, `DEF-226`); la barra de consumo (`DEF-227`); draw.io, consolas ocultas,
+ *   `.claude/worktrees` y la captura rápida; limpieza tras las auditorías; Tauri 2.12 y
+ *   dependencias.
+ *
+ *   **Patch**: corrige y optimiza lo que existe. Ver `docs/estado/Version 2.10.2.md`.
+ *
  * OJO: `FRAMEWORK_IA_VERSION` (`lib/ia/versionFramework.ts`) versiona las instrucciones
  * que se generan en el vault y es INDEPENDIENTE de esta versión. La deuda que
  * anotaba esta nota desde la 1.6.0 —la IA no conocía los `.base` ni los
@@ -231,4 +240,4 @@
  * no se edita a mano. Con la `2.3.0` va por **1.7.0**: una skill por
  * herramienta y el MCP de control.
  */
-export const APP_VERSION = "2.10.1";
+export const APP_VERSION = "2.10.2";
