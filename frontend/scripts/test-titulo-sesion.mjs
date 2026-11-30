@@ -1,7 +1,10 @@
-// El título de una sesión del panel de Claude al rehacer su vista desde el
-// registro (`DEF-225`): al volver de la ventana propia, la vista se rehace con
-// `reducirTodos(vistaVacia, registro)`, y el registro no trae el renombre (vive
-// solo en el índice) ni el título de una anterior. El índice manda.
+// El nombre de una sesión del panel de Claude al rehacer su vista desde el
+// registro (`DEF-225`, `DEF-226`): al volver de la ventana propia o al reabrir,
+// la vista se rehace con `reducirTodos(vistaVacia, registro)`. Desde `DEF-226`
+// el nombre es el de la sesión de Claude Code: Rust lo agrega al final del
+// registro (`claude_registro`) y un renombre llega a todas las ventanas como
+// `EVENTO_TAURI_TITULO`. La política misma (qué nombre vale) la prueba
+// `cargo test --lib panel_claude`.
 //
 //   node --test scripts/test-titulo-sesion.mjs
 import assert from "node:assert/strict";
@@ -32,44 +35,37 @@ const T = await import(await fuente("../lib/claude/titulo.ts"));
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 const hola = { tipo: "hola", sesion: "s1", ts: T0, protocolo: "1.0.0", servicio: "claude-code", version_adaptador: "1.0.0", capacidades: ["conversacion"] };
 const msj = (texto, ts) => ({ tipo: "mensaje_usuario", sesion: "s1", ts, turno: `t${ts}`, texto });
+const titulo = (t, ts) => ({ tipo: "titulo", sesion: "s1", ts, titulo: t });
+const rehacer = (registro) => R.reducirTodos(vistaVacia("s1", T0), registro);
 
-/** Lo que hace `recuperar` (desprender.ts) + `completarDesdeIndice` (acciones.ts). */
-function rehacer(registro, tituloIndice) {
-  let v = R.reducirTodos(vistaVacia("s1", T0), registro);
-  const falta = T.tituloQueFalta(v.titulo, tituloIndice);
-  if (falta) v = R.reducirTodos(v, [{ tipo: "titulo", sesion: "s1", ts: v.actualizada, titulo: falta }]);
-  return v;
-}
-
-test("reproducción: el registro sin evento de título rehace la vista como «Nueva sesión»", () => {
-  const v = R.reducirTodos(vistaVacia("s1", T0), [hola, msj("hola", T0 + 1)]);
-  assert.equal(v.titulo, "Nueva sesión");
+test("reproducción (DEF-225): un registro sin título rehace la vista como «Nueva sesión»", () => {
+  assert.equal(rehacer([hola, msj("hola", T0 + 1)]).titulo, "Nueva sesión");
 });
 
-test("al volver, la vista toma el título del índice (una anterior o renombrada)", () => {
-  const v = rehacer([hola, msj("hola", T0 + 1)], "Procesar la bandeja");
-  assert.equal(v.titulo, "Procesar la bandeja");
-  // La conversación queda igual.
-  assert.equal(v.elementos.length, R.reducirTodos(vistaVacia("s1", T0), [hola, msj("hola", T0 + 1)]).elementos.length);
+test("el nombre que Rust agrega al final del registro le gana a uno viejo del registro", () => {
+  // Un registro con el título provisional del primer mensaje y, al final, el
+  // de la sesión de Claude Code (renombrada en la otra ventana o con /rename).
+  const registro = [hola, titulo("Título automático", T0 + 1), msj("x", T0 + 2), titulo("Mi nombre", T0 + 2)];
+  const v = rehacer(registro);
+  assert.equal(v.titulo, "Mi nombre");
+  // El nombre no agrega nada a la conversación ni la mueve en el tiempo.
+  assert.equal(v.elementos.length, rehacer([hola, msj("x", T0 + 2)]).elementos.length);
+  assert.equal(v.actualizada, T0 + 2);
 });
 
-test("renombrar en la desprendida y volver: el renombre del índice le gana al título del registro", () => {
-  const registro = [hola, { tipo: "titulo", sesion: "s1", ts: T0 + 1, titulo: "Título automático" }, msj("x", T0 + 2)];
-  assert.equal(rehacer(registro, "Mi nombre").titulo, "Mi nombre");
+test("un renombre que llega por EVENTO_TAURI_TITULO cambia la vista sin moverla", () => {
+  const v = rehacer([hola, msj("x", T0 + 2)]);
+  // Lo que hace el oyente de `panelClaudeStore`: con el `ts` de la vista.
+  const despues = R.reducirTodos(v, [titulo("Renombrada", v.actualizada)]);
+  assert.equal(despues.titulo, "Renombrada");
+  assert.equal(despues.actualizada, v.actualizada);
 });
 
-test("sin título en el índice, queda el del registro; y nada que aplicar si coinciden", () => {
-  const registro = [hola, { tipo: "titulo", sesion: "s1", ts: T0 + 1, titulo: "Automático" }];
-  assert.equal(rehacer(registro, undefined).titulo, "Automático");
-  assert.equal(T.tituloQueFalta("Automático", "Automático"), null);
-  assert.equal(T.tituloQueFalta("Automático", "Nueva sesión"), null);
-  assert.equal(T.tituloQueFalta("Automático", "   "), null);
-});
-
-test("lo que se muestra: la vista, salvo que tenga el de por defecto", () => {
-  assert.equal(T.tituloElegido("Vista", "Índice"), "Vista");
-  assert.equal(T.tituloElegido("Nueva sesión", "Índice"), "Índice");
-  assert.equal(T.tituloElegido(undefined, "Índice"), "Índice");
+test("lo que se muestra: la vista; sin vista (o sin nombre todavía), la lista", () => {
+  assert.equal(T.tituloElegido("Vista", "Lista"), "Vista");
+  assert.equal(T.tituloElegido("Nueva sesión", "Lista"), "Lista");
+  assert.equal(T.tituloElegido(undefined, "Lista"), "Lista");
   assert.equal(T.tituloElegido(undefined, undefined), "Nueva sesión");
   assert.equal(T.tituloElegido("Nueva sesión", ""), "Nueva sesión");
+  assert.equal("tituloQueFalta" in T, false, "ya no hay un nombre del índice que completar");
 });

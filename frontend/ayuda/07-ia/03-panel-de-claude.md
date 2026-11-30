@@ -119,6 +119,12 @@ una nota, copiar su id, mostrar u ocultar las vistas previas, terminarla y borra
 borra la conversación, su tablero y su registro en Mycelium, y la sesión de Claude Code: ya no
 se podrá retomar. Si la sesión está viva, primero la termina. Sus pestañas se cierran.
 
+**Renombrar** (en **⋯** o con el clic derecho) cambia el nombre de la **sesión de Claude Code**:
+es el mismo que ves en `/resume` y en la terminal, y en todas las ventanas de Mycelium. Si la
+sesión está viva, se renombra con `/rename`; y si la renombras con `/rename` en la terminal, el
+panel muestra el nombre nuevo. Mientras Claude Code no le da uno, la sesión se llama como tu
+primer mensaje.
+
 ## El tablero
 
 A la derecha, el **tablero** es la memoria de trabajo de la sesión: decisiones, anotaciones y

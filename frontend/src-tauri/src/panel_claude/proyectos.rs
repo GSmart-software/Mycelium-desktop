@@ -209,17 +209,76 @@ pub fn sesiones_de(dir: &Path, vault: &str) -> Vec<Anterior> {
     out
 }
 
-/// El título de una sesión de la carpeta del proyecto `dir`: el de
-/// `<sesión>/custom-title.json` o, si no, el de su `.jsonl` ([`titulo_de`]).
+/// El nombre de una sesión de la carpeta del proyecto `dir`, **como lo ve
+/// Claude Code** en `/resume` (`DEF-226`): el `custom-title` del final de su
+/// `.jsonl`; si no, el de `<sesión>/custom-title.json`; si no, el resto de
+/// [`titulo_de`] (el `custom-title` del principio, `ai-title`, `summary`, el
+/// primer mensaje). Es el orden de Claude Code 2.1.332
+/// (`customTitleFromTail ?? sidecar ?? customTitle`, y después `aiTitle`).
 pub fn titulo_de_sesion(dir: &Path, id: &str) -> Option<String> {
-    titulo_personalizado(&dir.join(id)).or_else(|| titulo_de(&dir.join(format!("{id}.jsonl"))))
+    titulo_con_sidecar(&dir.join(format!("{id}.jsonl")), || titulo_personalizado(&dir.join(id)))
 }
 
-/// `<sesión>/custom-title.json` (`{"customTitle": "…"}`), si Claude Code lo dejó.
+/// `<sesión>/custom-title.json` (`{"customTitle": "…", "by": …, "at": …}`), si Claude Code lo dejó.
 fn titulo_personalizado(dir_sesion: &Path) -> Option<String> {
     let texto = std::fs::read_to_string(dir_sesion.join("custom-title.json")).ok()?;
     let v: Value = serde_json::from_str(&texto).ok()?;
     limpio(v.get("customTitle")?.as_str()?)
+}
+
+/// Renombra una sesión de Claude Code **que no está corriendo**, escribiendo
+/// lo mismo que escribe Claude Code al renombrarla (`saveCustomTitle` de
+/// 2.1.332, observado en las transcripciones y en el binario): una línea
+/// `{"type":"custom-title","customTitle":…,"sessionId":…}` al final del
+/// `.jsonl` y el *sidecar* `<sesión>/custom-title.json` con
+/// `{"customTitle":…,"by":"user","at":<ISO>}`. Con la sesión viva no sirve:
+/// Claude Code vuelve a escribir el título que tiene en memoria (el panel la
+/// renombra con `/rename`, orden `renombrar` del adaptador). `DEF-226`.
+pub fn renombrar_transcripcion(dir: &Path, id: &str, titulo: &str) -> Result<(), String> {
+    use std::io::Write;
+    if !es_uuid(id) {
+        return Err("El id de la sesión no es válido.".into());
+    }
+    let ruta = dir.join(format!("{id}.jsonl"));
+    if !ruta.is_file() {
+        return Err("Claude Code todavía no guardó esta sesión: no hay nada que renombrar.".into());
+    }
+    let linea = json!({ "type": "custom-title", "customTitle": titulo, "sessionId": id }).to_string();
+    // Si la última línea quedó sin salto (un corte), la nueva va en la suya.
+    let termina_en_salto = {
+        let mut f = File::open(&ruta).map_err(|e| format!("No se pudo leer la sesión de Claude Code: {e}"))?;
+        let largo = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut ultimo = [0u8; 1];
+        largo == 0 || (f.seek(SeekFrom::Start(largo - 1)).is_ok() && f.read_exact(&mut ultimo).is_ok() && ultimo[0] == b'\n')
+    };
+    let texto = format!("{}{linea}\n", if termina_en_salto { "" } else { "\n" });
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&ruta)
+        .and_then(|mut f| f.write_all(texto.as_bytes()))
+        .map_err(|e| format!("No se pudo renombrar la sesión de Claude Code: {e}"))?;
+    let carpeta = dir.join(id);
+    let sidecar = json!({ "customTitle": titulo, "by": "user", "at": ms_a_iso(ahora_ms()) }).to_string();
+    std::fs::create_dir_all(&carpeta)
+        .and_then(|_| std::fs::write(carpeta.join("custom-title.json"), sidecar))
+        .map_err(|e| format!("No se pudo renombrar la sesión de Claude Code: {e}"))
+}
+
+/// Una fecha ISO 8601 en UTC con milisegundos (`2026-11-30T14:33:00.123Z`), el
+/// inverso de [`iso_a_ms`] (algoritmo «civil_from_days» de Howard Hinnant).
+pub fn ms_a_iso(ms: i64) -> String {
+    let (dias, resto) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let z = dias + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (h, mi, s, milis) = (resto / 3_600_000, resto / 60_000 % 60, resto / 1000 % 60, resto % 1000);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{milis:03}Z")
 }
 
 fn limpio(s: &str) -> Option<String> {
@@ -253,7 +312,14 @@ fn lineas_completas(bytes: &[u8], desde_el_principio: bool) -> Vec<&[u8]> {
 /// El título de una sesión según su `.jsonl`: el último `custom-title`, si no
 /// el último `ai-title` o `summary` (en el final del archivo, y si no en el
 /// principio), y si no el primer mensaje del usuario, recortado.
+#[cfg(test)]
 pub fn titulo_de(ruta: &Path) -> Option<String> {
+    titulo_con_sidecar(ruta, || None)
+}
+
+/// [`titulo_de`], con el *sidecar* (`custom-title.json`) entre el
+/// `custom-title` del final y el del principio, como Claude Code.
+fn titulo_con_sidecar(ruta: &Path, sidecar: impl FnOnce() -> Option<String>) -> Option<String> {
     let mut f = File::open(ruta).ok()?;
     let largo = f.metadata().ok()?.len();
     let mut cabeza = Vec::new();
@@ -279,7 +345,12 @@ pub fn titulo_de(ruta: &Path) -> Option<String> {
     } else {
         lineas_completas(&cabeza, true)
     };
-    let cola_lineas = cola.as_ref().map(|(c, pegada)| lineas_completas(c, *pegada)).unwrap_or_default();
+    // Si el archivo entra en la cabeza, su final es la cabeza misma (para el
+    // orden del `custom-title` del final frente al sidecar).
+    let cola_lineas = match &cola {
+        Some((c, pegada)) => lineas_completas(c, *pegada),
+        None => cabeza_lineas.clone(),
+    };
 
     let buscar = |lineas: &[&[u8]], tipo: &str, campo: &str| -> Option<String> {
         let marca = format!("\"type\":\"{tipo}\"");
@@ -292,7 +363,13 @@ pub fn titulo_de(ruta: &Path) -> Option<String> {
             limpio(v.get(campo)?.as_str()?)
         })
     };
-    for (tipo, campo) in [("custom-title", "customTitle"), ("ai-title", "aiTitle"), ("summary", "summary")] {
+    let personalizado = buscar(&cola_lineas, "custom-title", "customTitle")
+        .or_else(sidecar)
+        .or_else(|| buscar(&cabeza_lineas, "custom-title", "customTitle"));
+    if let Some(t) = personalizado {
+        return Some(recortar(&t, 200));
+    }
+    for (tipo, campo) in [("ai-title", "aiTitle"), ("summary", "summary")] {
         if let Some(t) = buscar(&cola_lineas, tipo, campo).or_else(|| buscar(&cabeza_lineas, tipo, campo)) {
             return Some(recortar(&t, 200));
         }
@@ -890,6 +967,49 @@ mod tests {
         assert!(sesiones_de(&d, r"C:\V-").is_empty());
         assert!(sesiones_de(&d, r"C:\W").is_empty());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn renombrar_una_sesion_parada_escribe_lo_mismo_que_claude_code() {
+        let d = temporal("renombrar");
+        let id = "11111111-2222-3333-4444-555555555555";
+        let ruta = d.join(format!("{id}.jsonl"));
+        // Sin transcripción no hay sesión de Claude Code que renombrar.
+        assert!(renombrar_transcripcion(&d, id, "X").is_err());
+        assert!(renombrar_transcripcion(&d, "../x", "X").is_err());
+        // Una sesión con su título de IA y un sidecar viejo (de un `/rename` anterior).
+        std::fs::write(&ruta, concat!(
+            r#"{"type":"user","cwd":"C:\\V","message":{"role":"user","content":"hola"}}"#, "\n",
+            r#"{"type":"ai-title","aiTitle":"Automático","sessionId":"11111111-2222-3333-4444-555555555555"}"#,
+        ))
+        .unwrap();
+        std::fs::create_dir_all(d.join(id)).unwrap();
+        std::fs::write(d.join(id).join("custom-title.json"), r#"{"customTitle":"Viejo"}"#).unwrap();
+        assert_eq!(titulo_de_sesion(&d, id).as_deref(), Some("Viejo"), "el sidecar gana al ai-title");
+        renombrar_transcripcion(&d, id, "Nombre nuevo").unwrap();
+        assert_eq!(titulo_de_sesion(&d, id).as_deref(), Some("Nombre nuevo"));
+        let texto = std::fs::read_to_string(&ruta).unwrap();
+        // La línea cortada no se pega con la nueva: cada una, en la suya.
+        let ultima = texto.lines().last().unwrap();
+        let v: Value = serde_json::from_str(ultima).unwrap();
+        assert_eq!(v, json!({ "type": "custom-title", "customTitle": "Nombre nuevo", "sessionId": id }));
+        assert!(texto.ends_with('\n'));
+        assert!(texto.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()));
+        let sidecar: Value = serde_json::from_str(&std::fs::read_to_string(d.join(id).join("custom-title.json")).unwrap()).unwrap();
+        assert_eq!((sidecar["customTitle"].as_str(), sidecar["by"].as_str()), (Some("Nombre nuevo"), Some("user")));
+        assert!(iso_a_ms(sidecar["at"].as_str().unwrap()).is_some());
+        // Un `custom-title` al final de la transcripción manda sobre el sidecar
+        // (un `/rename` de una versión que no lo escribe).
+        std::fs::write(d.join(id).join("custom-title.json"), r#"{"customTitle":"Sidecar"}"#).unwrap();
+        assert_eq!(titulo_de_sesion(&d, id).as_deref(), Some("Nombre nuevo"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn fecha_iso_ida_y_vuelta() {
+        for iso in ["1970-01-01T00:00:00.000Z", "2026-11-30T14:33:09.123Z", "2024-02-29T23:59:59.999Z", "2000-03-01T00:00:00.001Z"] {
+            assert_eq!(ms_a_iso(iso_a_ms(iso).unwrap()), iso);
+        }
     }
 
     #[test]
