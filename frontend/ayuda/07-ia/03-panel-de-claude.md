@@ -217,15 +217,17 @@ Mycelium deja de pedírselos.
 
 ## La barra de consumo
 
-Al pie de la pestaña: el **contexto** usado por la sesión, el límite de **5 h** y el
+Al pie de la conversación (y del tablero, si está abierto), a la derecha del panel de sesiones,
+que llega hasta abajo: el **contexto** usado por la sesión, el límite de **5 h** y el
 **semanal** de tu cuenta, los **tokens** y el costo estimado. Cada límite dice a qué hora local
-se reinicia y **cuánto falta**: «se reinicia a las 19:40 · en 49 min», «se reinicia el mar 22:00
-· en 3 d 4 h» (con menos de un día, en horas y minutos). Lo que falta se actualiza solo, una vez
-por minuto. En una pestaña angosta se abrevia («↻ 19:40 · 49 min»); el texto completo aparece al
-pasar el puntero.
+se reinicia y **cuánto falta**: «reinicio 19:40 · 49m», «reinicio mar 22:00 · 3d 4h» (con menos
+de un día, en horas y minutos, «2h 10m»; con menos de un minuto, «1m»). Lo que falta se
+actualiza solo, una vez por minuto. Si la barra queda angosta (con el tablero abierto o en una
+ventana chica) se abrevia («↻ 19:40 · 49m») y, más angosta, deja solo los porcentajes; el texto
+completo aparece al pasar el puntero.
 
 - Desde el **80 %**, la medida se pone ámbar y dice «queda poco» (el contexto, «se compactará
-  pronto»). Al **100 %**, roja: «alcanzado · vuelve a las 17:00 · en 49 min».
+  pronto»). Al **100 %**, roja: «alcanzado · vuelve 17:00 · 49m».
 - Hasta la primera respuesta no hay datos: se ve «—», nunca un 0 % inventado.
 - Lo que Claude Code no informa (por ejemplo, el costo con una suscripción) no aparece.
 

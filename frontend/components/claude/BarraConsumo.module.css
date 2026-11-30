@@ -1,5 +1,8 @@
 /* La barra de consumo de la pestaña de Claude (`FUN-XL-06`, spec § 6). Va
-   dentro de `.cc`, que declara las `--mic-claude-*` y el contenedor `cc`. */
+   dentro de `.cc`, que declara las `--mic-claude-*`, y en el `.pie` de la
+   pestaña, el contenedor `consumo`: debajo de la conversación y del tablero,
+   a la derecha del panel de sesiones (`DEF-227`). Se compacta según su propio
+   ancho. */
 
 .consumo {
   flex: none;
@@ -87,9 +90,9 @@
   display: none;
 }
 
-/* < 900px: «se reinicia a las 17:00» pasa a «↻ 17:00» y los tokens se
-   esconden (siguen en el `title` del costo). */
-@container cc (max-width: 899px) {
+/* Barra de menos de 840px: «reinicio 17:00 · 49m» pasa a «↻ 17:00 · 49m» y
+   los tokens se esconden (siguen en el `title` del costo). */
+@container consumo (max-width: 839px) {
   .tok {
     display: none;
   }
@@ -103,8 +106,9 @@
     width: 28px;
   }
 }
-/* < 680px: los tres porcentajes (y la hora de vuelta si un límite se alcanzó). */
-@container cc (max-width: 679px) {
+/* Barra de menos de 620px: los tres porcentajes (y la hora de vuelta si un
+   límite se alcanzó). El texto completo sigue en el `title` de cada medida. */
+@container consumo (max-width: 619px) {
   .der,
   .barra,
   .rsC {
