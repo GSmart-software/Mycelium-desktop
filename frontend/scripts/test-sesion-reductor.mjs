@@ -164,9 +164,47 @@ test("un agente: sus eventos van a él; la línea espera a los agentes; al termi
   assert.equal(v.agentes.a1.actividad.verbo, "Terminó");
   assert.equal(v.agentes.a1.elementos.at(-1).texto, "Devolvió el resultado a la sesión · 4 pasos · 9 s");
   assert.equal(v.estado, "ejecutando", "vuelve al paso Task en curso");
-  const { trabajando, recientes } = R.agentesOrdenados(v);
-  assert.equal(trabajando.length, 0);
-  assert.equal(recientes[0].id, "a1");
+  // Terminado, queda en la conversación donde terminó (DEF-222): un paso del rastro.
+  const fin = v.pasos["fin-agente:a1:" + (T0 + 9000)];
+  assert.equal(fin.especial, "agente_fin");
+  assert.deepEqual(fin.agentes, ["a1"]);
+  assert.equal(fin.texto, "Explore");
+  assert.equal(fin.objeto, "Buscar");
+  assert.equal(fin.resumen, "4 pasos · 9 s");
+  assert.equal(fin.turno, "t1");
+  const ultimo = v.elementos.at(-1);
+  assert.equal(ultimo.tipo, "pasos");
+  assert.deepEqual(ultimo.pasos, ["task", fin.id], "en el rastro del turno, después de lo que ya estaba");
+  assert.ok(!v.elementos.some((e) => e.tipo === "pasos" && e.pasos.includes("ap")), "los pasos del agente siguen fuera");
+});
+
+test("un agente que termina con la sesión quieta, o dos veces (retomado), queda donde terminó cada vez (DEF-222)", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "mensaje_usuario", sesion: "s1", ts: T0, turno: "t1", texto: "Lanza uno en segundo plano" },
+    { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+    { tipo: "agente_inicio", sesion: "s1", ts: T0 + 1, agente: "a1", tipo_agente: "general-purpose", tarea: "Atlas" },
+    { tipo: "turno_fin", sesion: "s1", ts: T0 + 2, turno: "t1", motivo: "terminado" },
+    { tipo: "agente_fin", sesion: "s1", ts: T0 + 5000, agente: "a1", ok: false, pasos: 1 },
+  ]);
+  const ult = v.elementos.at(-1);
+  assert.equal(ult.tipo, "pasos", "después de la marca del fin del turno");
+  assert.equal(v.elementos.at(-2).tipo, "marca");
+  const p = v.pasos[ult.pasos[0]];
+  assert.equal(p.estado, "error");
+  assert.equal(p.resumen, "1 paso · 5 s");
+  assert.equal(p.turno, "t1");
+  v = aplicar(
+    [
+      { tipo: "agente_inicio", sesion: "s1", ts: T0 + 6000, agente: "a1", tipo_agente: "general-purpose", tarea: "Atlas" },
+      { tipo: "agente_fin", sesion: "s1", ts: T0 + 9000, agente: "a1", ok: true, pasos: 3 },
+      // Repetido (el mismo evento dos veces): no se duplica.
+      { tipo: "agente_fin", sesion: "s1", ts: T0 + 9000, agente: "a1", ok: true, pasos: 3 },
+    ],
+    v,
+  );
+  const fines = Object.values(v.pasos).filter((x) => x.especial === "agente_fin");
+  assert.equal(fines.length, 2);
 });
 
 test("un turno interrumpido deja la marca y corta lo que estaba en curso", () => {

@@ -1,20 +1,19 @@
 "use client";
 /**
- * El panel izquierdo de la pestaña de Claude (`FUN-XL-06`, spec § 3.3):
- * sesiones arriba —una red que nace del vault— y los subagentes de la sesión
- * de esta pestaña abajo, con un divisor entre las dos mitades.
+ * El panel izquierdo de la pestaña de Claude (`FUN-XL-06`, spec § 3.3): las
+ * sesiones, una red que nace del vault. Los subagentes ya no van aquí sino al
+ * final de la conversación (`DEF-222`, `conversacion/Subagentes.tsx`); una
+ * sesión que no es la actual los cuenta en su línea de estado («Esperando a 2
+ * agentes»).
  *
- * - Cada mitad se pliega a su cabecera con su chevrón.
- * - El divisor se arrastra (20 %–80 %) o se mueve con ↑ ↓ (5 %), Inicio y Fin;
- *   la proporción se recuerda.
  * - Se oculta entero a una tira de 48px (◂, o Ctrl+Shift+E) con un nodo por
- *   sesión y por subagente que trabaja. En angosto (< 680px) es esa columna.
+ *   sesión. En angosto (< 680px) es esa columna.
  * - Abrir una sesión: clic (aquí), Ctrl+clic o clic medio (pestaña nueva),
  *   Ctrl+Alt+clic (al lado) y el menú contextual. La misma sesión no se abre
  *   dos veces: si ya tiene pestaña, se enfoca.
  */
-import { ChevronDown, ChevronLeft, ChevronRight, GitFork, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import {
   abiertaEnOtra,
@@ -29,19 +28,10 @@ import {
   type Navegar,
   type Origen,
 } from "@/lib/claude/acciones";
-import {
-  duracion,
-  estadoEnPalabras,
-  fraseDeActividad,
-  haceCuanto,
-  horaLocal,
-  lineaConHace,
-  lineaDeEstado,
-  type Tono,
-} from "@/lib/claude/estado";
+import { estadoEnPalabras, haceCuanto, lineaConHace, lineaDeEstado, type Tono } from "@/lib/claude/estado";
 import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
-import type { VistaAgente, VistaSesion } from "@/lib/ia/sesion/modelo";
+import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { useConfirmarStore } from "@/stores/confirmarStore";
@@ -81,38 +71,10 @@ type Fila = {
   relativa?: boolean;
 };
 
-/** Cuántos terminados recientes se muestran antes de «Anteriores de esta sesión». */
-const RECIENTES = 5;
-
 function filaDeVista(v: VistaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
   const e = estadoEnPalabras(v);
   return { id: v.id, titulo: v.titulo, linea: lineaDeEstado(v, ahora), tono: e.tono, permisos: v.permisosPendientes.length, relativa: lineaConHace(v) };
 }
-
-/** El estado de un agente en palabras («Trabajando», «Terminó 14:20:52»). */
-function estadoDeAgente(a: VistaAgente): { texto: string; tono: Tono } {
-  switch (a.estado) {
-    case "trabajando":
-      return { texto: "Trabajando", tono: "trabaja" };
-    case "esperando_permiso":
-      return { texto: "Espera tu permiso", tono: "aviso" };
-    case "error":
-      return { texto: a.fin ? `Falló ${horaLocal(a.fin, true)}` : "Falló", tono: "error" };
-    case "terminado":
-      return { texto: a.fin ? `Terminó ${horaLocal(a.fin, true)}` : "Terminó", tono: "quieta" };
-  }
-}
-
-/** «Leyendo Aprendizajes tecnicos» o «4 pasos · 9 s». */
-function ahoraDeAgente(a: VistaAgente): string {
-  if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
-    return a.actividad ? fraseDeActividad(a.actividad) : "Empezando";
-  }
-  const pasos = a.pasos === 1 ? "1 paso" : `${a.pasos} pasos`;
-  return a.fin ? `${pasos} · ${duracion(a.fin - a.inicio)}` : pasos;
-}
-
-const trabajaAgente = (a: VistaAgente) => a.estado === "trabajando" || a.estado === "esperando_permiso";
 
 export function PanelSesiones({
   sesion,
@@ -129,8 +91,6 @@ export function PanelSesiones({
   const desprendidas = useClaudeUi((s) => s.desprendidas);
   const lanzadas = useClaudeUi((s) => s.lanzadas);
   const demos = useClaudeUi((s) => s.demos);
-  const divisor = useClaudeUi((s) => s.divisor);
-  const mitades = useClaudeUi((s) => s.mitades);
   const vistas = usePanelClaude((s) => s.sesiones);
   // «2 por decidir» en la línea de estado: de los tableros cargados en esta ventana.
   const tableros = useTablero((s) => s.tableros);
@@ -142,15 +102,12 @@ export function PanelSesiones({
     }
     return n;
   }, [tableros]);
-  const vista = vistas[sesion];
   // Las pestañas, para «en otra pestaña»: basta con saber qué ids hay.
   const root = useTabsStore((s) => s.root);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const [verAnteriores, setVerAnteriores] = useState(false);
-  const navRef = useRef<HTMLElement>(null);
   const [hayRelativas, setHayRelativas] = useState(false);
-  // El reloj de «hace X» corre solo con las líneas a la vista (ni plegado a la tira ni la mitad plegada).
-  const ahora = useMinuto(hayRelativas && !tira && mitades !== "ses" && mitades !== "ambas");
+  // El reloj de «hace X» corre solo con las líneas a la vista (no plegado a la tira).
+  const ahora = useMinuto(hayRelativas && !tira);
 
   // ── Las sesiones ──
   const { vivas, anteriores } = useMemo(() => {
@@ -187,15 +144,6 @@ export function PanelSesiones({
   // ¿Hay algún «hace X» en lo que se muestra? (Las anteriores se muestran hasta 20.)
   const relativas = vivas.some((f) => f.relativa) || anteriores.slice(0, 20).some((f) => f.relativa);
   if (relativas !== hayRelativas) setHayRelativas(relativas);
-
-  // ── Los subagentes de esta sesión ──
-  const agentes = vista ? vista.ordenAgentes.map((id) => vista.agentes[id]).filter(Boolean) : [];
-  const vivosAg = agentes.filter(trabajaAgente);
-  const terminados = agentes
-    .filter((a) => !trabajaAgente(a))
-    .sort((a, b) => (b.fin ?? b.inicio) - (a.fin ?? a.inicio));
-  const recientes = terminados.slice(0, RECIENTES);
-  const viejos = terminados.slice(RECIENTES);
 
   const modoDeClic = (e: MouseEvent): Exclude<ModoAbrir, "ventana"> =>
     e.ctrlKey && e.altKey ? "lado" : e.ctrlKey || e.metaKey || e.button === 1 ? "nueva" : "aqui";
@@ -295,51 +243,18 @@ export function PanelSesiones({
     nuevaSesion(e.ctrlKey || e.metaKey || e.button === 1 ? "nueva" : "aqui", origen, navegar);
   };
 
-  // ── El divisor ──
-  const mover = (pct: number) => useClaudeUi.getState().setDivisor(pct);
-  const alArrastrar = (e: PointerEvent<HTMLDivElement>) => {
-    const nav = navRef.current;
-    if (!nav) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const caja = nav.getBoundingClientRect();
-    const mov = (ev: globalThis.PointerEvent) => mover(((ev.clientY - caja.top) / caja.height) * 100);
-    const fin = () => {
-      window.removeEventListener("pointermove", mov);
-      window.removeEventListener("pointerup", fin);
-    };
-    window.addEventListener("pointermove", mov);
-    window.addEventListener("pointerup", fin);
-  };
-  const alTeclaDivisor = (e: KeyboardEvent) => {
-    const paso = { ArrowUp: -5, ArrowDown: 5 }[e.key];
-    if (paso !== undefined) mover(divisor + paso);
-    else if (e.key === "Home") mover(20);
-    else if (e.key === "End") mover(80);
-    else return;
-    e.preventDefault();
-  };
-
-  const plegS = mitades === "ses" || mitades === "ambas";
-  const plegA = mitades === "ag" || mitades === "ambas";
-  const alternarMitad = (m: "ses" | "ag") => {
-    const ses = m === "ses" ? !plegS : plegS;
-    const ag = m === "ag" ? !plegA : plegA;
-    useClaudeUi.getState().setMitades(ses && ag ? "ambas" : ses ? "ses" : ag ? "ag" : "");
-  };
-
   const menuFlotante = menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />;
-  const tituloAgente = (a: VistaAgente) => `${a.tipoAgente} · ${a.tarea} · ${estadoDeAgente(a).texto} · ${ahoraDeAgente(a)}`;
 
   // ── La tira (oculto, o angosto) ──
   if (tira) {
     return (
-      <nav className={`${styles.red} ${styles.tira} mic-claude-sesiones`} aria-label="Sesiones y subagentes (plegado)" data-seccion-claude="sesiones">
+      <nav className={`${styles.red} ${styles.tira} mic-claude-sesiones`} aria-label="Sesiones (plegado)" data-seccion-claude="sesiones">
         {!angosto && (
           <button
             type="button"
             className={styles.icbtn}
-            title="Mostrar sesiones y subagentes (Ctrl+Shift+E)"
-            aria-label="Mostrar sesiones y subagentes"
+            title="Mostrar las sesiones (Ctrl+Shift+E)"
+            aria-label="Mostrar las sesiones"
             onClick={() => onPlegar(false)}
           >
             <ChevronRight size={14} aria-hidden />
@@ -370,28 +285,6 @@ export function PanelSesiones({
         <button type="button" className={`${styles.tn} ${styles.nuevaN}`} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
           <Plus size={15} aria-hidden />
         </button>
-        {vivosAg.length > 0 && (
-          <>
-            <span className={styles.tiraSep} aria-hidden />
-            <span className={styles.tiraEt} title="Subagentes que trabajan" aria-hidden>
-              <GitFork size={14} />
-            </span>
-            {vivosAg.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                className={`${styles.tn} ${styles.agN}`}
-                data-tono={estadoDeAgente(a).tono}
-                data-actual={agente === a.id ? "" : undefined}
-                title={tituloAgente(a)}
-                aria-label={`Subagente ${tituloAgente(a)}`}
-                onClick={() => onAbrirAgente(a.id)}
-              >
-                <span className={styles.nodo} />
-              </button>
-            ))}
-          </>
-        )}
         {menuFlotante}
       </nav>
     );
@@ -433,144 +326,36 @@ export function PanelSesiones({
     </div>
   );
 
-  const filaAgente = (a: VistaAgente) => {
-    const e = estadoDeAgente(a);
-    return (
-      <button
-        key={a.id}
-        type="button"
-        className={styles.ag}
-        data-tono={e.tono}
-        data-hecho={!trabajaAgente(a) ? "" : undefined}
-        aria-current={agente === a.id ? "true" : undefined}
-        title={tituloAgente(a)}
-        onClick={() => onAbrirAgente(a.id)}
-      >
-        <span className={styles.nodo} />
-        <span className={styles.l1}>
-          <b>{a.tipoAgente}</b>
-          <small>{e.texto}</small>
-        </span>
-        <span className={styles.tarea}>{a.tarea}</span>
-        <span className={styles.ahora}>{ahoraDeAgente(a)}</span>
-      </button>
-    );
-  };
-
   return (
-    <nav
-      ref={navRef}
-      className={`${styles.red} mic-claude-sesiones`}
-      aria-label="Sesiones y subagentes"
-      data-pleg={mitades || undefined}
-      style={{ ["--div" as string]: `${divisor}%` }}
-    >
-      <section className={`${styles.mitad} ${styles.mSes}`} data-plegada={plegS} aria-label="Sesiones" data-seccion-claude="sesiones">
-        <div className={styles.cab}>
-          <h2>
-            <button
-              type="button"
-              className={styles.plegar}
-              aria-expanded={!plegS}
-              title={plegS ? "Desplegar las sesiones" : "Plegar las sesiones"}
-              onClick={() => alternarMitad("ses")}
-            >
-              <ChevronDown size={12} aria-hidden />
-              <span>Sesiones</span>
-            </button>
-          </h2>
-          <button type="button" className={styles.nueva} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
-            <Plus size={15} aria-hidden />
-          </button>
-          <button
-            type="button"
-            className={styles.icbtn}
-            title="Ocultar el panel (Ctrl+Shift+E)"
-            aria-label="Ocultar el panel"
-            onClick={() => onPlegar(true)}
-          >
-            <ChevronLeft size={14} aria-hidden />
-          </button>
-        </div>
-        <div className={styles.raiz}>
-          <span className={styles.nodoRaiz} />
-          <span>Mycelium</span>
-        </div>
-        <div className={styles.lista}>
-          {vivas.map((f) => filaSesion(f))}
-          {anteriores.length > 0 && (
-            <>
-              <div className={styles.sep}>Anteriores</div>
-              {anteriores.slice(0, 20).map((f) => filaSesion(f, true))}
-            </>
-          )}
-        </div>
-      </section>
-
-      <div
-        className={styles.divisor}
-        role="separator"
-        tabIndex={0}
-        aria-orientation="horizontal"
-        aria-valuemin={20}
-        aria-valuemax={80}
-        aria-valuenow={divisor}
-        aria-label="Ajustar la división entre sesiones y subagentes"
-        title="Arrastra para ajustar (↑ ↓ con el teclado)"
-        onPointerDown={alArrastrar}
-        onKeyDown={alTeclaDivisor}
-      />
-
-      <section className={`${styles.mitad} ${styles.mAg}`} data-plegada={plegA} aria-label="Subagentes" data-seccion-claude="subagentes">
-        <div className={styles.cab}>
-          <h2>
-            <button
-              type="button"
-              className={styles.plegar}
-              aria-expanded={!plegA}
-              title={plegA ? "Desplegar los subagentes" : "Plegar los subagentes"}
-              onClick={() => alternarMitad("ag")}
-            >
-              <ChevronDown size={12} aria-hidden />
-              <span>Subagentes</span>
-            </button>
-          </h2>
-          <span className={styles.cuenta} data-quieta={vivosAg.length === 0 ? "" : undefined}>
-            {vivosAg.length ? `${vivosAg.length} trabajando` : vista ? "ninguno trabaja" : ""}
-          </span>
-        </div>
-        {!vista || esBorrador(sesion) ? (
-          <p className={styles.agVacio}>Sin sesión. Aquí aparecen los agentes que Claude lance.</p>
-        ) : (
+    <nav className={`${styles.red} mic-claude-sesiones`} aria-label="Sesiones" data-seccion-claude="sesiones">
+      <div className={styles.cab}>
+        <h2>Sesiones</h2>
+        <button type="button" className={styles.nueva} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
+          <Plus size={15} aria-hidden />
+        </button>
+        <button
+          type="button"
+          className={styles.icbtn}
+          title="Ocultar el panel (Ctrl+Shift+E)"
+          aria-label="Ocultar el panel"
+          onClick={() => onPlegar(true)}
+        >
+          <ChevronLeft size={14} aria-hidden />
+        </button>
+      </div>
+      <div className={styles.raiz}>
+        <span className={styles.nodoRaiz} />
+        <span>Mycelium</span>
+      </div>
+      <div className={styles.lista}>
+        {vivas.map((f) => filaSesion(f))}
+        {anteriores.length > 0 && (
           <>
-            <div className={styles.agRaiz}>
-              <span className={styles.nodoAgRaiz} />
-              <span>de {vista.titulo}</span>
-            </div>
-            <div className={styles.agLista}>
-              {vivosAg.map(filaAgente)}
-              {vivosAg.length === 0 && (
-                <p className={styles.agVacio}>Ninguno trabaja ahora. Aparecen aquí cuando Claude reparte el trabajo.</p>
-              )}
-              {recientes.length > 0 && <div className={styles.agSep}>Terminados</div>}
-              {recientes.map(filaAgente)}
-              {viejos.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className={styles.agSep}
-                    aria-expanded={verAnteriores}
-                    onClick={() => setVerAnteriores((v) => !v)}
-                  >
-                    Anteriores de esta sesión ({viejos.length})
-                  </button>
-                  {verAnteriores && viejos.map(filaAgente)}
-                </>
-              )}
-            </div>
+            <div className={styles.sep}>Anteriores</div>
+            {anteriores.slice(0, 20).map((f) => filaSesion(f, true))}
           </>
         )}
-      </section>
+      </div>
       {menuFlotante}
     </nav>
   );

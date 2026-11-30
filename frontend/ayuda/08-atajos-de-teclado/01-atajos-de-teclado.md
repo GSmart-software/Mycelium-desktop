@@ -414,7 +414,7 @@ página del panel de Claude):
 | **Ctrl+N** | Una sesión nueva en esta pestaña (no una nota). |
 | **Ctrl+1** … **Ctrl+9** | Ir a la sesión 1 a 9 de la lista. |
 | **Ctrl+L** | Al campo de escribir. |
-| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones y subagentes (no el explorador). |
+| **Ctrl+Shift+E** | Oculta o muestra el panel de sesiones (no el explorador). |
 | **Ctrl+Shift+B** | El tablero de la sesión. |
 | **Ctrl+Shift+D** | Las notas que cambió la sesión. |
 | **Alt+↑** / **Alt+↓** | Recorre las secciones de la pestaña. |

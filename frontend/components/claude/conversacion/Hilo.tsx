@@ -36,9 +36,15 @@ export function Hilo({
   sub,
   etiqueta,
   encargo,
+  final,
 }: {
   vista: VistaSesion;
   acciones: AccionesHilo;
+  /**
+   * Lo que va siempre al final, debajo de lo último de la conversación: el
+   * bloque «Subagentes» (`DEF-222`). Se dibuja solo; lo nuevo entra arriba.
+   */
+  final?: React.ReactNode;
   /** Viendo un subagente: hifa punteada, encargo en vez de globo del usuario, sin compuertas. */
   sub?: { tipoAgente: string; tarea: string; inicio: number };
   etiqueta: string;
@@ -143,6 +149,7 @@ export function Hilo({
         }
         return <Suelto key={k} el={b.el} acciones={acciones} clase={entra} sub={!!sub} estado={vista.estado} />;
       })}
+      {final}
       {bloques.length === 0 && !sub && <p className={s.vacioHilo}>Escribe abajo para empezar. Cada nota que Claude toque será un enlace, y nada se ejecuta sin tu permiso.</p>}
     </div>
   );
