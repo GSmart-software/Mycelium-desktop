@@ -25,7 +25,7 @@ async function fuente(ruta, mapa = {}) {
 const formatoUrl = await fuente("../lib/ia/sesion/formato.ts");
 const modeloUrl = await fuente("../lib/ia/sesion/modelo.ts");
 const F = await import(formatoUrl);
-const { vistaVacia } = await import(modeloUrl);
+const { vistaVacia, pasoDe, todosLosPasos } = await import(modeloUrl);
 const R = await import(await fuente("../lib/ia/sesion/reductor.ts", { "./modelo": modeloUrl, "./formato": formatoUrl }));
 const { sesionDemo } = await import(await fuente("../lib/ia/sesion/demo.ts"));
 
@@ -53,13 +53,13 @@ test("la sesión de demostración se reduce entera, con todo en su lugar", () =>
   // Los pasos del agente no van a la conversación principal.
   const enConversacion = v.elementos.filter((e) => e.tipo === "pasos").flatMap((e) => e.pasos);
   assert.ok(!enConversacion.includes("a1p1"));
-  assert.ok(v.pasos.a1p1);
+  assert.ok(pasoDe(v.pasos, "a1p1"));
   assert.equal(v.agentes.a1.estado, "terminado");
   assert.equal(v.agentes.a1.pasos, 4);
-  assert.deepEqual(v.pasos.p3.agentes, ["a1", "a2"]);
+  assert.deepEqual(pasoDe(v.pasos, "p3").agentes, ["a1", "a2"]);
   // El plan, con su paso en el rastro.
   assert.equal(v.plan.length, 3);
-  const pPlan = Object.values(v.pasos).find((p) => p.especial === "plan");
+  const pPlan = todosLosPasos(v.pasos).find((p) => p.especial === "plan");
   assert.deepEqual(pPlan.plan, { total: 3, posicion: 2, primero: true });
   // El consumo.
   assert.equal(v.consumo.contexto, 38);
@@ -75,7 +75,7 @@ test("un evento de otra sesión no cambia nada (ni la identidad)", () => {
 
 test("paso_fin sin inicio se ignora sin romper", () => {
   const v = aplicar([hola(), { tipo: "paso_fin", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "x", ok: true }]);
-  assert.equal(v.pasos.x, undefined);
+  assert.equal(pasoDe(v.pasos, "x"), undefined);
   assert.equal(v.elementos.length, 0);
   assert.equal(v.estado, "quieta");
 });
@@ -165,7 +165,7 @@ test("un agente: sus eventos van a él; la línea espera a los agentes; al termi
   assert.equal(v.agentes.a1.elementos.at(-1).texto, "Devolvió el resultado a la sesión · 4 pasos · 9 s");
   assert.equal(v.estado, "ejecutando", "vuelve al paso Task en curso");
   // Terminado, queda en la conversación donde terminó (DEF-222): un paso del rastro.
-  const fin = v.pasos["fin-agente:a1:" + (T0 + 9000)];
+  const fin = pasoDe(v.pasos, "fin-agente:a1:" + (T0 + 9000));
   assert.equal(fin.especial, "agente_fin");
   assert.deepEqual(fin.agentes, ["a1"]);
   assert.equal(fin.texto, "Explore");
@@ -190,7 +190,7 @@ test("un agente que termina con la sesión quieta, o dos veces (retomado), queda
   const ult = v.elementos.at(-1);
   assert.equal(ult.tipo, "pasos", "después de la marca del fin del turno");
   assert.equal(v.elementos.at(-2).tipo, "marca");
-  const p = v.pasos[ult.pasos[0]];
+  const p = pasoDe(v.pasos, ult.pasos[0]);
   assert.equal(p.estado, "error");
   assert.equal(p.resumen, "1 paso · 5 s");
   assert.equal(p.turno, "t1");
@@ -203,7 +203,7 @@ test("un agente que termina con la sesión quieta, o dos veces (retomado), queda
     ],
     v,
   );
-  const fines = Object.values(v.pasos).filter((x) => x.especial === "agente_fin");
+  const fines = todosLosPasos(v.pasos).filter((x) => x.especial === "agente_fin");
   assert.equal(fines.length, 2);
 });
 
@@ -218,7 +218,7 @@ test("un turno interrumpido deja la marca y corta lo que estaba en curso", () =>
   assert.equal(m.tipo, "marca");
   assert.equal(m.clase, "interrumpido");
   assert.equal(m.texto, "Interrumpido por ti");
-  assert.equal(v.pasos.p1.cortado, true);
+  assert.equal(pasoDe(v.pasos, "p1").cortado, true);
   assert.equal(v.estado, "quieta");
   assert.equal(v.actividad.verbo, "Interrumpido por ti");
 });
@@ -232,7 +232,7 @@ test("«Enviar ahora» hace que la marca diga para qué se interrumpió", () => 
     { tipo: "turno_fin", sesion: "s1", ts: T0 + 3, turno: "t1", motivo: "interrumpido" },
   ]);
   assert.equal(v.elementos.at(-1).clase, "interrumpido_enviar");
-  assert.equal(v.pasos.p1.paraEnviar, true);
+  assert.equal(pasoDe(v.pasos, "p1").paraEnviar, true);
 });
 
 test("un turno terminado deja «Turno terminado · 48 s» y la línea queda «Lista»", () => {
@@ -243,7 +243,7 @@ test("un turno terminado deja «Turno terminado · 48 s» y la línea queda «Li
     { tipo: "turno_fin", sesion: "s1", ts: T0 + 48_000, turno: "t1", motivo: "terminado" },
   ]);
   assert.equal(v.elementos.at(-1).texto, "Turno terminado · 48 s");
-  const pensar = Object.values(v.pasos).find((p) => p.especial === "pensar");
+  const pensar = todosLosPasos(v.pasos).find((p) => p.especial === "pensar");
   assert.equal(pensar.estado, "ok");
   assert.equal(v.actividad.verbo, "Lista");
   assert.equal(v.actividad.detalle, "el último turno tardó 48 s");
@@ -299,11 +299,11 @@ test("un aviso sin interrumpir: visto, o «no lo vio» si el turno terminó ante
     { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
     { tipo: "local_aviso", sesion: "s1", ts: T0 + 1, aviso: "av1", texto: "el archivo está en X" },
   ]);
-  assert.equal(v.pasos["aviso:av1"].aviso.estado, "pendiente");
+  assert.equal(pasoDe(v.pasos, "aviso:av1").aviso.estado, "pendiente");
   const visto = R.reducir(v, { tipo: "aviso_visto", sesion: "s1", ts: T0 + 2, aviso: "av1" });
-  assert.equal(visto.pasos["aviso:av1"].aviso.estado, "visto");
+  assert.equal(pasoDe(visto.pasos, "aviso:av1").aviso.estado, "visto");
   v = R.reducir(v, { tipo: "turno_fin", sesion: "s1", ts: T0 + 3, turno: "t1", motivo: "terminado" });
-  assert.equal(v.pasos["aviso:av1"].aviso.estado, "no_visto");
+  assert.equal(pasoDe(v.pasos, "aviso:av1").aviso.estado, "no_visto");
 });
 
 test("cambiar el modelo deja la marca; la sesión que termina queda «Terminada»", () => {
@@ -347,7 +347,7 @@ test("formatos: duraciones y frases", () => {
 
 // ── Identidad y costo: el reductor es lineal (auditoría de eficiencia, 2026-11-28) ──
 
-const B = await import(await fuente("../components/claude/conversacion/bloques.ts"));
+const B = await import(await fuente("../components/claude/conversacion/bloques.ts", { "@/lib/ia/sesion/modelo": modeloUrl }));
 
 /** Una sesión con dos turnos terminados, un agente y un turno en curso escribiendo. */
 const sesionLarga = () => [
@@ -390,8 +390,8 @@ test("un paso_fin reemplaza solo su paso; los demás conservan la identidad", ()
   const v = aplicar(sesionLarga().slice(0, -2));
   const w = R.reducir(v, { tipo: "paso_fin", sesion: "s1", ts: T0 + 16, turno: "t2", paso: "p3", ok: true });
   assert.notEqual(w.pasos, v.pasos);
-  assert.notEqual(w.pasos.p3, v.pasos.p3);
-  for (const id of ["p1", "p2", "ap1"]) assert.equal(w.pasos[id], v.pasos[id], id);
+  assert.notEqual(pasoDe(w.pasos, "p3"), pasoDe(v.pasos, "p3"));
+  for (const id of ["p1", "p2", "ap1"]) assert.equal(pasoDe(w.pasos, id), pasoDe(v.pasos, id), id);
   assert.equal(w.elementos, v.elementos, "terminar un paso no cambia la conversación");
 });
 
@@ -424,7 +424,7 @@ test("reducir dos veces la misma vista vieja (una rama) da lo correcto en las do
   // Y seguir la rama `a` después de haber reducido `b` sigue bien.
   const a2 = R.reducir(a, { tipo: "turno_fin", sesion: "s1", ts: T0 + 19, turno: "t2", motivo: "terminado" });
   assert.equal(a2.estado, "quieta");
-  assert.equal(a2.pasos.p4, undefined);
+  assert.equal(pasoDe(a2.pasos, "p4"), undefined);
 });
 
 test("una vista armada a mano (spread de otra) se sigue reduciendo bien", () => {
@@ -614,7 +614,7 @@ test("una anterior de Claude Code (DEF-215): su conversación traducida, y despu
   ];
   let v = aplicar(historia);
   assert.deepEqual(v.elementos.map((e) => e.tipo), ["marca", "usuario", "pasos", "ia", "marca"]);
-  assert.equal(v.pasos.toolu_1.estado, "ok");
+  assert.equal(pasoDe(v.pasos, "toolu_1").estado, "ok");
   assert.equal(v.elementos.find((e) => e.tipo === "ia").texto, "Es azul.");
   assert.equal(v.turnoActual, undefined);
   // El registro del panel que la retomó: el saludo y un turno nuevo, al final.
@@ -833,4 +833,136 @@ test("la ventana del hilo: dónde está un paso, un globo, una compuerta (DEF-22
   assert.equal(VH.bloqueDe(bloques, { paso: "no-existe" }), -1);
   assert.equal(VH.bloqueDe(bloques, { todo: true }), 0);
   assert.ok(VH.bloqueDe(bloques, { paso: "p3" }) < VH.inicioDeVentana(bloques, 20), "un paso viejo queda fuera de lo montado");
+});
+
+// ── Los pasos en cubetas y la versión por turno (DEF-221) ───────────────────
+
+const M = await import(modeloUrl);
+
+test("los pasos en cubetas: cambiar un paso copia solo su cubeta (DEF-221)", () => {
+  const v = aplicar(sesionLarga().slice(0, -2));
+  assert.equal(v.pasos.total, M.todosLosPasos(v.pasos).length);
+  assert.equal(v.pasos.cubetas.length, M.CUBETAS_PASOS);
+  const w = R.reducir(v, { tipo: "paso_fin", sesion: "s1", ts: T0 + 16, turno: "t2", paso: "p3", ok: true });
+  const k = M.cubetaDe("p3");
+  for (let i = 0; i < M.CUBETAS_PASOS; i++) {
+    if (i === k) assert.notEqual(w.pasos.cubetas[i], v.pasos.cubetas[i], "la cubeta del paso es otra");
+    else assert.equal(w.pasos.cubetas[i], v.pasos.cubetas[i], `la cubeta ${i} es la misma`);
+  }
+  assert.equal(w.pasos.total, v.pasos.total, "reemplazar no suma");
+  assert.equal(M.pasoDe(v.pasos, "p3").estado, "en_curso", "la vista de antes no cambió");
+  // Uno nuevo suma; un id raro no rompe nada.
+  const x = R.reducir(w, { tipo: "paso_inicio", sesion: "s1", ts: T0 + 17, turno: "t2", paso: "__proto__", herramienta: "Read", clase: "leer", objeto: "c.md" });
+  assert.equal(x.pasos.total, w.pasos.total + 1);
+  assert.equal(M.pasoDe(x.pasos, "__proto__").objeto, "c.md");
+  assert.equal(M.pasoDe(w.pasos, "constructor"), undefined);
+  assert.equal(M.pasoDe(M.pasosVacios(), "p1"), undefined);
+  const armado = M.mapaDePasos(M.todosLosPasos(x.pasos));
+  assert.equal(armado.total, x.pasos.total);
+  for (const p of M.todosLosPasos(x.pasos)) assert.equal(M.pasoDe(armado, p.id), p);
+});
+
+test("la versión de cada rastro: sube con sus pasos y sus subagentes, no con los de otro (DEF-221)", () => {
+  const v = aplicar(sesionLarga().slice(0, -2));
+  // El rastro donde se ve un paso, y su versión.
+  const rastro = (vista, paso) => vista.elementos.find((e) => e.tipo === "pasos" && e.pasos.includes(paso)).id;
+  const ver = (vista, paso) => vista.versionesRastro?.[rastro(vista, paso)] ?? 0;
+  // Un texto no cambia ningún paso.
+  const w = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 17, turno: "t2", bloque: "b2", delta: "Escri" });
+  assert.equal(w.versionesRastro, v.versionesRastro);
+  // Terminar p3 (t2) sube su rastro, no el de t1.
+  const x = R.reducir(v, { tipo: "paso_fin", sesion: "s1", ts: T0 + 16, turno: "t2", paso: "p3", ok: true });
+  assert.ok(ver(x, "p3") > ver(v, "p3"));
+  assert.equal(ver(x, "p1"), ver(v, "p1"));
+  // El subagente a1 se ve en el rastro de t1 (lo lanzó p2 y terminó ahí): cambiarlo lo sube.
+  const y = R.reducir(x, { tipo: "agente_inicio", sesion: "s1", ts: T0 + 20, agente: "a1", tipo_agente: "Explore", tarea: "otra vez" });
+  assert.ok(ver(y, "p1") > ver(x, "p1"));
+  assert.equal(ver(y, "p3"), ver(x, "p3"));
+  // Los pasos de un subagente van a su conversación, no a un rastro de la sesión: no suben nada.
+  const z = R.reducir(y, { tipo: "paso_fin", sesion: "s1", ts: T0 + 21, turno: "t1", paso: "ap1", ok: true, agente: "a1" });
+  assert.equal(ver(z, "p3"), ver(y, "p3"));
+  // Y el comparador del turno lo usa: t1 igual ante un paso de t2, distinto ante su agente.
+  const ctx = { abrir: () => {}, primerasEdiciones: new Set() };
+  const props = (vista) => {
+    const bs = B.enBloques(vista.elementos, vista.pasos);
+    return { bloque: bs.find((b) => b.tipo === "turno" && b.turno === "t1" && b.elementos.some((e) => e.tipo === "pasos")), vista, ctx, acciones: ctx, clase: "" };
+  };
+  assert.ok(B.turnoIgual(props(v), props(x)), "un paso de t2 no redibuja t1");
+  assert.ok(!B.turnoIgual(props(x), props(y)), "su agente sí");
+});
+
+/** ¿Dice el comparador «igual» cuando paso por paso no lo es? Sería un turno que no se redibuja y debía. */
+function versionesSonSeguras(eventos) {
+  const ctx = { abrir: () => {}, primerasEdiciones: new Set() };
+  const sinVersiones = (vista) => ({ ...vista, versionesRastro: undefined });
+  let v = nueva();
+  let comparados = 0;
+  for (const e of eventos) {
+    const w = R.reducir(v, e);
+    const antes = B.enBloques(v.elementos, v.pasos);
+    const despues = B.enBloques(w.elementos, w.pasos);
+    for (const b of despues) {
+      if (b.tipo !== "turno") continue;
+      const a = antes.find((x) => x.tipo === "turno" && x.id === b.id);
+      if (!a || a !== b) continue; // el bloque cambió: se redibuja igual
+      const p = (vista, bloque) => ({ bloque, vista, ctx, acciones: ctx, clase: "" });
+      const conV = B.turnoIgual(p(v, a), p(w, b));
+      const sinV = B.turnoIgual(p(sinVersiones(v), a), p(sinVersiones(w), b));
+      if (conV && !sinV) return `después de ${JSON.stringify(e)}, el turno ${b.turno} quedaría sin redibujar`;
+      comparados++;
+    }
+    v = w;
+  }
+  return comparados;
+}
+
+test("la versión por turno nunca deja sin redibujar un turno que cambió (DEF-221)", () => {
+  for (const eventos of [sesionDemo("s1", T0), sesionLarga()]) {
+    const r = versionesSonSeguras(eventos);
+    assert.equal(typeof r, "number", r);
+    assert.ok(r > 0);
+  }
+  // Agentes que terminan en otro turno, permisos de agentes, chau y reintentos.
+  const s = "s1";
+  const r = versionesSonSeguras([
+    hola(s),
+    { tipo: "mensaje_usuario", sesion: s, ts: T0 + 1, turno: "t1", texto: "Uno" },
+    { tipo: "turno_inicio", sesion: s, ts: T0 + 2, turno: "t1" },
+    { tipo: "paso_inicio", sesion: s, ts: T0 + 3, turno: "t1", paso: "task", herramienta: "Task", clase: "agente" },
+    { tipo: "agente_inicio", sesion: s, ts: T0 + 4, agente: "a1", tipo_agente: "Explore", tarea: "x", padre_paso: "task" },
+    { tipo: "pensando", sesion: s, ts: T0 + 5, turno: "t1", agente: "a1" },
+    { tipo: "permiso_pedido", sesion: s, ts: T0 + 6, turno: "t1", permiso: "k", agente: "a1", pedido: { herramienta: "Bash", clase: "ejecutar", resumen: "ls" } },
+    { tipo: "permiso_resuelto", sesion: s, ts: T0 + 7, permiso: "k", decision: "permitir", por: "usuario" },
+    { tipo: "paso_fin", sesion: s, ts: T0 + 8, turno: "t1", paso: "task", ok: true },
+    { tipo: "texto", sesion: s, ts: T0 + 9, turno: "t1", bloque: "b", delta: "Sigue en segundo plano", fin: true },
+    { tipo: "turno_fin", sesion: s, ts: T0 + 10, turno: "t1", motivo: "terminado" },
+    { tipo: "mensaje_usuario", sesion: s, ts: T0 + 11, turno: "t2", texto: "Dos" },
+    { tipo: "turno_inicio", sesion: s, ts: T0 + 12, turno: "t2" },
+    { tipo: "reintento", sesion: s, ts: T0 + 13, intento: 1, maximo: 3, motivo: "sobrecarga" },
+    { tipo: "pensando", sesion: s, ts: T0 + 14, turno: "t2" },
+    { tipo: "paso_inicio", sesion: s, ts: T0 + 15, turno: "t2", paso: "ap", herramienta: "Read", clase: "leer", objeto: "a.md", agente: "a1" },
+    { tipo: "agente_fin", sesion: s, ts: T0 + 16, agente: "a1", ok: true, pasos: 2 },
+    { tipo: "agente_inicio", sesion: s, ts: T0 + 17, agente: "a1", tipo_agente: "Explore", tarea: "retomado" },
+    { tipo: "chau", sesion: s, ts: T0 + 18 },
+  ]);
+  assert.equal(typeof r, "number", r);
+});
+
+test("la primera edición de cada turno: con la caché, lo mismo que sin ella (DEF-221)", () => {
+  const ev = [...sesionLarga()];
+  ev.push(
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 30, turno: "t2", paso: "e1", herramienta: "Edit", clase: "editar", objeto: "x.md" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 31, turno: "t2", paso: "e1", ok: true, diferencia: { ruta: "x.md", agregadas: 1, quitadas: 0 } },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 32, turno: "t2", paso: "e2", herramienta: "Edit", clase: "editar", objeto: "y.md" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 33, turno: "t2", paso: "e2", ok: true, diferencia: { ruta: "y.md", agregadas: 1, quitadas: 0 } },
+  );
+  const cache = new Map();
+  let v = nueva();
+  for (const e of ev) {
+    v = R.reducir(v, e);
+    const conCache = B.clavesDeEdiciones(v.elementos, v.pasos, v.versionesRastro, cache);
+    const sinCache = B.clavesDeEdiciones(v.elementos, v.pasos, undefined, new Map());
+    assert.equal(conCache, sinCache, `tras ${e.tipo} ${e.paso ?? ""}`);
+  }
+  assert.equal(B.clavesDeEdiciones(v.elementos, v.pasos, v.versionesRastro, cache), "e1");
 });
