@@ -432,6 +432,11 @@ mod tests {
         // `.mycelium/` aunque el `.mycignore` no lo nombre: ahí escribe la app.
         let vacio = crate::mycignore::parsear("");
         assert!(!es_relevante(&modificar(), ".mycelium/papelera.json", false, &vacio));
+        // Los worktrees de un subagente, aunque el `.mycignore` muestre `.claude/`.
+        let con_claude = crate::mycignore::parsear(".*/\n!.claude/\n");
+        assert!(!es_relevante(&crear(), ".claude/worktrees/agente/a.md", false, &con_claude));
+        assert!(!es_relevante(&crear(), ".claude/worktrees/agente", true, &con_claude));
+        assert!(es_relevante(&modificar(), ".claude/CLAUDE.md", false, &con_claude));
         // Un patrón del usuario vale para cualquier tipo de archivo.
         let propio = crate::mycignore::parsear("*.log");
         assert!(!es_relevante(&crear(), "salida.log", false, &propio));
