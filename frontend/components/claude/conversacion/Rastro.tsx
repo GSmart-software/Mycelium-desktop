@@ -419,7 +419,7 @@ function Ramas({ ids, ctx }: { ids: string[]; ctx: ContextoRastro }) {
       {ids.map((id) => {
         const a = ctx.vista.agentes[id];
         if (!a) return null;
-        const trabaja = a.estado === "trabajando" || a.estado === "esperando_permiso";
+        const trabaja = a.estado === "trabajando" || a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
         const act = a.actividad;
         return (
           <button
@@ -432,7 +432,7 @@ function Ramas({ ids, ctx }: { ids: string[]; ctx: ContextoRastro }) {
             {" · "}
             {trabaja ? (
               <span className={s.ah}>
-                {a.estado === "esperando_permiso" ? "Espera tu permiso" : act ? `${act.verbo}${act.objeto ? ` ${act.objeto.split("/").pop()?.replace(/\.md$/i, "")}` : ""}` : "Trabajando"}
+                {a.estado === "esperando_permiso" ? "Espera tu permiso" : a.estado === "esperando_respuesta" ? "Te hace una pregunta" : act ? `${act.verbo}${act.objeto ? ` ${act.objeto.split("/").pop()?.replace(/\.md$/i, "")}` : ""}` : "Trabajando"}
               </span>
             ) : (
               `${a.pasos} pasos`

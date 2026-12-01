@@ -38,6 +38,71 @@ export const HERRAMIENTAS_EDICION = new Set(["Edit", "MultiEdit", "Write"]);
  */
 export const HERRAMIENTAS_DE_LA_PERSONA = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
+/** Tope de cada texto de una pregunta (la pregunta, una opción, su vista previa). */
+const TOPE_TEXTO_PREGUNTA = 8 * 1024;
+const textoPregunta = (v) => (typeof v === "string" ? recortarTexto(v, TOPE_TEXTO_PREGUNTA) : undefined);
+
+/**
+ * Las preguntas de una llamada a AskUserQuestion, en la forma del protocolo
+ * (`DEF-229`): `{ pregunta, encabezado?, opciones: [{ etiqueta, descripcion?,
+ * vista_previa? }], multiple, forma? }`. `forma` es la de las preguntas de
+ * texto o de número que traen algunas versiones (`kind`); sin ella, se elige.
+ * `null` si la entrada no tiene una pregunta que se pueda mostrar.
+ */
+export function preguntasDeEntrada(args) {
+  const lista = Array.isArray(args?.questions) ? args.questions : null;
+  if (!lista || lista.length === 0) return null;
+  const preguntas = [];
+  for (const q of lista.slice(0, 8)) {
+    if (!q || typeof q.question !== "string" || !q.question.trim()) return null;
+    const forma = q.kind === "text" ? "texto" : q.kind === "number" ? "numero" : undefined;
+    const opciones = (Array.isArray(q.options) ? q.options : [])
+      .filter((o) => o && typeof o.label === "string" && o.label !== "")
+      .slice(0, 12)
+      .map((o) => ({
+        etiqueta: o.label,
+        ...(typeof o.description === "string" && o.description ? { descripcion: textoPregunta(o.description) } : {}),
+        ...(typeof o.preview === "string" && o.preview ? { vista_previa: textoPregunta(o.preview) } : {}),
+      }));
+    if (!forma && opciones.length === 0) return null;
+    const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    preguntas.push({
+      pregunta: q.question,
+      ...(typeof q.header === "string" && q.header ? { encabezado: q.header } : {}),
+      ...(typeof q.description === "string" && q.description ? { ayuda: textoPregunta(q.description) } : {}),
+      opciones,
+      multiple: q.multiSelect === true,
+      ...(forma ? { forma } : {}),
+      ...(forma === "numero"
+        ? Object.fromEntries(
+            [["min", num(q.min)], ["max", num(q.max)], ["incremento", num(q.step)], ["unidad", typeof q.unit === "string" ? q.unit : undefined]].filter(
+              ([, v]) => v !== undefined,
+            ),
+          )
+        : {}),
+    });
+  }
+  return preguntas;
+}
+
+/**
+ * Las respuestas que manda la pestaña, revisadas contra las preguntas: una por
+ * pregunta, texto no vacío, con la pregunta como clave (es lo que espera
+ * AskUserQuestion en `answers`; varias elegidas van unidas por «, », como las
+ * une Claude Code). Devuelve `{ respuestas }` o `{ error }`.
+ */
+export function revisarRespuestas(preguntas, respuestas) {
+  if (!respuestas || typeof respuestas !== "object" || Array.isArray(respuestas)) return { error: "Faltan las respuestas." };
+  const salida = {};
+  for (const p of preguntas) {
+    const r = respuestas[p.pregunta];
+    const texto = Array.isArray(r) ? r.filter((x) => typeof x === "string" && x.trim()).join(", ") : typeof r === "string" ? r.trim() : "";
+    if (!texto) return { error: `Falta la respuesta de «${p.encabezado ?? p.pregunta}».` };
+    salida[p.pregunta] = texto;
+  }
+  return { respuestas: salida };
+}
+
 export function clasePaso(herramienta) {
   if (herramienta.startsWith("mcp__")) return "mcp";
   return deLaTabla(herramienta)?.clase ?? "otro";

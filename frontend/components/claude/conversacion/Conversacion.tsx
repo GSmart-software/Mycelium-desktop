@@ -73,6 +73,7 @@ const CAMPOS_HILO: readonly (keyof VistaSesion)[] = [
   "pasos",
   "agentes",
   "permisosPendientes",
+  "preguntasPendientes",
   "capacidades",
   "estado",
   "reintento",
@@ -87,10 +88,14 @@ function ultimoDelUsuario(v: VistaSesion): Extract<Elemento, { tipo: "usuario" }
   return undefined;
 }
 
-/** Lo que dice la región `assertive` cuando hay un permiso pendiente. */
+/** Lo que dice la región `assertive` cuando hay un permiso o una pregunta pendiente. */
 function anuncioDePermiso(v: VistaSesion): string {
   const pendiente = v.permisosPendientes[0];
-  if (!pendiente) return "";
+  if (!pendiente) {
+    const pregunta = v.preguntasPendientes?.[0];
+    const el = pregunta ? v.elementos.find((e) => e.tipo === "pregunta" && e.id === pregunta) : undefined;
+    return el && el.tipo === "pregunta" ? `Claude te pregunta: ${el.preguntas.map((p) => p.pregunta).join(" ")}` : "";
+  }
   const pedido = v.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente);
   return pedido && pedido.tipo === "permiso" ? `Claude pide permiso: ${pedido.pedido.resumen}. Alt+P permite, Alt+N niega.` : "";
 }
@@ -129,6 +134,11 @@ export default function Conversacion({
     [sesion, st],
   );
 
+  const responderPregunta = useCallback<NonNullable<AccionesHilo["onResponderPregunta"]>>(
+    (pregunta, respuestas) => st().responderPregunta(sesion, pregunta, respuestas),
+    [sesion, st],
+  );
+
   // Estables: el objeto conserva su identidad entre lotes aunque una prop
   // llegue en línea, así no rompe el `memo` de cada turno (`DEF-221`).
   const [estables] = useState(crearAccionesEstables);
@@ -136,6 +146,7 @@ export default function Conversacion({
     abrir,
     onAbrirAgente,
     onResponderPermiso: responderPermiso,
+    onResponderPregunta: responderPregunta,
     onTerminalCruda,
     onNuevaSesion,
     onRetomar,

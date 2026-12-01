@@ -49,7 +49,7 @@ type RefCampo = React.RefObject<HTMLTextAreaElement | null>;
  * cambia alguno, no con cada evento de la sesión (`DEF-221`). Un campo nuevo
  * que lea tiene que estar acá.
  */
-const CAMPOS: readonly (keyof VistaSesion)[] = ["id", "capacidades", "estado", "permisosPendientes", "comandos", "limite", "turnoActual"];
+const CAMPOS: readonly (keyof VistaSesion)[] = ["id", "capacidades", "estado", "permisosPendientes", "preguntasPendientes", "comandos", "limite", "turnoActual"];
 
 export const Compositor = memo(function Compositor({ sesion, campoRef }: { sesion: IdSesion; campoRef?: RefCampo }) {
   const vista = useVistaPor(sesion, CAMPOS);
@@ -75,6 +75,7 @@ function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefC
   const puedeEscribir = caps.includes("escribir");
   const ocupada = estaOcupada(vista.estado);
   const conPermiso = vista.permisosPendientes.length > 0;
+  const conPregunta = (vista.preguntasPendientes ?? []).length > 0;
   const limite = vista.estado === "limite";
   const sinConexion = vista.estado === "sin_conexion";
   const deshabilitado = !puedeEscribir || sinConexion;
@@ -243,6 +244,9 @@ function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefC
     tono = s.notaError;
   } else if (conPermiso) {
     nota = "Responde el permiso de arriba";
+    tono = s.notaAviso;
+  } else if (conPregunta) {
+    nota = "Responde la pregunta de arriba";
     tono = s.notaAviso;
   } else if (vista.estado === "esperando_terminal") {
     nota = "Claude espera en la terminal";

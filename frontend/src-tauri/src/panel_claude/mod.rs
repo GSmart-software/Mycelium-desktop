@@ -240,14 +240,15 @@ const VIGENCIA_PULSAR: Duration = Duration::from_secs(10);
 /// lo pide: los pasos de la orden `bash` en curso (una secuencia cerrada, ver
 /// [`bash::OrdenBash`]) y el acorde de un `mods_pulsar` en curso, una vez.
 /// Las dos órdenes las manda la pestaña (`claude_ordenar`), y las dos vencen.
-/// Mientras haya un permiso pendiente (visto pasar en los eventos) no se
-/// teclea nada: una tecla podría contestarlo.
+/// Mientras haya un permiso o una pregunta de Claude pendiente (visto pasar en
+/// los eventos) no se teclea nada: una tecla podría contestar su diálogo.
 #[derive(Default)]
 struct Teclado {
     bash: Option<bash::OrdenBash>,
     /// El `mods_pulsar` en curso: su id y cuándo se mandó.
     pulsar: Option<(String, Instant)>,
-    /// Los permisos pedidos y todavía sin resolver.
+    /// Los permisos pedidos y las preguntas de Claude (`DEF-229`) todavía sin
+    /// resolver: los dos abren un diálogo en la terminal oculta.
     permisos: HashSet<String>,
 }
 
@@ -285,6 +286,15 @@ impl Teclado {
             }
             "permiso_resuelto" => {
                 self.permisos.remove(texto("permiso"));
+                Tecla::Nada
+            }
+            // Una pregunta de Claude (`DEF-229`): su id no choca con el de un permiso.
+            "pregunta" => {
+                self.permisos.insert(format!("pregunta:{}", texto("pregunta")));
+                Tecla::Nada
+            }
+            "pregunta_resuelta" => {
+                self.permisos.remove(&format!("pregunta:{}", texto("pregunta")));
                 Tecla::Nada
             }
             "bash_teclas" => {
@@ -1626,6 +1636,22 @@ mod tests {
             t.evento(&json!({"tipo":"mods_pulsar_listo","pulsar":"p2","accion":"a"}), ahora),
             Tecla::Pulsar { pulsar: "p2".into(), accion: "a".into() }
         );
+    }
+
+    #[test]
+    fn con_una_pregunta_de_claude_pendiente_no_se_teclea() {
+        // DEF-229: la pregunta abre un diálogo en la terminal oculta, como un permiso.
+        let ahora = Instant::now();
+        let mut t = Teclado::default();
+        t.evento(&json!({"tipo":"pregunta","pregunta":"preg-1"}), ahora);
+        assert!(!t.sin_permisos());
+        t.ordenar_pulsar("p1".into(), ahora);
+        assert_eq!(t.evento(&json!({"tipo":"mods_pulsar_listo","pulsar":"p1","accion":"a"}), ahora), Tecla::Nada);
+        // Un permiso con el mismo id no la resuelve.
+        t.evento(&json!({"tipo":"permiso_resuelto","permiso":"preg-1"}), ahora);
+        assert!(!t.sin_permisos());
+        t.evento(&json!({"tipo":"pregunta_resuelta","pregunta":"preg-1"}), ahora);
+        assert!(t.sin_permisos());
     }
 
     #[test]

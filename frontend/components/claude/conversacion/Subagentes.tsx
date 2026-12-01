@@ -21,7 +21,7 @@ import { fraseDeActividad } from "@/lib/ia/sesion/formato";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import s from "./Conversacion.module.css";
 
-const trabaja = (a: VistaAgente | undefined): a is VistaAgente => !!a && (a.estado === "trabajando" || a.estado === "esperando_permiso");
+const trabaja = (a: VistaAgente | undefined): a is VistaAgente => !!a && (a.estado === "trabajando" || a.estado === "esperando_permiso" || a.estado === "esperando_respuesta");
 
 export function Subagentes({ sesion, onAbrirAgente }: { sesion: IdSesion; onAbrirAgente?: (agente: IdAgente) => void }) {
   const agentes = usePanelClaude((x) => x.sesiones[sesion]?.agentes);
@@ -45,8 +45,8 @@ export function Subagentes({ sesion, onAbrirAgente }: { sesion: IdSesion; onAbri
 }
 
 const FilaSubagente = memo(function FilaSubagente({ a, onAbrir }: { a: VistaAgente; onAbrir?: (agente: IdAgente) => void }) {
-  const espera = a.estado === "esperando_permiso";
-  const estado = espera ? "Espera tu permiso" : "Trabajando";
+  const espera = a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
+  const estado = a.estado === "esperando_permiso" ? "Espera tu permiso" : a.estado === "esperando_respuesta" ? "Te hace una pregunta" : "Trabajando";
   const ahora = a.actividad ? fraseDeActividad(a.actividad) : "Empezando";
   const titulo = `${a.tipoAgente} · ${a.tarea} · ${estado} · ${ahora}`;
   return (

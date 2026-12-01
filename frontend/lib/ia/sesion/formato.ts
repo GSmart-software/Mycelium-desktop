@@ -199,6 +199,7 @@ export function estaOcupada(estado: EstadoSesion): boolean {
     estado === "esperando_agentes" ||
     estado === "reintentando" ||
     estado === "esperando_permiso" ||
+    estado === "esperando_respuesta" ||
     estado === "esperando_terminal"
   );
 }
@@ -215,7 +216,7 @@ export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto" | "clase"
   if (a.clase === "limite" && a.hora) frase += ` · vuelve ${horaEnPalabras(a.hora, ahora)}`;
   if (a.objeto) {
     const obj = objetoPlano(a.objeto);
-    frase += a.clase === "permiso" ? ` para ${obj}` : ` ${obj}`;
+    frase += a.clase === "permiso" ? ` para ${obj}` : a.clase === "pregunta" ? `: ${obj}` : ` ${obj}`;
   }
   return frase;
 }

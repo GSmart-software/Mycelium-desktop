@@ -19,6 +19,7 @@ import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } fro
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
 import { PreviasDeTexto } from "./VistasPrevias";
+import { PasoPregunta, TarjetaPregunta } from "./Pregunta";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
 import { enBloques, claveDe, clavesDeEdiciones, turnoIgual, type Bloque, type CacheEdiciones } from "./bloques";
 import { bloqueDe, EVENTO_CARGAR, inicioDeVentana, TURNOS_MONTADOS, TURNOS_POR_CARGA, type DestinoHilo } from "./ventanaHilo";
@@ -28,6 +29,8 @@ export type AccionesHilo = {
   abrir: AbrirNota;
   onAbrirAgente?: (agente: string) => void;
   onResponderPermiso?: (permiso: string, decision: "permitir" | "negar", opciones?: { siempre?: boolean; motivo?: string }) => void;
+  /** Responde una pregunta de Claude (`DEF-229`); la promesa dice si el servicio la aceptó. */
+  onResponderPregunta?: (pregunta: string, respuestas: Record<string, string>) => Promise<boolean> | void;
   onTerminalCruda?: () => void;
   onReintentar?: () => void;
   onNuevaSesion?: () => void;
@@ -342,6 +345,22 @@ const Turno = memo(function Turno({
               total={pendientes.length}
               vista={vista}
               acciones={acciones}
+            />
+          );
+        }
+        if (el.tipo === "pregunta") {
+          if (el.estado !== "pendiente") return <PasoPregunta key={el.id} el={el} />;
+          if (sub) return null;
+          const preguntas = vista.preguntasPendientes ?? [];
+          return (
+            <TarjetaPregunta
+              key={el.id}
+              el={el}
+              orden={preguntas.indexOf(el.id) + 1}
+              total={preguntas.length}
+              agente={el.agente ? vista.agentes[el.agente]?.tipoAgente : undefined}
+              puede={vista.capacidades.includes("preguntas") && !!acciones.onResponderPregunta}
+              responder={acciones.onResponderPregunta}
             />
           );
         }

@@ -19,11 +19,14 @@ import type {
   IdAgente,
   IdPaso,
   IdPermiso,
+  IdPregunta,
   IdSesion,
   IdTurno,
   ItemPlan,
   ModeloDisponible,
   PedidoPermiso,
+  PreguntaClaude,
+  RespuestasPregunta,
 } from "./protocolo";
 
 /** Estado de la sesión, dicho con palabras en la interfaz (spec § 7). */
@@ -36,6 +39,7 @@ export type EstadoSesion =
   | "ejecutando" // hay un paso en curso
   | "esperando_agentes"
   | "esperando_permiso"
+  | "esperando_respuesta" // Claude le hizo una pregunta (`DEF-229`)
   | "esperando_terminal"
   | "reintentando"
   | "error"
@@ -126,6 +130,27 @@ export type Elemento =
       resuelto?: number;
     }
   /**
+   * Una pregunta de Claude (AskUserQuestion, `DEF-229`): una tarjeta en la
+   * hifa, como la compuerta de un permiso. Pendiente, se responde ahí;
+   * respondida, queda como resumen («Respondiste: …»).
+   */
+  | {
+      tipo: "pregunta";
+      id: IdPregunta;
+      turno: IdTurno;
+      preguntas: PreguntaClaude[];
+      estado: "pendiente" | "respondida" | "cerrada";
+      ts: number;
+      paso?: IdPaso;
+      /** El subagente que pregunta (la tarjeta va igual en la conversación de la sesión). */
+      agente?: IdAgente;
+      /** Lo que se respondió, si se sabe (en la pestaña o en la terminal). */
+      respuestas?: RespuestasPregunta;
+      /** Dónde se resolvió: en la pestaña o en la terminal cruda. */
+      por?: "usuario" | "terminal";
+      resuelto?: number;
+    }
+  /**
    * Un comando `/` que corrió la pestaña: se dibuja como lo que escribió la
    * persona (en mono) y, debajo, su salida.
    */
@@ -169,7 +194,7 @@ export type Actividad = {
   desde: number;
   tono: "normal" | "aviso" | "error" | "quieta";
   /** A qué lleva un clic: un paso, la compuerta o la mitad de subagentes. */
-  destino?: { tipo: "paso"; id: IdPaso } | { tipo: "permiso"; id: IdPermiso } | { tipo: "agentes" };
+  destino?: { tipo: "paso"; id: IdPaso } | { tipo: "permiso"; id: IdPermiso } | { tipo: "pregunta"; id: IdPregunta } | { tipo: "agentes" };
   /** Qué situación es (decide cómo se dibuja el objeto y la hora). */
   clase?: ClaseActividad;
   /** La clase del paso en curso: el objeto es un `[[enlace]]`, un comando… */
@@ -191,6 +216,7 @@ export type ClaseActividad =
   | "paso"
   | "agentes"
   | "permiso"
+  | "pregunta"
   | "terminal"
   | "reintento"
   | "error"
@@ -202,7 +228,7 @@ export type VistaAgente = {
   id: IdAgente;
   tipoAgente: string;
   tarea: string;
-  estado: "trabajando" | "esperando_permiso" | "terminado" | "error";
+  estado: "trabajando" | "esperando_permiso" | "esperando_respuesta" | "terminado" | "error";
   inicio: number;
   fin?: number;
   pasos: number;
@@ -252,6 +278,8 @@ export type VistaSesion = {
   ordenAgentes: IdAgente[];
   plan: ItemPlan[];
   permisosPendientes: IdPermiso[];
+  /** Las preguntas de Claude sin responder (`DEF-229`), en orden de llegada. */
+  preguntasPendientes: IdPregunta[];
   actividad: Actividad;
   consumo: Consumo;
   turnoActual?: IdTurno;
@@ -375,6 +403,7 @@ export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
     ordenAgentes: [],
     plan: [],
     permisosPendientes: [],
+    preguntasPendientes: [],
     actividad: { verbo: "Conectando", desde: ahora, tono: "quieta" },
     consumo: { limites: [] },
     creada: ahora,

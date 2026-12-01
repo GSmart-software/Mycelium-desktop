@@ -36,7 +36,7 @@
  * registro de Rust; al redibujar desde él se pierden y está bien: son ayudas
  * para leer el turno en curso.
  */
-import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdPermiso, IdTurno, ItemPlan } from "./protocolo";
+import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdPermiso, IdPregunta, IdTurno, ItemPlan } from "./protocolo";
 import type { Actividad, Elemento, FilaMod, MapaPasos, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
 import { cubetaDe, cubetaNueva, modsVacios, pasoDe, todosLosPasos, vistaVacia } from "./modelo";
 import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
@@ -90,6 +90,8 @@ type Indice = {
   abiertos: Set<number>;
   /** Id del permiso → la posición de su compuerta. */
   compuertas: Map<IdPermiso, number>;
+  /** Id de la pregunta de Claude → la posición de su tarjeta (`DEF-229`). */
+  tarjetas: Map<IdPregunta, number>;
   /** Id del comando → la posición de su elemento. */
   comandos: Map<string, number>;
   /** Las órdenes cuyo comando ya está en la conversación. */
@@ -134,6 +136,7 @@ function indiceDe(v: VistaSesion): Indice {
     globos: new Map(),
     abiertos: new Set(),
     compuertas: new Map(),
+    tarjetas: new Map(),
     comandos: new Map(),
     ordenesComando: new Set(),
     rastroDePaso: new Map(),
@@ -168,6 +171,8 @@ function indexarElemento(idx: Indice, i: number, e: Elemento) {
     else idx.abiertos.add(i);
   } else if (e.tipo === "permiso" && !idx.compuertas.has(e.id)) {
     idx.compuertas.set(e.id, i);
+  } else if (e.tipo === "pregunta" && !idx.tarjetas.has(e.id)) {
+    idx.tarjetas.set(e.id, i);
   } else if (e.tipo === "comando") {
     idx.comandos.set(e.id, i);
     if (e.orden) idx.ordenesComando.add(e.orden);
@@ -268,6 +273,7 @@ const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola",
 const CONOCIDOS = new Set([
   "hola", "titulo", "modelo", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
   "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
+  "pregunta", "pregunta_resuelta",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
   "aviso_visto", "chau", "comando_inicio", "comando_fin",
   "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida",
@@ -557,6 +563,12 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         salida: evento.salida ?? previo.salida,
         diferencia: evento.diferencia ?? previo.diferencia,
       });
+      // La pregunta de ese paso ya no espera: se contestó en la terminal cruda.
+      for (const id of pendientesDePregunta(b)) {
+        const i = c.idx.tarjetas.get(id);
+        const e = i === undefined ? undefined : b.elementos[i];
+        if (e?.tipo === "pregunta" && e.paso === evento.paso) resolverPregunta(b, c, id, "terminal", undefined, evento.ts);
+      }
       const ag = agente ?? previo.agente;
       if (ag) {
         const a = tocarAgente(b, c, ag, evento.ts);
@@ -656,7 +668,45 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
     }
 
+    case "pregunta": {
+      asegurarTurno(b, evento.turno, evento.ts);
+      cerrarPensar(b, c, evento.ts);
+      cerrarTextosAbiertos(b, c);
+      // La pregunta se responde aquí: lo que avisaba que esperaba en la terminal ya no vale.
+      if (b.esperaTerminal) {
+        b.esperaTerminal = undefined;
+        resolverSistemas(b, c, "terminal");
+      }
+      const pendientes = pendientesDePregunta(b);
+      if (!pendientes.includes(evento.pregunta)) b.preguntasPendientes = [...pendientes, evento.pregunta];
+      if (!c.idx.tarjetas.has(evento.pregunta)) {
+        agregarElemento(b, c, {
+          tipo: "pregunta",
+          id: evento.pregunta,
+          turno: evento.turno,
+          preguntas: evento.preguntas,
+          estado: "pendiente",
+          ts: evento.ts,
+          ...(evento.paso ? { paso: evento.paso } : {}),
+          ...(agente ? { agente } : {}),
+        });
+      }
+      if (agente) {
+        const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
+        a.estado = "esperando_respuesta";
+      }
+      break;
+    }
+
+    case "pregunta_resuelta":
+      resolverPregunta(b, c, evento.pregunta, evento.por, evento.respuestas, evento.ts);
+      b.ultimoAvance = evento.ts;
+      break;
+
     case "espera_terminal":
+      // Con una pregunta en la pestaña, el aviso del motor es el de ese mismo diálogo.
+      if (pendientesDePregunta(b).length > 0) break;
       b.esperaTerminal = { desde: evento.ts, detalle: evento.detalle };
       cerrarTextosAbiertos(b, c);
       agregarElemento(b, c, {
@@ -827,6 +877,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts, cortado: true, paraEnviar: interrumpido && b.paraEnviar });
       }
       cerrarTextosAbiertos(b, c);
+      for (const id of pendientesDePregunta(b)) resolverPregunta(b, c, id, "terminal", undefined, evento.ts);
       if (evento.motivo === "terminado") {
         agregarElemento(b, c, { tipo: "marca", id: `fin:${evento.turno}`, texto: `Turno terminado · ${duracion(ms)}`, ts: evento.ts, clase: "fin" });
       } else if (interrumpido) {
@@ -876,6 +927,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         const e = b.elementos[i];
         if (e.tipo === "permiso" && e.estado === "pendiente") cambiarElemento(b, c, i, { ...e, estado: "negado", resuelto: evento.ts });
       }
+      for (const id of pendientesDePregunta(b)) resolverPregunta(b, c, id, "terminal", undefined, evento.ts);
       // Un comando que no terminó (esperaba en la terminal) se queda sin salida.
       for (const i of c.idx.comandos.values()) {
         const e = b.elementos[i];
@@ -1003,7 +1055,33 @@ function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
 
 /** Si el agente está trabajando (o esperando un permiso suyo). */
 function trabaja(a: VistaAgente): boolean {
-  return a.estado === "trabajando" || a.estado === "esperando_permiso";
+  return a.estado === "trabajando" || a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
+}
+
+/** Las preguntas sin responder (una vista guardada antes de `DEF-229` no trae la lista). */
+const pendientesDePregunta = (v: VistaSesion): IdPregunta[] => v.preguntasPendientes ?? [];
+
+/**
+ * La pregunta deja de esperar (`DEF-229`): respondida si se sabe qué se
+ * respondió; si no (cortada, o en la terminal sin saber qué), cerrada. Su
+ * subagente, si era el que preguntaba, vuelve a trabajar.
+ */
+function resolverPregunta(b: Borrador, c: Ctx, id: IdPregunta, por: "usuario" | "terminal", respuestas: Record<string, string> | undefined, ts: number) {
+  const pendientes = pendientesDePregunta(b);
+  if (pendientes.includes(id)) b.preguntasPendientes = pendientes.filter((p) => p !== id);
+  const i = c.idx.tarjetas.get(id);
+  const e = i === undefined ? undefined : b.elementos[i];
+  if (i === undefined || e?.tipo !== "pregunta" || e.estado !== "pendiente") return;
+  cambiarElemento(b, c, i, { ...e, estado: respuestas ? "respondida" : "cerrada", por, resuelto: ts, ...(respuestas ? { respuestas } : {}) });
+  const ag = e.agente ? b.agentes[e.agente] : undefined;
+  if (ag?.estado === "esperando_respuesta") {
+    const otra = b.preguntasPendientes.some((p) => {
+      const j = c.idx.tarjetas.get(p);
+      const x = j === undefined ? undefined : b.elementos[j];
+      return x?.tipo === "pregunta" && x.agente === e.agente;
+    });
+    if (!otra) tocarAgente(b, c, e.agente!, ts).estado = "trabajando";
+  }
 }
 
 /**
@@ -1219,6 +1297,23 @@ function recalcular(b: Borrador, c: Ctx) {
         clase: "permiso",
         clasePaso: el.pedido.clase,
         destino: { tipo: "permiso", id: el.id },
+      });
+      return;
+    }
+  }
+  const pregunta = pendientesDePregunta(b)[0];
+  if (pregunta) {
+    const i = c.idx.tarjetas.get(pregunta);
+    const el = i === undefined ? undefined : b.elementos[i];
+    if (el && el.tipo === "pregunta") {
+      const primera = el.preguntas[0];
+      fijar("esperando_respuesta", {
+        verbo: el.preguntas.length > 1 ? `Claude te hace ${el.preguntas.length} preguntas` : "Claude te hace una pregunta",
+        objeto: primera ? (primera.encabezado ?? primera.pregunta) : undefined,
+        desde: el.ts,
+        tono: "aviso",
+        clase: "pregunta",
+        destino: { tipo: "pregunta", id: el.id },
       });
       return;
     }

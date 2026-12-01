@@ -118,6 +118,8 @@ type Estado = {
     decision: "permitir" | "negar",
     opciones?: { siempre?: boolean; motivo?: string },
   ) => Promise<void>;
+  /** Responde una pregunta de Claude (`DEF-229`): si la orden llegó al servicio. */
+  responderPregunta: (sesion: IdSesion, pregunta: string, respuestas: Record<string, string>) => Promise<boolean>;
   /** Corre `/model <id>` (solo con la sesión quieta, § 4.6). */
   cambiarModelo: (sesion: IdSesion, modelo: string) => Promise<void>;
   /** Pide la lista de comandos `/` (al abrir el autocompletado si está vacía). */
@@ -176,6 +178,14 @@ const saliendo = new Map<IdSesion, number>();
  */
 const vigiladas = new Map<string, { sesion: IdSesion; texto: string; adjuntos: string[] }>();
 const MAX_VIGILADAS = 200;
+/**
+ * Las respuestas a una pregunta de Claude que esperan el acuse del adaptador
+ * (`DEF-229`): id de la orden → quien espera. La tarjeta se deshabilita al
+ * responder y vuelve si el adaptador la rechaza (faltaba una respuesta, ya no
+ * estaba pendiente). Sin acuse en `ESPERA_ACUSE_PREGUNTA_MS`, se da por llegada.
+ */
+const acusesPregunta = new Map<string, (ok: boolean) => void>();
+const ESPERA_ACUSE_PREGUNTA_MS = 15_000;
 
 /** Quién mira los mods de cada sesión (la franja, la vista «Mods»). */
 const miranMods = new Map<IdSesion, Set<string>>();
@@ -274,6 +284,9 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       adjuntos = orden.adjuntos ?? [];
     } else if (orden.orden === "bash") {
       texto = `!${orden.comando}`;
+    } else if (orden.orden === "responder_pregunta") {
+      // Sin texto que devolver al compositor: solo que, si falla, se diga por qué.
+      texto = "";
     } else if (orden.orden === "comando" && !orden.silencioso) {
       texto = `/${orden.nombre.replace(/^\//, "")}${orden.argumentos ? ` ${orden.argumentos}` : ""}`;
     }
@@ -315,6 +328,9 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         if (v.turnoActual && v.permisosPendientes.length <= 1) ev.push({ tipo: "turno_fin", sesion, ts: ts + 2, turno: v.turnoActual, motivo: "terminado" });
         break;
       }
+      case "responder_pregunta":
+        ev.push({ tipo: "pregunta_resuelta", sesion, ts, pregunta: orden.pregunta, por: "usuario", respuestas: orden.respuestas });
+        break;
       case "modelo":
         ev.push({ tipo: "modelo", sesion, ts, modelo: orden.modelo });
         break;
@@ -515,6 +531,21 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       });
     },
 
+    responderPregunta: async (sesion, pregunta, respuestas) => {
+      const id = nuevoId();
+      const acuse = new Promise<boolean>((resolver) => {
+        acusesPregunta.set(id, resolver);
+        setTimeout(() => {
+          if (acusesPregunta.delete(id)) resolver(true);
+        }, ESPERA_ACUSE_PREGUNTA_MS);
+      });
+      if (!(await ordenar(sesion, { orden: "responder_pregunta", id, pregunta, respuestas }))) {
+        acusesPregunta.delete(id);
+        return false;
+      }
+      return acuse;
+    },
+
     cambiarModelo: async (sesion, modelo) => {
       const v = get().sesiones[sesion];
       // Solo para esta sesión: `/model` cambiaría el modelo predeterminado del
@@ -574,6 +605,11 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
 
     respuestas: (sesion, respuestas) => {
       for (const r of respuestas) {
+        const acuse = r?.orden_id ? acusesPregunta.get(r.orden_id) : undefined;
+        if (acuse) {
+          acusesPregunta.delete(r.orden_id);
+          acuse(r.ok);
+        }
         const vigilada = r?.orden_id ? vigiladas.get(r.orden_id) : undefined;
         if (!vigilada || vigilada.sesion !== sesion) continue;
         vigiladas.delete(r.orden_id);
@@ -581,7 +617,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         get().aplicarLocal(sesion, [{ tipo: "local_orden_fallida", sesion, ts: Date.now(), orden: r.orden_id, error: r.error }]);
         // Lo que escribió vuelve al compositor, si está vacío: corregir un comando mal escrito es más fácil.
         const b = get().borradores[sesion];
-        if (!b || (!b.texto.trim() && b.adjuntos.length === 0)) {
+        if ((vigilada.texto || vigilada.adjuntos.length) && (!b || (!b.texto.trim() && b.adjuntos.length === 0))) {
           get().fijarBorrador(sesion, { texto: vigilada.texto, adjuntos: vigilada.adjuntos });
         }
       }
