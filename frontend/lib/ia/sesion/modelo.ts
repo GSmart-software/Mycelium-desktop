@@ -25,6 +25,7 @@ import type {
   ItemPlan,
   ModeloDisponible,
   PedidoPermiso,
+  DecisionPlan,
   PreguntaClaude,
   RespuestasPregunta,
 } from "./protocolo";
@@ -144,8 +145,14 @@ export type Elemento =
       paso?: IdPaso;
       /** El subagente que pregunta (la tarjeta va igual en la conversación de la sesión). */
       agente?: IdAgente;
+      /** Un plan para aprobar (ExitPlanMode): el plan en Markdown, si se pudo leer. */
+      clase?: "plan";
+      plan?: string;
       /** Lo que se respondió, si se sabe (en la pestaña o en la terminal). */
       respuestas?: RespuestasPregunta;
+      /** De un plan: si se aprobó o se pidió seguir planificando, y lo que se dijo. */
+      decision?: DecisionPlan;
+      motivo?: string;
       /** Dónde se resolvió: en la pestaña o en la terminal cruda. */
       por?: "usuario" | "terminal";
       resuelto?: number;

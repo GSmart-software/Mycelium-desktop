@@ -159,6 +159,12 @@ export type PreguntaClaude = {
 /** Las respuestas: pregunta → respuesta (varias elegidas, unidas por «, »). */
 export type RespuestasPregunta = Record<string, string>;
 
+/** Lo que se decide de un plan (ExitPlanMode): aprobarlo, o que Claude siga planificando. */
+export type DecisionPlan = "aprobar" | "seguir";
+
+/** Lo que manda la pestaña al responder una tarjeta: las respuestas de las preguntas, o la decisión del plan. */
+export type RespuestaATarjeta = { respuestas: RespuestasPregunta } | { plan: DecisionPlan; motivo?: string };
+
 // ── Adaptador → Mycelium ─────────────────────────────────────────────────────
 
 type Base = { sesion: IdSesion; ts: number };
@@ -254,14 +260,35 @@ export type EventoSesion =
    * Claude le pregunta algo a la persona (capacidad `preguntas`): se responde en
    * la pestaña con `responder_pregunta`. Mientras espera, la sesión espera a la
    * persona, como con un permiso. `paso` es la llamada a la herramienta.
+   *
+   * Con `clase: "plan"` es un plan para aprobar (ExitPlanMode): `preguntas`
+   * va vacía y `plan` trae el plan en Markdown (si se pudo leer). Se responde
+   * con `plan: "aprobar"` o `"seguir"` (seguir planificando).
    */
-  | (Base & { tipo: "pregunta"; turno: IdTurno; pregunta: IdPregunta; paso?: IdPaso; preguntas: PreguntaClaude[]; agente?: IdAgente })
+  | (Base & {
+      tipo: "pregunta";
+      turno: IdTurno;
+      pregunta: IdPregunta;
+      paso?: IdPaso;
+      preguntas: PreguntaClaude[];
+      clase?: "plan";
+      plan?: string;
+      agente?: IdAgente;
+    })
   /**
    * La pregunta dejó de esperar. `usuario`: la respondió en la pestaña (o cortó
    * el turno, sin `respuestas`); `terminal`: la contestó en la terminal cruda,
    * o se pasó a la terminal (sin canal, sin respuesta a tiempo).
    */
-  | (Base & { tipo: "pregunta_resuelta"; pregunta: IdPregunta; por: "usuario" | "terminal"; respuestas?: RespuestasPregunta })
+  | (Base & {
+      tipo: "pregunta_resuelta";
+      pregunta: IdPregunta;
+      por: "usuario" | "terminal";
+      respuestas?: RespuestasPregunta;
+      /** Un plan: si se aprobó o se pidió seguir planificando, y lo que se le dijo a Claude. */
+      plan?: DecisionPlan;
+      motivo?: string;
+    })
   /** Claude espera algo que no pasa por los hooks: se responde en la terminal cruda. */
   | (Base & { tipo: "espera_terminal"; detalle?: string })
   | (Base & {
@@ -368,9 +395,10 @@ export type OrdenSesion =
   /**
    * Responder una pregunta de Claude: una respuesta por pregunta, con la
    * pregunta entera como clave. La respuesta dice si se aceptó (`ok: false` con
-   * el motivo: falta una respuesta, ya no estaba pendiente).
+   * el motivo: falta una respuesta, ya no estaba pendiente). Un plan se
+   * responde con `plan` (y, al pedir seguir planificando, un `motivo` opcional).
    */
-  | { orden: "responder_pregunta"; id: string; pregunta: IdPregunta; respuestas: RespuestasPregunta }
+  | { orden: "responder_pregunta"; id: string; pregunta: IdPregunta; respuestas?: RespuestasPregunta; plan?: DecisionPlan; motivo?: string }
   /**
    * Correr un comando `/`. Con `silencioso` no se muestra en la conversación
    * (volver a abrir el panel de un mod). Un `enviar` cuyo texto empieza con un

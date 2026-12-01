@@ -143,7 +143,7 @@ async function arrancar({ caido = false } = {}) {
   };
   const ordenar = (o) => ordenes.push({ id: `o${Math.random()}`, ...o });
   const cerrar = async () => hooks["session.end"]?.($, { reason: "exit" }, async () => ({}));
-  return { hooks, eventos, respuestas, preguntas, preguntar, ordenar, esperar, cerrar };
+  return { hooks, $, eventos, respuestas, preguntas, preguntar, ordenar, esperar, cerrar };
 }
 
 test("pregunta simple: el evento, la orden y la respuesta con answers", async () => {
@@ -239,5 +239,43 @@ test("una entrada que no se sabe mostrar va a la terminal, como antes", async ()
   assert.ok(paso, "siguió el motor");
   assert.equal(r.decision.behavior, "ask");
   assert.equal(a.preguntas().length, 0);
+  await a.cerrar();
+});
+
+// ── Aprobar un plan (ExitPlanMode) ───────────────────────────────────────────
+
+const pedirPlan = (a, tool_input) => {
+  const next = Object.assign(async () => ({ decision: { behavior: "ask" } }), { signal: { aborted: false } });
+  return a.hooks["classic.PermissionRequest"](a.$, { tool_name: "ExitPlanMode", tool_input, cwd: VAULT }, next);
+};
+
+test("un plan aprobado: la tarjeta con el plan y el permiso con la entrada tal cual", async () => {
+  const a = await arrancar();
+  const p = pedirPlan(a, { plan: "## Plan\n\n1. Hacer X" });
+  await a.esperar(() => a.preguntas().length === 1);
+  const ev = a.preguntas()[0];
+  assert.equal(ev.clase, "plan");
+  assert.equal(ev.plan, "## Plan\n\n1. Hacer X");
+  assert.deepEqual(ev.preguntas, []);
+  a.ordenar({ orden: "responder_pregunta", pregunta: ev.pregunta, plan: "aprobar" });
+  const r = await p;
+  assert.equal(r.decision.behavior, "allow");
+  assert.deepEqual(r.decision.updatedInput, { plan: "## Plan\n\n1. Hacer X" });
+  await a.esperar(() => a.eventos.some((e) => e.tipo === "pregunta_resuelta"));
+  assert.equal(a.eventos.find((e) => e.tipo === "pregunta_resuelta").plan, "aprobar");
+  await a.cerrar();
+});
+
+test("seguir planificando: se niega con lo que dijo la persona", async () => {
+  const a = await arrancar();
+  const p = pedirPlan(a, { plan: "x" });
+  await a.esperar(() => a.preguntas().length === 1);
+  a.ordenar({ orden: "responder_pregunta", pregunta: a.preguntas()[0].pregunta, respuestas: { x: "y" } });
+  await a.esperar(() => a.respuestas.length === 1);
+  assert.equal(a.respuestas[0].ok, false, "un plan no se responde con respuestas");
+  a.ordenar({ orden: "responder_pregunta", pregunta: a.preguntas()[0].pregunta, plan: "seguir", motivo: "Falta el paso de pruebas" });
+  const r = await p;
+  assert.equal(r.decision.behavior, "deny");
+  assert.match(r.decision.message, /seguir planificando: Falta el paso de pruebas/);
   await a.cerrar();
 });

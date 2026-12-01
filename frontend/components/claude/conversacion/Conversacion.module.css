@@ -471,3 +471,4 @@ button.lin:hover { background: var(--mic-bg-hover); }
 }
 .cargarAnteriores .ico { width: 12px; height: 12px; }
 .cargarAnteriores:hover, .cargarAnteriores:focus-visible { color: var(--mic-text-primary); border-color: var(--mic-accent); }
+.compuerta .pqPlan { max-height: 22em; overflow: auto; margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: var(--mic-bg-canvas); border: 1px solid var(--mic-border); font-size: 13px; }

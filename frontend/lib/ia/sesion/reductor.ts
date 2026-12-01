@@ -36,7 +36,7 @@
  * registro de Rust; al redibujar desde él se pierden y está bien: son ayudas
  * para leer el turno en curso.
  */
-import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdPermiso, IdPregunta, IdTurno, ItemPlan } from "./protocolo";
+import type { ClasePaso, DecisionPlan, EventoSesion, IdAgente, IdPaso, IdPermiso, IdPregunta, IdTurno, ItemPlan } from "./protocolo";
 import type { Actividad, Elemento, FilaMod, MapaPasos, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
 import { cubetaDe, cubetaNueva, modsVacios, pasoDe, todosLosPasos, vistaVacia } from "./modelo";
 import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
@@ -685,6 +685,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           id: evento.pregunta,
           turno: evento.turno,
           preguntas: evento.preguntas,
+          ...(evento.clase === "plan" ? { clase: "plan" as const, ...(evento.plan ? { plan: evento.plan } : {}) } : {}),
           estado: "pendiente",
           ts: evento.ts,
           ...(evento.paso ? { paso: evento.paso } : {}),
@@ -700,7 +701,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     }
 
     case "pregunta_resuelta":
-      resolverPregunta(b, c, evento.pregunta, evento.por, evento.respuestas, evento.ts);
+      resolverPregunta(b, c, evento.pregunta, evento.por, evento.respuestas, evento.ts, evento.plan, evento.motivo);
       b.ultimoAvance = evento.ts;
       break;
 
@@ -1066,13 +1067,30 @@ const pendientesDePregunta = (v: VistaSesion): IdPregunta[] => v.preguntasPendie
  * respondió; si no (cortada, o en la terminal sin saber qué), cerrada. Su
  * subagente, si era el que preguntaba, vuelve a trabajar.
  */
-function resolverPregunta(b: Borrador, c: Ctx, id: IdPregunta, por: "usuario" | "terminal", respuestas: Record<string, string> | undefined, ts: number) {
+function resolverPregunta(
+  b: Borrador,
+  c: Ctx,
+  id: IdPregunta,
+  por: "usuario" | "terminal",
+  respuestas: Record<string, string> | undefined,
+  ts: number,
+  decision?: DecisionPlan,
+  motivo?: string,
+) {
   const pendientes = pendientesDePregunta(b);
   if (pendientes.includes(id)) b.preguntasPendientes = pendientes.filter((p) => p !== id);
   const i = c.idx.tarjetas.get(id);
   const e = i === undefined ? undefined : b.elementos[i];
   if (i === undefined || e?.tipo !== "pregunta" || e.estado !== "pendiente") return;
-  cambiarElemento(b, c, i, { ...e, estado: respuestas ? "respondida" : "cerrada", por, resuelto: ts, ...(respuestas ? { respuestas } : {}) });
+  cambiarElemento(b, c, i, {
+    ...e,
+    estado: respuestas || decision ? "respondida" : "cerrada",
+    por,
+    resuelto: ts,
+    ...(respuestas ? { respuestas } : {}),
+    ...(decision ? { decision } : {}),
+    ...(motivo ? { motivo } : {}),
+  });
   const ag = e.agente ? b.agentes[e.agente] : undefined;
   if (ag?.estado === "esperando_respuesta") {
     const otra = b.preguntasPendientes.some((p) => {
@@ -1308,7 +1326,7 @@ function recalcular(b: Borrador, c: Ctx) {
     if (el && el.tipo === "pregunta") {
       const primera = el.preguntas[0];
       fijar("esperando_respuesta", {
-        verbo: el.preguntas.length > 1 ? `Claude te hace ${el.preguntas.length} preguntas` : "Claude te hace una pregunta",
+        verbo: el.clase === "plan" ? "Claude pide aprobar el plan" : el.preguntas.length > 1 ? `Claude te hace ${el.preguntas.length} preguntas` : "Claude te hace una pregunta",
         objeto: primera ? (primera.encabezado ?? primera.pregunta) : undefined,
         desde: el.ts,
         tono: "aviso",

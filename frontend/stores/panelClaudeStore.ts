@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { create } from "zustand";
-import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
+import type { EventoSesion, IdSesion, OrdenSesion, RespuestaATarjeta, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { reducirMods, reducirTodos, unirRegistroYVivos, type EventoReductor } from "@/lib/ia/sesion/reductor";
 import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS, EVENTO_TAURI_TITULO, type ConClave } from "@/lib/ia/sesion/canal";
@@ -118,8 +118,11 @@ type Estado = {
     decision: "permitir" | "negar",
     opciones?: { siempre?: boolean; motivo?: string },
   ) => Promise<void>;
-  /** Responde una pregunta de Claude (`DEF-229`): si la orden llegó al servicio. */
-  responderPregunta: (sesion: IdSesion, pregunta: string, respuestas: Record<string, string>) => Promise<boolean>;
+  /**
+   * Responde una pregunta de Claude, o un plan para aprobar (`DEF-229`): si el
+   * servicio la aceptó.
+   */
+  responderPregunta: (sesion: IdSesion, pregunta: string, respuesta: RespuestaATarjeta) => Promise<boolean>;
   /** Corre `/model <id>` (solo con la sesión quieta, § 4.6). */
   cambiarModelo: (sesion: IdSesion, modelo: string) => Promise<void>;
   /** Pide la lista de comandos `/` (al abrir el autocompletado si está vacía). */
@@ -329,7 +332,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         break;
       }
       case "responder_pregunta":
-        ev.push({ tipo: "pregunta_resuelta", sesion, ts, pregunta: orden.pregunta, por: "usuario", respuestas: orden.respuestas });
+        ev.push({ tipo: "pregunta_resuelta", sesion, ts, pregunta: orden.pregunta, por: "usuario", respuestas: orden.respuestas, plan: orden.plan, motivo: orden.motivo });
         break;
       case "modelo":
         ev.push({ tipo: "modelo", sesion, ts, modelo: orden.modelo });
@@ -531,7 +534,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       });
     },
 
-    responderPregunta: async (sesion, pregunta, respuestas) => {
+    responderPregunta: async (sesion, pregunta, respuesta) => {
       const id = nuevoId();
       const acuse = new Promise<boolean>((resolver) => {
         acusesPregunta.set(id, resolver);
@@ -539,7 +542,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
           if (acusesPregunta.delete(id)) resolver(true);
         }, ESPERA_ACUSE_PREGUNTA_MS);
       });
-      if (!(await ordenar(sesion, { orden: "responder_pregunta", id, pregunta, respuestas }))) {
+      if (!(await ordenar(sesion, { orden: "responder_pregunta", id, pregunta, ...respuesta }))) {
         acusesPregunta.delete(id);
         return false;
       }

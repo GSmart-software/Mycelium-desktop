@@ -94,7 +94,8 @@ function anuncioDePermiso(v: VistaSesion): string {
   if (!pendiente) {
     const pregunta = v.preguntasPendientes?.[0];
     const el = pregunta ? v.elementos.find((e) => e.tipo === "pregunta" && e.id === pregunta) : undefined;
-    return el && el.tipo === "pregunta" ? `Claude te pregunta: ${el.preguntas.map((p) => p.pregunta).join(" ")}` : "";
+    if (!el || el.tipo !== "pregunta") return "";
+    return el.clase === "plan" ? "Claude pide aprobar su plan." : `Claude te pregunta: ${el.preguntas.map((p) => p.pregunta).join(" ")}`;
   }
   const pedido = v.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente);
   return pedido && pedido.tipo === "permiso" ? `Claude pide permiso: ${pedido.pedido.resumen}. Alt+P permite, Alt+N niega.` : "";
@@ -135,7 +136,7 @@ export default function Conversacion({
   );
 
   const responderPregunta = useCallback<NonNullable<AccionesHilo["onResponderPregunta"]>>(
-    (pregunta, respuestas) => st().responderPregunta(sesion, pregunta, respuestas),
+    (pregunta, respuesta) => st().responderPregunta(sesion, pregunta, respuesta),
     [sesion, st],
   );
 

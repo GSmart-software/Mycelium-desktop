@@ -1311,3 +1311,19 @@ test("la sesión termina con una pregunta pendiente: se cierra", () => {
   assert.deepEqual(v.preguntasPendientes, []);
   assert.equal(v.estado, "terminada");
 });
+
+test("un plan para aprobar: espera tu respuesta; aprobado o «seguir planificando», queda el resumen", () => {
+  const base = [...conPregunta([]).slice(0, 3), { tipo: "pregunta", sesion: "s1", ts: T0 + 4, turno: "t1", pregunta: "preg-p", preguntas: [], clase: "plan", plan: "## Plan" }];
+  let v = aplicar(base);
+  assert.equal(v.estado, "esperando_respuesta");
+  assert.equal(v.actividad.verbo, "Claude pide aprobar el plan");
+  const el = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(el.clase, "plan");
+  assert.equal(el.plan, "## Plan");
+  v = R.reducir(v, { tipo: "pregunta_resuelta", sesion: "s1", ts: T0 + 5, pregunta: "preg-p", por: "usuario", plan: "seguir", motivo: "Falta probar" });
+  const hecho = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(hecho.estado, "respondida");
+  assert.equal(hecho.decision, "seguir");
+  assert.equal(hecho.motivo, "Falta probar");
+  assert.deepEqual(v.preguntasPendientes, []);
+});

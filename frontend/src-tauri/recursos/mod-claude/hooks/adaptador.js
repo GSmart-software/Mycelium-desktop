@@ -488,10 +488,8 @@ export const register = (on) => {
   on("classic.PermissionRequest", async ($, e, next) => {
     if (!st.activo) return next(e);
     const herramienta = String(e.tool_name);
-    // Una pregunta: se responde en la conversación (`DEF-229`).
-    if (herramienta === "AskUserQuestion") return preguntar($, e, next);
-    // Un plan: lo responde la persona en la terminal (espera_terminal).
-    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
+    // Una pregunta, o un plan para aprobar: se responden en la conversación (`DEF-229`).
+    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return preguntar($, e, next, herramienta);
     const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
     const { paso, exacto } = buscarPasoPendiente(herramienta, args, e.agent_id);
     const ctx = { vault: st.vault, capturas: st.capturas, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
@@ -902,16 +900,14 @@ async function prepararPaso($, e, herramienta) {
   if (herramienta === "TodoWrite") {
     emitir({ tipo: "plan", turno, items: planDeTodoWrite(args.todos) });
   }
-  if (herramienta === "AskUserQuestion") {
-    // La pregunta se muestra cuando llega al hook del permiso (`preguntar`). Si
-    // no llega (Mycelium sin canal, una versión que la pregunta por otro lado),
-    // se sigue avisando que espera en la terminal.
+  if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) {
+    // La pregunta (o el plan) se muestra cuando llega al hook del permiso
+    // (`preguntar`). Si no llega (Mycelium sin canal, una versión que la
+    // pregunta por otro lado), se sigue avisando que espera en la terminal.
     $.clock.after(ESPERA_PREGUNTA_MS, () => {
       if (paso.preguntada || !st.pasos.has(id)) return;
-      emitir({ tipo: "espera_terminal", detalle: "Claude te hace una pregunta." });
+      emitir({ tipo: "espera_terminal", detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta." });
     });
-  } else if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) {
-    emitir({ tipo: "espera_terminal", detalle: "Claude pide aprobar un plan." });
   }
   return paso;
 }
@@ -964,25 +960,30 @@ function actualizarTareas(paso, r) {
 }
 
 /**
- * Una pregunta de Claude (AskUserQuestion), en el hook del permiso
- * (`DEF-229`): es el momento en que el motor abre su diálogo, y el único en
- * que un hook puede contestarla. El motor acepta, solo para AskUserQuestion y
- * ExitPlanMode, que un `classic.PermissionRequest` los permita con
- * `updatedInput`: así dan por respondido lo que exige a la persona. La
- * respuesta va en `answers` (pregunta → respuesta, varias unidas por «, »),
- * que es lo que el diálogo de la terminal escribe ahí.
+ * Una pregunta de Claude (AskUserQuestion) o un plan para aprobar
+ * (ExitPlanMode), en el hook del permiso (`DEF-229`): es el momento en que el
+ * motor abre su diálogo, y el único en que un hook puede contestarlo. El motor
+ * acepta, solo para esas dos herramientas, que un `classic.PermissionRequest`
+ * las permita con `updatedInput`: así dan por respondido lo que exigen a la
+ * persona. La respuesta de una pregunta va en `answers` (pregunta → respuesta,
+ * varias unidas por «, »), que es lo que el diálogo de la terminal escribe
+ * ahí; un plan aprobado va con la entrada tal cual (la herramienta vuelve al
+ * modo de antes de planificar) y uno que no, se niega con lo que dijo la
+ * persona, y Claude sigue planificando.
  *
  * Sin canal (Mycelium caído), o con una entrada que no se sabe mostrar, se
  * responde en la terminal, como antes. Si la persona la contesta en la
  * terminal cruda, el turno sigue y la tarjeta se cierra sola (`tool.call`).
  */
-async function preguntar($, e, next) {
+async function preguntar($, e, next, herramienta) {
   let pregunta;
   let pendiente;
   try {
     const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
-    const preguntas = preguntasDeEntrada(args);
-    const { paso } = buscarPasoPendiente("AskUserQuestion", args, e.agent_id);
+    const esPlan = herramienta === "ExitPlanMode";
+    const plan = esPlan ? await planDe($, args) : undefined;
+    const preguntas = esPlan ? [] : preguntasDeEntrada(args);
+    const { paso } = buscarPasoPendiente(herramienta, args, e.agent_id);
     if (!preguntas || st.canal.caido()) {
       if (paso) paso.preguntada = false;
       return next(e);
@@ -993,6 +994,7 @@ async function preguntar($, e, next) {
     pendiente = {
       paso: paso?.id,
       preguntas,
+      esPlan,
       resolver: (valor) => {
         if (respuesta === null) respuesta = valor;
       },
@@ -1004,6 +1006,7 @@ async function preguntar($, e, next) {
       pregunta,
       ...(paso ? { paso: paso.id } : {}),
       preguntas,
+      ...(esPlan ? { clase: "plan", ...(plan ? { plan } : {}) } : {}),
       ...(e.agent_id ? { agente: e.agent_id } : {}),
     });
 
@@ -1017,6 +1020,18 @@ async function preguntar($, e, next) {
     }
     st.preguntas.delete(pregunta);
 
+    if (respuesta.plan && respuesta.por === "usuario") {
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "usuario", plan: respuesta.plan, ...(respuesta.motivo ? { motivo: respuesta.motivo } : {}) });
+      if (respuesta.plan === "aprobar") return { decision: { behavior: "allow", updatedInput: { ...args } } };
+      return {
+        decision: {
+          behavior: "deny",
+          message: respuesta.motivo
+            ? `El usuario no aprobó el plan y quiere seguir planificando: ${respuesta.motivo}`
+            : "El usuario no aprobó el plan: quiere seguir planificando. Sigue en modo plan.",
+        },
+      };
+    }
     if (respuesta.respuestas && respuesta.por === "usuario") {
       emitir({ tipo: "pregunta_resuelta", pregunta, por: "usuario", respuestas: respuesta.respuestas });
       return { decision: { behavior: "allow", updatedInput: { ...args, answers: respuesta.respuestas } } };
@@ -1045,6 +1060,24 @@ async function preguntar($, e, next) {
     return next(e);
   }
 }
+
+/**
+ * El plan que se aprueba: el que trae la llamada (`plan`) o, si no, el del
+ * archivo del plan (`planFilePath`). `undefined` si no se puede leer: la
+ * tarjeta dice que se ve en la terminal.
+ */
+async function planDe($, args) {
+  if (typeof args.plan === "string" && args.plan.trim()) return recortarPlan(args.plan);
+  if (typeof args.planFilePath === "string" && args.planFilePath) {
+    const texto = await leerArchivo($, args.planFilePath);
+    if (typeof texto === "string" && texto.trim()) return recortarPlan(texto);
+  }
+  return undefined;
+}
+
+const TOPE_PLAN = 64 * 1024;
+const recortarPlan = (t) =>
+  t.length > TOPE_PLAN ? `${t.slice(0, TOPE_PLAN)}\n\n… [${t.length - TOPE_PLAN} caracteres más: el plan entero está en la terminal]` : t;
 
 /** Las respuestas de un AskUserQuestion ya resuelto (lo que devolvió `tool.call`), si las trae. */
 function respuestasDe(r) {
@@ -1501,6 +1534,12 @@ async function manejarOrden($, orden) {
     case "responder_pregunta": {
       const p = st.preguntas.get(orden.pregunta);
       if (!p) return { ok: false, error: "Esa pregunta ya no está pendiente." };
+      if (p.esPlan) {
+        if (orden.plan !== "aprobar" && orden.plan !== "seguir") return { ok: false, error: "Falta si apruebas el plan." };
+        const motivo = typeof orden.motivo === "string" && orden.motivo.trim() ? orden.motivo.trim() : undefined;
+        p.resolver({ por: "usuario", plan: orden.plan, ...(motivo ? { motivo } : {}) });
+        return { ok: true };
+      }
       const revisadas = revisarRespuestas(p.preguntas, orden.respuestas);
       if (revisadas.error) return { ok: false, error: revisadas.error };
       p.resolver({ por: "usuario", respuestas: revisadas.respuestas });

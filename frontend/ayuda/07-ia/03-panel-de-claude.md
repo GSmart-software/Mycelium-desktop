@@ -86,6 +86,10 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
     terminal cruda, la tarjeta se cierra sola.
   - Si la pregunta la hace un subagente, la tarjeta va igual en la conversación de la sesión,
     con el nombre del subagente, y el bloque **Subagentes** dice que te hace una pregunta.
+- **Aprobar un plan**: cuando Claude trabaja en modo plan y termina de planificar, la misma
+  tarjeta muestra el plan con **Aprobar el plan** y **Seguir planificando**. Si sigues
+  planificando, puedes escribir qué cambiar: Claude lo lee y sigue en modo plan. Al aprobarlo,
+  la sesión vuelve al modo en que estaba antes de planificar.
 - **Subagentes**: mientras Claude tiene agentes trabajando, al **final** de la conversación hay
   un bloque **Subagentes** con uno por fila: su tipo, su tarea y qué hace ahora. Lo nuevo de la
   sesión aparece arriba y el bloque se queda abajo. Cuando un agente termina, sale del bloque y
@@ -259,8 +263,8 @@ ventana propia, **Volver a Mycelium** —o cerrarla— la devuelve.
 
 **⋯ → Ver la terminal cruda** abre, como una consola más, el proceso de Claude Code que corre
 detrás de la pestaña. Es la salida de emergencia: si Claude espera algo que la pestaña no sabe
-mostrar (aceptar la carpeta, aprobar un plan), lo respondes ahí. Las preguntas con opciones se
-responden en la conversación, pero también puedes contestarlas aquí. Lo que escribas
+mostrar (aceptar la carpeta, por ejemplo), lo respondes ahí. Las preguntas con opciones y los
+planes se responden en la conversación, pero también puedes contestarlos aquí. Lo que escribas
 llega a la sesión. Si la sesión no arranca («El complemento no respondió»), también se ofrece.
 
 ## Atajos

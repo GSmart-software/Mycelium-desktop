@@ -11,11 +11,16 @@
  * marca, Enter responde cuando todas tienen respuesta. La tarjeta entera es
  * una parada de ↑ ↓ de la conversación (`data-nav`); Enter sobre ella entra a
  * la primera opción.
+ *
+ * Un plan para aprobar (ExitPlanMode) usa la misma tarjeta: el plan en
+ * Markdown, **Aprobar el plan** y **Seguir planificando** (con lo que quieras
+ * decirle a Claude).
  */
 import { memo, useId, useState } from "react";
-import { MessageCircleQuestion, Send } from "lucide-react";
+import { Check, ClipboardList, MessageCircleQuestion, Send } from "lucide-react";
 import type { Elemento } from "@/lib/ia/sesion/modelo";
-import type { PreguntaClaude } from "@/lib/ia/sesion/protocolo";
+import type { PreguntaClaude, RespuestaATarjeta } from "@/lib/ia/sesion/protocolo";
+import { Markdown, type AbrirNota } from "./util";
 import { ELECCION_VACIA, elegir, esLibre, escribirOtro, respuestasDe, resumenRespuestas, type Eleccion } from "@/lib/ia/sesion/preguntas";
 import s from "./Conversacion.module.css";
 
@@ -24,22 +29,22 @@ type ElPregunta = Extract<Elemento, { tipo: "pregunta" }>;
 /** Las paradas de ↑ ↓ dentro de la tarjeta: cada opción y cada campo de texto. */
 const PARADA = "[data-parada]";
 
-export const TarjetaPregunta = memo(function TarjetaPregunta({
-  el,
-  orden,
-  total,
-  agente,
-  puede,
-  responder,
-}: {
+type PropsTarjeta = {
   el: ElPregunta;
   orden: number;
   total: number;
   /** El tipo del subagente que pregunta, si no es Claude en la sesión. */
   agente?: string;
   puede: boolean;
-  responder?: (pregunta: string, respuestas: Record<string, string>) => Promise<boolean> | void;
-}) {
+  responder?: (pregunta: string, respuesta: RespuestaATarjeta) => Promise<boolean> | void;
+  abrir: AbrirNota;
+};
+
+export const TarjetaPregunta = memo(function TarjetaPregunta(props: PropsTarjeta) {
+  return props.el.clase === "plan" ? <TarjetaPlan {...props} /> : <TarjetaPreguntas {...props} />;
+});
+
+function TarjetaPreguntas({ el, orden, total, agente, puede, responder }: PropsTarjeta) {
   const [elecciones, setElecciones] = useState<Eleccion[]>(() => el.preguntas.map(() => ELECCION_VACIA));
   const [enviando, setEnviando] = useState(false);
   const base = useId();
@@ -53,7 +58,7 @@ export const TarjetaPregunta = memo(function TarjetaPregunta({
   const enviar = async () => {
     if (!lista || !respuestas || !responder) return;
     setEnviando(true);
-    const ok = await responder(el.id, respuestas);
+    const ok = await responder(el.id, { respuestas });
     // Si el servicio no la aceptó, se puede volver a intentar (el motivo sale como mensaje del sistema).
     if (ok === false) setEnviando(false);
   };
@@ -139,7 +144,80 @@ export const TarjetaPregunta = memo(function TarjetaPregunta({
       </form>
     </section>
   );
-});
+}
+
+/** Un plan para aprobar: el plan, «Aprobar el plan» y «Seguir planificando». */
+function TarjetaPlan({ el, orden, total, agente, puede, responder, abrir }: PropsTarjeta) {
+  const [motivo, setMotivo] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const base = useId();
+  const decidir = async (plan: "aprobar" | "seguir") => {
+    if (!puede || enviando || !responder) return;
+    setEnviando(true);
+    const ok = await responder(el.id, plan === "seguir" && motivo.trim() ? { plan, motivo: motivo.trim() } : { plan });
+    if (ok === false) setEnviando(false);
+  };
+  return (
+    <section
+      className={`${s.compuerta} ${s.tarjetaPregunta}`}
+      data-pregunta={el.id}
+      data-paso={el.id}
+      data-nav=""
+      tabIndex={-1}
+      aria-labelledby={`${base}-t`}
+      onKeyDown={(e) => {
+        // Enter sobre la tarjeta: al primer botón.
+        if (e.key === "Enter" && e.target === e.currentTarget) {
+          e.preventDefault();
+          e.currentTarget.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+        }
+      }}
+    >
+      <h3 id={`${base}-t`}>
+        <ClipboardList className={s.ico} aria-hidden="true" />
+        {agente ? `${agente} pide aprobar su plan` : "Claude pide aprobar el plan"}
+        {total > 1 && <small>{`${orden} de ${total}`}</small>}
+      </h3>
+      {el.plan ? (
+        <div className={`${s.desplazable} ${s.pqPlan}`} tabIndex={0} aria-label="El plan">
+          <Markdown texto={el.plan} abrir={abrir} />
+        </div>
+      ) : (
+        <p className={s.que}>El plan se ve en la terminal cruda.</p>
+      )}
+      {puede ? (
+        <>
+          <div className={s.acc}>
+            <button type="button" className={s.btn} disabled={enviando} onClick={() => void decidir("aprobar")}>
+              <Check className={s.ico} aria-hidden="true" />
+              Aprobar el plan
+            </button>
+            <button type="button" className={s.btn} disabled={enviando} onClick={() => void decidir("seguir")}>
+              Seguir planificando
+            </button>
+          </div>
+          <form
+            className={s.motivo}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void decidir("seguir");
+            }}
+          >
+            <input
+              value={motivo}
+              disabled={enviando}
+              onChange={(e) => setMotivo(e.target.value)}
+              placeholder="Qué cambiar del plan (opcional)…"
+              aria-label="Qué cambiar del plan"
+            />
+          </form>
+        </>
+      ) : (
+        <p className={s.que}>Aprueba este plan en la terminal.</p>
+      )}
+    </section>
+  );
+}
 
 function UnaPregunta({
   p,
@@ -234,7 +312,8 @@ function UnaPregunta({
 }
 
 /** Una pregunta que ya no espera: un paso sobre la hifa con lo que se respondió. */
-export function PasoPregunta({ el }: { el: ElPregunta }) {
+export function PasoPregunta({ el }: { el: ElPregunta; abrir?: AbrirNota }) {
+  if (el.clase === "plan") return <PasoPlan el={el} />;
   const verbo =
     el.estado === "respondida"
       ? el.por === "terminal"
@@ -251,6 +330,29 @@ export function PasoPregunta({ el }: { el: ElPregunta }) {
           <MessageCircleQuestion className={s.ico} aria-hidden="true" />
           <span className={s.verbo}>{verbo}</span>
           {resumen && <span className={s.obj}>{resumen}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Un plan que ya no espera: «Aprobaste el plan», «Pediste seguir planificando: …». */
+function PasoPlan({ el }: { el: ElPregunta }) {
+  const verbo =
+    el.decision === "aprobar"
+      ? "Aprobaste el plan"
+      : el.decision === "seguir"
+        ? "Pediste seguir planificando"
+        : el.por === "terminal"
+          ? "El plan se respondió en la terminal"
+          : "El plan quedó sin responder";
+  return (
+    <div className={s.rastro}>
+      <div className={`${s.paso} ${s.nodoAmbar}`} data-paso={el.id}>
+        <div data-nav="" className={s.lin} tabIndex={-1}>
+          <ClipboardList className={s.ico} aria-hidden="true" />
+          <span className={s.verbo}>{el.motivo ? `${verbo}:` : verbo}</span>
+          {el.motivo && <span className={s.obj}>{el.motivo}</span>}
         </div>
       </div>
     </div>
