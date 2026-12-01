@@ -22,7 +22,7 @@ import { useSesionesIaStore } from "@/stores/sesionesIaStore";
 import { hayAvisoInstrucciones, useInstruccionesIaStore } from "@/stores/instruccionesIaStore";
 import { IconoGrafo } from "./IconoGrafo";
 import { enfocarOAbrirClaude } from "@/lib/claude/acciones";
-import { filaEspera } from "@/lib/claude/estado";
+import { filaEspera, queEspera } from "@/lib/claude/estado";
 import { IconoClaude } from "@/lib/claude/icono";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
 import styles from "./Rail.module.css";
@@ -86,11 +86,14 @@ export function Rail() {
   // ámbar en su botón, como el de las instrucciones viejas (`FUN-S-45`).
   // Sobre las filas (`filas`), que no cambian con cada evento de una sesión (`DEF-221`).
   const esperanClaude = usePanelClaude((s) => Object.values(s.filas).filter(filaEspera).length);
-  const primeraQueEspera = usePanelClaude((s) => Object.values(s.filas).find(filaEspera)?.titulo ?? "");
+  const primeraQueEspera = usePanelClaude((s) => {
+    const f = Object.values(s.filas).find(filaEspera);
+    return f ? `${f.titulo} ${queEspera(f)}` : "";
+  });
   const tituloClaude =
     "Claude (Ctrl+Shift+A)" +
     (esperanClaude === 1
-      ? ` · ${primeraQueEspera} espera tu permiso`
+      ? ` · ${primeraQueEspera}`
       : esperanClaude > 1
         ? ` · ${esperanClaude} sesiones esperan tu permiso`
         : "");

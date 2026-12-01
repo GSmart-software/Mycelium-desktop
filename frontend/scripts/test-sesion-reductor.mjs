@@ -1193,3 +1193,137 @@ test("rehacer la vista desde el registro con un agente en curso no lo pierde ni 
   assert.equal(enCurso.agentes.a1.estado, "trabajando");
   assert.equal(enCurso.agentes.a1.tarea, "Arreglar DEF");
 });
+
+// ── Las preguntas de Claude (DEF-229) ───────────────────────────────────────
+
+const P = await import(await fuente("../lib/ia/sesion/preguntas.ts"));
+const BIBLIO = {
+  pregunta: "¿Qué biblioteca usamos?",
+  encabezado: "Biblioteca",
+  opciones: [{ etiqueta: "date-fns", descripcion: "Funciones sueltas." }, { etiqueta: "Luxon", vista_previa: "DateTime.now()" }],
+  multiple: false,
+};
+const PARTES = { pregunta: "¿Qué partes activamos?", encabezado: "Partes", opciones: [{ etiqueta: "Panel" }, { etiqueta: "Menú" }, { etiqueta: "Atajo" }], multiple: true };
+const conPregunta = (preguntas, extra = {}) => [
+  hola(),
+  { tipo: "mensaje_usuario", sesion: "s1", ts: T0 + 1, turno: "t1", texto: "Elige tú" },
+  { tipo: "turno_inicio", sesion: "s1", ts: T0 + 2, turno: "t1" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 3, turno: "t1", paso: "tu1", herramienta: "AskUserQuestion", clase: "otro", ...(extra.agente ? { agente: extra.agente } : {}) },
+  { tipo: "pregunta", sesion: "s1", ts: T0 + 4, turno: "t1", pregunta: "preg-tu1", paso: "tu1", preguntas, ...extra },
+];
+
+test("una pregunta simple: la tarjeta en la hifa, la sesión espera tu respuesta; respondida, el resumen", () => {
+  let v = aplicar(conPregunta([BIBLIO]));
+  assert.equal(v.estado, "esperando_respuesta");
+  assert.equal(v.actividad.clase, "pregunta");
+  assert.equal(v.actividad.verbo, "Claude te hace una pregunta");
+  assert.equal(v.actividad.objeto, "Biblioteca");
+  assert.deepEqual(v.actividad.destino, { tipo: "pregunta", id: "preg-tu1" });
+  assert.deepEqual(v.preguntasPendientes, ["preg-tu1"]);
+  assert.deepEqual(v.permisosPendientes, [], "no es un permiso: Alt+P y Alt+N no la tocan");
+  const el = v.elementos.at(-1);
+  assert.equal(el.tipo, "pregunta");
+  assert.equal(el.estado, "pendiente");
+  assert.equal(E.estadoEnPalabras(v).texto, "Espera tu respuesta");
+  assert.ok(E.filaEspera(E.filaDeVista(v)), "el rail la cuenta como que espera al usuario");
+  assert.ok(F.estaOcupada(v.estado));
+  // Un aviso del motor de que espera en la terminal es el de este mismo diálogo.
+  v = R.reducir(v, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 5, detalle: "Claude te hace una pregunta." });
+  assert.equal(v.esperaTerminal, undefined);
+  assert.equal(v.estado, "esperando_respuesta");
+  // La respuesta: la tarjeta queda como resumen y la sesión sigue.
+  v = R.reducirTodos(v, [
+    { tipo: "pregunta_resuelta", sesion: "s1", ts: T0 + 6, pregunta: "preg-tu1", por: "usuario", respuestas: { "¿Qué biblioteca usamos?": "Luxon" } },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 7, turno: "t1", paso: "tu1", ok: true },
+  ]);
+  const hecha = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(hecha.estado, "respondida");
+  assert.equal(hecha.por, "usuario");
+  assert.deepEqual(v.preguntasPendientes, []);
+  assert.notEqual(v.estado, "esperando_respuesta");
+  assert.equal(P.resumenRespuestas(hecha.preguntas, hecha.respuestas), "Biblioteca: Luxon");
+});
+
+test("varias preguntas, una múltiple, con «Otro»: lo que se elige da la respuesta de Claude Code", () => {
+  const v = aplicar(conPregunta([BIBLIO, PARTES]));
+  assert.equal(v.actividad.verbo, "Claude te hace 2 preguntas");
+  let e1 = P.ELECCION_VACIA;
+  let e2 = P.ELECCION_VACIA;
+  assert.equal(P.respuestasDe([BIBLIO, PARTES], [e1, e2]), null, "sin responder, no se puede");
+  e1 = P.elegir(BIBLIO, e1, "date-fns");
+  e1 = P.elegir(BIBLIO, e1, "Luxon");
+  assert.deepEqual(e1.elegidas, ["Luxon"], "una sola: la nueva reemplaza");
+  e2 = P.elegir(PARTES, e2, "Atajo");
+  e2 = P.elegir(PARTES, e2, "Panel");
+  assert.deepEqual(P.respuestasDe([BIBLIO, PARTES], [e1, e2]), { "¿Qué biblioteca usamos?": "Luxon", "¿Qué partes activamos?": "Panel, Atajo" });
+  // «Otro»: escribir lo marca; vacío, no responde.
+  e1 = P.elegir(BIBLIO, e1, null);
+  assert.equal(P.respuestaDe(BIBLIO, e1), "", "«Otro» sin texto no es una respuesta");
+  e1 = P.escribirOtro(BIBLIO, P.ELECCION_VACIA, "Temporal");
+  assert.equal(P.respuestaDe(BIBLIO, e1), "Temporal");
+  e2 = P.escribirOtro(PARTES, e2, "Barra");
+  assert.equal(P.respuestaDe(PARTES, e2), "Panel, Atajo, Barra");
+  // Una de número fuera de rango no es una respuesta.
+  const N = { pregunta: "¿Cuántas?", opciones: [], multiple: false, forma: "numero", min: 1, max: 5 };
+  assert.equal(P.respuestaDe(N, P.escribirOtro(N, P.ELECCION_VACIA, "9")), "");
+  assert.equal(P.respuestaDe(N, P.escribirOtro(N, P.ELECCION_VACIA, "3")), "3");
+  assert.equal(P.resumenRespuestas([BIBLIO, PARTES], { "¿Qué biblioteca usamos?": "Luxon", "¿Qué partes activamos?": "Panel" }), "Biblioteca: Luxon · Partes: Panel");
+});
+
+test("contestada en la terminal cruda: la tarjeta se cierra sola (con lo que se respondió, o sin saberlo)", () => {
+  // Con las respuestas que trajo el adaptador.
+  let v = R.reducir(aplicar(conPregunta([BIBLIO])), {
+    tipo: "pregunta_resuelta", sesion: "s1", ts: T0 + 6, pregunta: "preg-tu1", por: "terminal", respuestas: { "¿Qué biblioteca usamos?": "date-fns" },
+  });
+  let el = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(el.estado, "respondida");
+  assert.equal(el.por, "terminal");
+  // Sin aviso: el paso de la herramienta terminó, así que ya no espera.
+  v = R.reducir(aplicar(conPregunta([BIBLIO])), { tipo: "paso_fin", sesion: "s1", ts: T0 + 6, turno: "t1", paso: "tu1", ok: true });
+  el = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(el.estado, "cerrada");
+  assert.equal(el.por, "terminal");
+  assert.deepEqual(v.preguntasPendientes, []);
+  // Un turno que se corta también la cierra.
+  v = R.reducir(aplicar(conPregunta([BIBLIO])), { tipo: "turno_fin", sesion: "s1", ts: T0 + 6, turno: "t1", motivo: "interrumpido" });
+  assert.equal(v.elementos.find((e) => e.tipo === "pregunta").estado, "cerrada");
+  assert.equal(v.estado, "quieta");
+});
+
+test("la pregunta de un subagente: la tarjeta en la sesión y el subagente espera tu respuesta", () => {
+  let v = aplicar([
+    ...conPregunta([BIBLIO], { agente: "ag1" }).slice(0, 3),
+    { tipo: "agente_inicio", sesion: "s1", ts: T0 + 3, agente: "ag1", tipo_agente: "Explore", tarea: "Buscar" },
+    { tipo: "pregunta", sesion: "s1", ts: T0 + 4, turno: "t1", pregunta: "preg-x", preguntas: [BIBLIO], agente: "ag1" },
+  ]);
+  assert.equal(v.agentes.ag1.estado, "esperando_respuesta");
+  assert.equal(v.estado, "esperando_respuesta");
+  const el = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(el.agente, "ag1", "va en la conversación de la sesión, donde se responde");
+  assert.ok(!(v.agentes.ag1.elementos ?? []).some((e) => e.tipo === "pregunta"));
+  v = R.reducir(v, { tipo: "pregunta_resuelta", sesion: "s1", ts: T0 + 5, pregunta: "preg-x", por: "usuario", respuestas: { "¿Qué biblioteca usamos?": "Luxon" } });
+  assert.equal(v.agentes.ag1.estado, "trabajando");
+});
+
+test("la sesión termina con una pregunta pendiente: se cierra", () => {
+  const v = R.reducir(aplicar(conPregunta([BIBLIO])), { tipo: "chau", sesion: "s1", ts: T0 + 9 });
+  assert.equal(v.elementos.find((e) => e.tipo === "pregunta").estado, "cerrada");
+  assert.deepEqual(v.preguntasPendientes, []);
+  assert.equal(v.estado, "terminada");
+});
+
+test("un plan para aprobar: espera tu respuesta; aprobado o «seguir planificando», queda el resumen", () => {
+  const base = [...conPregunta([]).slice(0, 3), { tipo: "pregunta", sesion: "s1", ts: T0 + 4, turno: "t1", pregunta: "preg-p", preguntas: [], clase: "plan", plan: "## Plan" }];
+  let v = aplicar(base);
+  assert.equal(v.estado, "esperando_respuesta");
+  assert.equal(v.actividad.verbo, "Claude pide aprobar el plan");
+  const el = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(el.clase, "plan");
+  assert.equal(el.plan, "## Plan");
+  v = R.reducir(v, { tipo: "pregunta_resuelta", sesion: "s1", ts: T0 + 5, pregunta: "preg-p", por: "usuario", plan: "seguir", motivo: "Falta probar" });
+  const hecho = v.elementos.find((e) => e.tipo === "pregunta");
+  assert.equal(hecho.estado, "respondida");
+  assert.equal(hecho.decision, "seguir");
+  assert.equal(hecho.motivo, "Falta probar");
+  assert.deepEqual(v.preguntasPendientes, []);
+});

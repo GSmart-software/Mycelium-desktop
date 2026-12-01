@@ -60,6 +60,7 @@ export function bloqueDe(bloques: readonly Bloque[], destino: DestinoHilo): numb
       (e) =>
         (e.tipo === "ia" && e.id === destino.globo) ||
         (e.tipo === "permiso" && (e.id === destino.compuerta || e.id === destino.paso)) ||
+        (e.tipo === "pregunta" && (e.id === destino.compuerta || e.id === destino.paso)) ||
         (e.tipo === "pasos" && destino.paso !== undefined && e.pasos.includes(destino.paso)),
     );
   });

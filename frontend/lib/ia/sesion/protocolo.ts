@@ -44,7 +44,8 @@ export type Capacidad =
   | "avisos" // reintentos, errores, límites
   | "mods" // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod`; se pide con `mods_suscribir`
   | "mods_pulsar" // pulsar los botones de esos mods desde la pestaña (`mods_pulsar`); sin ella, se dibujan deshabilitados
-  | "bash"; // el modo `!` de la consola desde el compositor (orden `bash`)
+  | "bash" // el modo `!` de la consola desde el compositor (orden `bash`)
+  | "preguntas"; // las preguntas de Claude (AskUserQuestion) se responden en la pestaña (`pregunta`, `responder_pregunta`)
 
 /** Identificadores. */
 export type IdSesion = string;
@@ -52,6 +53,7 @@ export type IdTurno = string;
 export type IdPaso = string; // una herramienta (tool_use id)
 export type IdAgente = string;
 export type IdPermiso = string;
+export type IdPregunta = string;
 
 /** Qué clase de herramienta es un paso: decide el nodo y el verbo (spec § 4.2). */
 export type ClasePaso =
@@ -131,6 +133,37 @@ export type PedidoPermiso = {
   siempre?: { etiqueta: string };
   entrada?: unknown;
 };
+
+/**
+ * Una pregunta que Claude le hace a la persona (AskUserQuestion, `DEF-229`):
+ * se elige una opción (o varias, con `multiple`), o se escribe otra respuesta
+ * («Otro», siempre). `forma`: una pregunta de solo texto o de un número (las
+ * traen algunas versiones del servicio); sin ella, se elige.
+ */
+export type PreguntaClaude = {
+  /** La pregunta entera: es también la clave de su respuesta. */
+  pregunta: string;
+  /** Un rótulo corto («Biblioteca»). */
+  encabezado?: string;
+  /** Una línea de ayuda bajo la pregunta. */
+  ayuda?: string;
+  opciones: { etiqueta: string; descripcion?: string; vista_previa?: string }[];
+  multiple: boolean;
+  forma?: "texto" | "numero";
+  min?: number;
+  max?: number;
+  incremento?: number;
+  unidad?: string;
+};
+
+/** Las respuestas: pregunta → respuesta (varias elegidas, unidas por «, »). */
+export type RespuestasPregunta = Record<string, string>;
+
+/** Lo que se decide de un plan (ExitPlanMode): aprobarlo, o que Claude siga planificando. */
+export type DecisionPlan = "aprobar" | "seguir";
+
+/** Lo que manda la pestaña al responder una tarjeta: las respuestas de las preguntas, o la decisión del plan. */
+export type RespuestaATarjeta = { respuestas: RespuestasPregunta } | { plan: DecisionPlan; motivo?: string };
 
 // ── Adaptador → Mycelium ─────────────────────────────────────────────────────
 
@@ -223,6 +256,39 @@ export type EventoSesion =
   | (Base & { tipo: "plan"; turno: IdTurno; items: ItemPlan[] })
   | (Base & { tipo: "permiso_pedido"; turno: IdTurno; permiso: IdPermiso; paso?: IdPaso; pedido: PedidoPermiso; agente?: IdAgente })
   | (Base & { tipo: "permiso_resuelto"; permiso: IdPermiso; decision: "permitir" | "negar"; por: "usuario" | "regla" | "terminal" })
+  /**
+   * Claude le pregunta algo a la persona (capacidad `preguntas`): se responde en
+   * la pestaña con `responder_pregunta`. Mientras espera, la sesión espera a la
+   * persona, como con un permiso. `paso` es la llamada a la herramienta.
+   *
+   * Con `clase: "plan"` es un plan para aprobar (ExitPlanMode): `preguntas`
+   * va vacía y `plan` trae el plan en Markdown (si se pudo leer). Se responde
+   * con `plan: "aprobar"` o `"seguir"` (seguir planificando).
+   */
+  | (Base & {
+      tipo: "pregunta";
+      turno: IdTurno;
+      pregunta: IdPregunta;
+      paso?: IdPaso;
+      preguntas: PreguntaClaude[];
+      clase?: "plan";
+      plan?: string;
+      agente?: IdAgente;
+    })
+  /**
+   * La pregunta dejó de esperar. `usuario`: la respondió en la pestaña (o cortó
+   * el turno, sin `respuestas`); `terminal`: la contestó en la terminal cruda,
+   * o se pasó a la terminal (sin canal, sin respuesta a tiempo).
+   */
+  | (Base & {
+      tipo: "pregunta_resuelta";
+      pregunta: IdPregunta;
+      por: "usuario" | "terminal";
+      respuestas?: RespuestasPregunta;
+      /** Un plan: si se aprobó o se pidió seguir planificando, y lo que se le dijo a Claude. */
+      plan?: DecisionPlan;
+      motivo?: string;
+    })
   /** Claude espera algo que no pasa por los hooks: se responde en la terminal cruda. */
   | (Base & { tipo: "espera_terminal"; detalle?: string })
   | (Base & {
@@ -326,6 +392,13 @@ export type OrdenSesion =
   | { orden: "enviar_ahora"; id: string; texto: string; adjuntos?: string[] }
   | { orden: "avisar"; id: string; aviso: string; texto: string }
   | { orden: "responder_permiso"; id: string; permiso: IdPermiso; decision: "permitir" | "negar"; siempre?: boolean; motivo?: string }
+  /**
+   * Responder una pregunta de Claude: una respuesta por pregunta, con la
+   * pregunta entera como clave. La respuesta dice si se aceptó (`ok: false` con
+   * el motivo: falta una respuesta, ya no estaba pendiente). Un plan se
+   * responde con `plan` (y, al pedir seguir planificando, un `motivo` opcional).
+   */
+  | { orden: "responder_pregunta"; id: string; pregunta: IdPregunta; respuestas?: RespuestasPregunta; plan?: DecisionPlan; motivo?: string }
   /**
    * Correr un comando `/`. Con `silencioso` no se muestra en la conversación
    * (volver a abrir el panel de un mod). Un `enviar` cuyo texto empieza con un

@@ -16,7 +16,7 @@ import { Objeto, type AbrirNota } from "./util";
 import s from "./Conversacion.module.css";
 
 const TRABAJA = new Set(["pensando", "escribiendo", "paso", "agentes"]);
-const AVISO = new Set(["permiso", "terminal", "reintento"]);
+const AVISO = new Set(["permiso", "pregunta", "terminal", "reintento"]);
 const ERROR = new Set(["error", "limite"]);
 const QUIETA = new Set(["quieta", "interrumpido", "terminada", "terminado", "conectando"]);
 
@@ -51,6 +51,7 @@ export const LineaActividad = memo(function LineaActividad({
 
   let objeto: React.ReactNode = null;
   if (clase === "permiso" && a.objeto) objeto = <> para <code>{a.objeto}</code></>;
+  else if (clase === "pregunta" && a.objeto) objeto = <>: {a.objeto}</>;
   else if (clase === "paso" && a.objeto) objeto = <> <Objeto objeto={a.objeto} abrir={abrir} codigo={a.clasePaso === "ejecutar"} /></>;
   else if (a.objeto) objeto = <> {a.objeto}</>;
 
@@ -92,6 +93,11 @@ export const LineaActividad = memo(function LineaActividad({
       {clase === "permiso" && (
         <button className={s.actIr} onClick={() => onIr(a.destino)}>
           Ir al permiso
+        </button>
+      )}
+      {clase === "pregunta" && (
+        <button className={s.actIr} onClick={() => onIr(a.destino)}>
+          Responder
         </button>
       )}
       {clase === "terminal" && onResponderTerminal && (

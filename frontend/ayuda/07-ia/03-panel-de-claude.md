@@ -25,12 +25,12 @@ dice, qué lee, qué cambia y cuánto consume. Cada nota que toca es un enlace.
   mensaje sale en cuanto está lista.
 
 Cada pestaña muestra **una** sesión, con el nombre «Claude · <título>» y un punto de estado
-delante: con anillo si trabaja, ámbar si espera tu permiso, rojo si falló. Se mueve, se
+delante: con anillo si trabaja, ámbar si espera tu permiso o tu respuesta, rojo si falló. Se mueve, se
 divide y se cierra como cualquier pestaña. **Cerrarla no termina la sesión**, igual que una
 consola. Al reiniciar Mycelium la pestaña vuelve, pero el proceso no: la verás **Terminada**,
 con **Retomar**.
 
-Si alguna sesión espera tu permiso, el botón del rail lleva un punto ámbar, y la barra de
+Si alguna sesión espera tu permiso o tu respuesta, el botón del rail lleva un punto ámbar, y la barra de
 estado de abajo resume todas: «Claude · 2 trabajan · Spec del calendario espera tu permiso».
 
 ## Sesiones
@@ -71,6 +71,25 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
     Lo demás —lo de fuera del vault, las herramientas MCP— se pregunta cada vez.
   - **Alt+P** permite y **Alt+N** niega la compuerta que tiene el foco o que está a la vista. Si
     no se ve ninguna, la primera tecla te lleva a ella sin responder.
+- **Preguntas de Claude**: cuando Claude te pregunta algo con opciones, la pregunta aparece en la
+  conversación, en una tarjeta ámbar como la de un permiso, y la sesión **espera tu respuesta**
+  (en el estado, en el rail y en la barra de estado). Cada pregunta lleva su rótulo y sus
+  opciones con su explicación: se elige **una** (botones de radio) o **varias** (casillas), según
+  la pregunta. Siempre está **Otro**, con un campo para escribir tu propia respuesta; escribir en
+  él lo marca. Si una opción trae una vista previa (un fragmento de código, un boceto), se ve
+  debajo al elegirla. Si Claude te hace varias preguntas a la vez, van todas en la misma tarjeta,
+  y **Responder** se habilita cuando todas tienen respuesta.
+  - Con el teclado: **Enter** sobre la tarjeta entra a la primera opción; **↑** y **↓** pasan
+    de una opción a otra (y de una pregunta a la siguiente), **Espacio** marca y **Enter**
+    responde.
+  - Una vez respondida, queda en la conversación como «Respondiste: …». Si la contestas en la
+    terminal cruda, la tarjeta se cierra sola.
+  - Si la pregunta la hace un subagente, la tarjeta va igual en la conversación de la sesión,
+    con el nombre del subagente, y el bloque **Subagentes** dice que te hace una pregunta.
+- **Aprobar un plan**: cuando Claude trabaja en modo plan y termina de planificar, la misma
+  tarjeta muestra el plan con **Aprobar el plan** y **Seguir planificando**. Si sigues
+  planificando, puedes escribir qué cambiar: Claude lo lee y sigue en modo plan. Al aprobarlo,
+  la sesión vuelve al modo en que estaba antes de planificar.
 - **Subagentes**: mientras Claude tiene agentes trabajando, al **final** de la conversación hay
   un bloque **Subagentes** con uno por fila: su tipo, su tarea y qué hace ahora. Lo nuevo de la
   sesión aparece arriba y el bloque se queda abajo. Cuando un agente termina, sale del bloque y
@@ -244,7 +263,8 @@ ventana propia, **Volver a Mycelium** —o cerrarla— la devuelve.
 
 **⋯ → Ver la terminal cruda** abre, como una consola más, el proceso de Claude Code que corre
 detrás de la pestaña. Es la salida de emergencia: si Claude espera algo que la pestaña no sabe
-mostrar (aceptar la carpeta, una pregunta con opciones), lo respondes ahí. Lo que escribas
+mostrar (aceptar la carpeta, por ejemplo), lo respondes ahí. Las preguntas con opciones y los
+planes se responden en la conversación, pero también puedes contestarlos aquí. Lo que escribas
 llega a la sesión. Si la sesión no arranca («El complemento no respondió»), también se ofrece.
 
 ## Atajos

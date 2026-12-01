@@ -11,7 +11,7 @@
  * sesión sabe de él en vivo.
  */
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Columns2, Eye, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Columns2, Eye, MessageCircleQuestion, ShieldAlert } from "lucide-react";
 import type { EventoSesion } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
@@ -81,10 +81,12 @@ export function VistaAgente({
       </div>
     );
   }
-  const trabaja = a.estado === "trabajando" || a.estado === "esperando_permiso";
+  const trabaja = a.estado === "trabajando" || a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
   const estado = trabaja ? "Trabajando" : a.estado === "error" ? "Falló" : `Terminó ${a.fin ? horaLarga(a.fin) : ""}`.trim();
   const pendiente = vista.permisosPendientes[0];
   const pedido = pendiente ? vista.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente) : undefined;
+  // La pregunta de este subagente se responde en la conversación de la sesión (`DEF-229`).
+  const preguntaSuya = (vista.preguntasPendientes ?? []).some((id) => vista.elementos.some((e) => e.tipo === "pregunta" && e.id === id && e.agente === agente));
   const actividad = a.actividad ?? { verbo: trabaja ? "Trabajando" : "Terminó", desde: a.inicio, tono: "quieta" as const };
 
   return (
@@ -115,6 +117,15 @@ export function VistaAgente({
           <span>
             La sesión espera tu permiso para <code>{pedido.pedido.resumen}</code>
           </span>
+          <button className={`${s.btn} ${s.chico}`} onClick={onVolver}>
+            Ir a la sesión
+          </button>
+        </div>
+      )}
+      {!pedido && preguntaSuya && (
+        <div className={s.franja} role="alert">
+          <MessageCircleQuestion className={s.ico} aria-hidden="true" />
+          <span>{a.tipoAgente} te hace una pregunta: se responde en la sesión.</span>
           <button className={`${s.btn} ${s.chico}`} onClick={onVolver}>
             Ir a la sesión
           </button>

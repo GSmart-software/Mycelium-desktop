@@ -19,6 +19,7 @@ const CLAVES = [
   "abrir",
   "onAbrirAgente",
   "onResponderPermiso",
+  "onResponderPregunta",
   "onTerminalCruda",
   "onReintentar",
   "onNuevaSesion",

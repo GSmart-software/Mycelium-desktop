@@ -50,11 +50,13 @@ import {
   crearRelativizador,
   objetoPaso,
   planDeTodoWrite,
+  preguntasDeEntrada,
   primeraLinea,
   recortarEntrada,
   recortarEntradaPermiso,
   resumenPedido,
   resumenResultado,
+  revisarRespuestas,
   salidaComando,
   salidaRecortada,
 } from "./pasos.js";
@@ -67,6 +69,11 @@ const VERSION_RESERVA = "1.0.0";
 const ESPERA_PERMISO_MS = 15 * 60 * 1000;
 /** Cada pedido de órdenes del hook de un permiso: corto, porque la respuesta puede llegar por el bucle de fondo. */
 const ESPERA_ORDENES_PERMISO_MS = 1000;
+/**
+ * Si una pregunta (AskUserQuestion) no llega al hook del permiso en este tiempo,
+ * no va a llegar: se avisa que espera en la terminal (`DEF-229`).
+ */
+const ESPERA_PREGUNTA_MS = 2_000;
 /** Cuánto espera `enviar_ahora` a que la sesión quede quieta tras cortar el turno. */
 const ESPERA_QUIETA_MS = 10_000;
 /**
@@ -114,6 +121,7 @@ const CAPACIDADES = [
   "avisos",
   "mods",
   "bash",
+  "preguntas",
 ];
 
 const VENTANAS = { five_hour: "cinco_horas", seven_day: "semana" };
@@ -140,6 +148,12 @@ const st = {
   pasos: new Map(),
   /** Permisos esperando respuesta: id → { resolver }. */
   permisos: new Map(),
+  /**
+   * Preguntas de Claude (AskUserQuestion) esperando respuesta en la pestaña
+   * (`DEF-229`): id → { resolver, paso, preguntas }. Mientras haya una, la
+   * terminal oculta tiene un diálogo abierto (como con un permiso).
+   */
+  preguntas: new Map(),
   /**
    * Lo que el usuario permitió «siempre en esta sesión»: alcances de
    * `permisos.js` (ediciones en el vault, un host, una carpeta, un comando tal cual).
@@ -219,6 +233,7 @@ export const register = (on) => {
         cerrarTextoPendiente();
         // Lo que esperaba (permisos, enviar_ahora) se suelta: la sesión termina.
         for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "terminal", motivo: "La sesión terminó." });
+        for (const [, p] of st.preguntas) p.resolver({ por: "terminal", cancelada: true });
         emitir({ tipo: "chau", motivo: e.reason });
         const resto = next.budget?.remainingMs ?? 1000;
         await st.canal.vaciar(Math.max(100, Math.min(1500, resto - 200)));
@@ -445,6 +460,12 @@ export const register = (on) => {
 
     const r = await next(e);
 
+    // Una pregunta que se contestó en la terminal cruda: su tarjeta se cierra sola.
+    try {
+      for (const [, p] of st.preguntas) if (p.paso === id) p.resolver({ por: "terminal", respuestas: respuestasDe(r) });
+    } catch {
+      // Observar.
+    }
     try {
       if (paso) await terminarPaso($, paso, r);
     } catch {
@@ -467,8 +488,8 @@ export const register = (on) => {
   on("classic.PermissionRequest", async ($, e, next) => {
     if (!st.activo) return next(e);
     const herramienta = String(e.tool_name);
-    // Una pregunta o un plan: los responde la persona en la terminal (espera_terminal).
-    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
+    // Una pregunta, o un plan para aprobar: se responden en la conversación (`DEF-229`).
+    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return preguntar($, e, next, herramienta);
     const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
     const { paso, exacto } = buscarPasoPendiente(herramienta, args, e.agent_id);
     const ctx = { vault: st.vault, capturas: st.capturas, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
@@ -553,7 +574,8 @@ export const register = (on) => {
     return { decision: { behavior: "deny", message: mensaje } };
   }).catch(() => ({
     // Si el adaptador falla esperando, la terminal oculta quedaría pidiendo una
-    // tecla: un pedido sin respuesta se niega.
+    // tecla: un pedido sin respuesta se niega. Una pregunta que falla así se
+    // niega igual: Claude lo lee y puede volver a preguntar.
     decision: { behavior: "deny", message: "El panel de Mycelium falló al pedir el permiso." },
   }));
 
@@ -590,7 +612,7 @@ export const register = (on) => {
       // aviso de permiso del diálogo que el panel ya está pidiendo no es una espera
       // en la terminal (el TUI lo muestra igual, en paralelo al hook).
       const tipo = e.notification_type;
-      const permisoDelPanel = tipo === "permission_prompt" && st.permisos.size > 0;
+      const permisoDelPanel = (tipo === "permission_prompt" && st.permisos.size > 0) || st.preguntas.size > 0;
       if (st.activo && tipo !== "idle_prompt" && !permisoDelPanel) {
         emitir({ tipo: "espera_terminal", detalle: e.message });
       }
@@ -879,9 +901,12 @@ async function prepararPaso($, e, herramienta) {
     emitir({ tipo: "plan", turno, items: planDeTodoWrite(args.todos) });
   }
   if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) {
-    emitir({
-      tipo: "espera_terminal",
-      detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta.",
+    // La pregunta (o el plan) se muestra cuando llega al hook del permiso
+    // (`preguntar`). Si no llega (Mycelium sin canal, una versión que la
+    // pregunta por otro lado), se sigue avisando que espera en la terminal.
+    $.clock.after(ESPERA_PREGUNTA_MS, () => {
+      if (paso.preguntada || !st.pasos.has(id)) return;
+      emitir({ tipo: "espera_terminal", detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta." });
     });
   }
   return paso;
@@ -932,6 +957,135 @@ function actualizarTareas(paso, r) {
     }
   }
   emitir({ tipo: "plan", turno: paso.turno, items: planDeTodoWrite([...st.tareas.values()]) });
+}
+
+/**
+ * Una pregunta de Claude (AskUserQuestion) o un plan para aprobar
+ * (ExitPlanMode), en el hook del permiso (`DEF-229`): es el momento en que el
+ * motor abre su diálogo, y el único en que un hook puede contestarlo. El motor
+ * acepta, solo para esas dos herramientas, que un `classic.PermissionRequest`
+ * las permita con `updatedInput`: así dan por respondido lo que exigen a la
+ * persona. La respuesta de una pregunta va en `answers` (pregunta → respuesta,
+ * varias unidas por «, »), que es lo que el diálogo de la terminal escribe
+ * ahí; un plan aprobado va con la entrada tal cual (la herramienta vuelve al
+ * modo de antes de planificar) y uno que no, se niega con lo que dijo la
+ * persona, y Claude sigue planificando.
+ *
+ * Sin canal (Mycelium caído), o con una entrada que no se sabe mostrar, se
+ * responde en la terminal, como antes. Si la persona la contesta en la
+ * terminal cruda, el turno sigue y la tarjeta se cierra sola (`tool.call`).
+ */
+async function preguntar($, e, next, herramienta) {
+  let pregunta;
+  let pendiente;
+  try {
+    const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
+    const esPlan = herramienta === "ExitPlanMode";
+    const plan = esPlan ? await planDe($, args) : undefined;
+    const preguntas = esPlan ? [] : preguntasDeEntrada(args);
+    const { paso } = buscarPasoPendiente(herramienta, args, e.agent_id);
+    if (!preguntas || st.canal.caido()) {
+      if (paso) paso.preguntada = false;
+      return next(e);
+    }
+    if (paso) paso.preguntada = true;
+    pregunta = `preg-${paso?.id ?? `${Date.now()}`}`;
+    let respuesta = null;
+    pendiente = {
+      paso: paso?.id,
+      preguntas,
+      esPlan,
+      resolver: (valor) => {
+        if (respuesta === null) respuesta = valor;
+      },
+    };
+    st.preguntas.set(pregunta, pendiente);
+    emitir({
+      tipo: "pregunta",
+      turno: paso?.turno ?? turnoActual(),
+      pregunta,
+      ...(paso ? { paso: paso.id } : {}),
+      preguntas,
+      ...(esPlan ? { clase: "plan", ...(plan ? { plan } : {}) } : {}),
+      ...(e.agent_id ? { agente: e.agent_id } : {}),
+    });
+
+    // Espera como un permiso: con sus propios GET /ordenes cortos.
+    const desde = Date.now();
+    while (respuesta === null) {
+      if (next.signal?.aborted) respuesta = { por: "terminal", cancelada: true };
+      else if (Date.now() - desde > ESPERA_PERMISO_MS) respuesta = { por: "terminal", vencida: true };
+      else if (st.canal.caido()) respuesta = { por: "terminal", sinCanal: true };
+      else await esperarOrdenes($, st.canal, ESPERA_ORDENES_PERMISO_MS);
+    }
+    st.preguntas.delete(pregunta);
+
+    if (respuesta.plan && respuesta.por === "usuario") {
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "usuario", plan: respuesta.plan, ...(respuesta.motivo ? { motivo: respuesta.motivo } : {}) });
+      if (respuesta.plan === "aprobar") return { decision: { behavior: "allow", updatedInput: { ...args } } };
+      return {
+        decision: {
+          behavior: "deny",
+          message: respuesta.motivo
+            ? `El usuario no aprobó el plan y quiere seguir planificando: ${respuesta.motivo}`
+            : "El usuario no aprobó el plan: quiere seguir planificando. Sigue en modo plan.",
+        },
+      };
+    }
+    if (respuesta.respuestas && respuesta.por === "usuario") {
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "usuario", respuestas: respuesta.respuestas });
+      return { decision: { behavior: "allow", updatedInput: { ...args, answers: respuesta.respuestas } } };
+    }
+    if (respuesta.sinCanal || respuesta.vencida) {
+      // Que la responda en la terminal, como antes (el diálogo sigue abierto ahí).
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "terminal" });
+      if (respuesta.sinCanal) return next(e);
+      return {
+        decision: { behavior: "deny", message: "Nadie respondió la pregunta en el panel de Mycelium a tiempo. Vuelve a preguntar si todavía hace falta." },
+      };
+    }
+    // Contestada en la terminal cruda (el motor ya siguió) o cortada.
+    emitir({ tipo: "pregunta_resuelta", pregunta, por: respuesta.por, ...(respuesta.respuestas ? { respuestas: respuesta.respuestas } : {}) });
+    if (respuesta.cancelada && respuesta.por === "usuario") {
+      // `cortarTurno` corta el turno enseguida: esto solo cierra el diálogo.
+      return { decision: { behavior: "deny", message: "El usuario interrumpió el turno sin responder la pregunta." } };
+    }
+    return next(e);
+  } catch {
+    if (pregunta) {
+      st.preguntas.delete(pregunta);
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "terminal" });
+    }
+    // Que la responda en la terminal: nunca se inventa una respuesta.
+    return next(e);
+  }
+}
+
+/**
+ * El plan que se aprueba: el que trae la llamada (`plan`) o, si no, el del
+ * archivo del plan (`planFilePath`). `undefined` si no se puede leer: la
+ * tarjeta dice que se ve en la terminal.
+ */
+async function planDe($, args) {
+  if (typeof args.plan === "string" && args.plan.trim()) return recortarPlan(args.plan);
+  if (typeof args.planFilePath === "string" && args.planFilePath) {
+    const texto = await leerArchivo($, args.planFilePath);
+    if (typeof texto === "string" && texto.trim()) return recortarPlan(texto);
+  }
+  return undefined;
+}
+
+const TOPE_PLAN = 64 * 1024;
+const recortarPlan = (t) =>
+  t.length > TOPE_PLAN ? `${t.slice(0, TOPE_PLAN)}\n\n… [${t.length - TOPE_PLAN} caracteres más: el plan entero está en la terminal]` : t;
+
+/** Las respuestas de un AskUserQuestion ya resuelto (lo que devolvió `tool.call`), si las trae. */
+function respuestasDe(r) {
+  const a = r?.result && typeof r.result === "object" ? r.result.answers : undefined;
+  if (!a || typeof a !== "object") return undefined;
+  const salida = {};
+  for (const [k, v] of Object.entries(a)) if (typeof v === "string") salida[k] = v;
+  return Object.keys(salida).length ? salida : undefined;
 }
 
 /**
@@ -1346,6 +1500,7 @@ async function renombrar($, orden) {
 /** Corta el turno en curso; los permisos que esperaban se niegan (cortar es no permitir). */
 async function cortarTurno($) {
   for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "usuario", motivo: "Interrumpió el turno." });
+  for (const [, p] of st.preguntas) p.resolver({ por: "usuario", cancelada: true });
   if (st.turno !== null) await $.turn.abort({ turnId: st.turno });
 }
 
@@ -1374,6 +1529,20 @@ async function manejarOrden($, orden) {
       const p = st.permisos.get(orden.permiso);
       if (!p) return { ok: false, error: "Ese permiso ya no está pendiente." };
       p.resolver({ decision: orden.decision === "permitir" ? "permitir" : "negar", por: "usuario", siempre: orden.siempre, motivo: orden.motivo });
+      return { ok: true };
+    }
+    case "responder_pregunta": {
+      const p = st.preguntas.get(orden.pregunta);
+      if (!p) return { ok: false, error: "Esa pregunta ya no está pendiente." };
+      if (p.esPlan) {
+        if (orden.plan !== "aprobar" && orden.plan !== "seguir") return { ok: false, error: "Falta si apruebas el plan." };
+        const motivo = typeof orden.motivo === "string" && orden.motivo.trim() ? orden.motivo.trim() : undefined;
+        p.resolver({ por: "usuario", plan: orden.plan, ...(motivo ? { motivo } : {}) });
+        return { ok: true };
+      }
+      const revisadas = revisarRespuestas(p.preguntas, orden.respuestas);
+      if (revisadas.error) return { ok: false, error: revisadas.error };
+      p.resolver({ por: "usuario", respuestas: revisadas.respuestas });
       return { ok: true };
     }
     case "modelo": {
@@ -1442,7 +1611,7 @@ function observarBash(mensaje) {
  * Con un permiso pendiente no se teclea (una tecla podría contestarlo): se corta.
  */
 async function teclearBash($, b, paso) {
-  if (st.permisos.size > 0) throw new Error(PERMISO_EN_MEDIO);
+  if (st.permisos.size > 0 || st.preguntas.size > 0) throw new Error(PERMISO_EN_MEDIO);
   emitir({ tipo: "bash_teclas", bash: b.id, paso });
   await st.canal.vaciar(1500);
   await $.clock.sleep(ESPERA_TECLA_BASH_MS);
@@ -1467,6 +1636,7 @@ function bashNoPuede(comando) {
   if (st.turno !== null) return "Claude está trabajando: el modo ! se usa con la sesión quieta.";
   if (st.comandoCorriendo) return `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.`;
   if (st.permisos.size > 0) return "Hay un permiso pendiente: respóndelo antes de correr un comando con !.";
+  if (st.preguntas.size > 0) return "Claude te hizo una pregunta: respóndela antes de correr un comando con !.";
   if (st.bash || st.bashCorriendo) return "Ya hay un comando con ! corriendo: espera a que termine.";
   if (mods.pulsar) return "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento.";
   const ajeno = modsFocoAjeno(mods);

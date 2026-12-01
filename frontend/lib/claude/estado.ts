@@ -39,6 +39,8 @@ export function estadoEnPalabras(v: Pick<VistaSesion, "estado" | "consumo">): { 
       return { texto: "Trabajando", tono: "trabaja" };
     case "esperando_permiso":
       return { texto: "Esperando tu permiso", tono: "aviso" };
+    case "esperando_respuesta":
+      return { texto: "Espera tu respuesta", tono: "aviso" };
     case "esperando_terminal":
       return { texto: "Espera en la terminal", tono: "aviso" };
     case "reintentando":
@@ -178,9 +180,13 @@ export function filasDe(
   return cambio ? filas : (previas as Record<IdSesion, FilaSesion>);
 }
 
+/** Qué espera del usuario una sesión que espera: «espera tu respuesta» (una pregunta de Claude) o «espera tu permiso». */
+export const queEspera = (f: Pick<FilaSesion, "estado">, varias = false) =>
+  f.estado === "esperando_respuesta" ? (varias ? "esperan tu respuesta" : "espera tu respuesta") : varias ? "esperan tu permiso" : "espera tu permiso";
+
 /** ¿Espera algo del usuario? (El punto ámbar del rail.) */
 export const filaEspera = (f: Pick<FilaSesion, "estado" | "permisos">) =>
-  f.estado === "esperando_permiso" || f.estado === "esperando_terminal" || f.permisos > 0;
+  f.estado === "esperando_permiso" || f.estado === "esperando_respuesta" || f.estado === "esperando_terminal" || f.permisos > 0;
 
 /**
  * La línea de estado de una sesión (spec § 3.3): si trabaja, su línea de
@@ -209,8 +215,8 @@ export function resumenDeSesiones(filas: readonly FilaSesion[]): { texto: string
   const partes: string[] = [];
   const nTrabajan = vivas.filter(trabaja).length;
   if (nTrabajan > 0) partes.push(nTrabajan === 1 ? "1 trabaja" : `${nTrabajan} trabajan`);
-  if (esperan.length === 1) partes.push(`${esperan[0].titulo} espera tu permiso`);
-  else if (esperan.length > 1) partes.push(`${esperan.length} esperan tu permiso`);
+  if (esperan.length === 1) partes.push(`${esperan[0].titulo} ${queEspera(esperan[0])}`);
+  else if (esperan.length > 1) partes.push(`${esperan.length} ${queEspera(esperan.every((f) => f.estado === "esperando_respuesta") ? esperan[0] : { estado: "esperando_permiso" }, true)}`);
   if (partes.length === 0) partes.push(vivas.length === 1 ? "1 sesión lista" : `${vivas.length} sesiones listas`);
   const tono: Tono = esperan.length > 0 ? "aviso" : vivas.some((v) => v.estado === "error") ? "error" : nTrabajan > 0 ? "trabaja" : "quieta";
   return { texto: `Claude · ${partes.join(" · ")}`, tono };
