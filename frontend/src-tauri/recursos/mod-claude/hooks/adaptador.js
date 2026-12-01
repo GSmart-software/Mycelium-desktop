@@ -152,7 +152,11 @@ const st = {
   capturas: "",
   /** Pasos que negó el usuario, para marcar `negado` en su `paso_fin`. */
   negados: new Set(),
-  /** Subagentes conocidos: agentId → { padre, turno, inicio, pasos }. */
+  /**
+   * Subagentes conocidos: agentId → { turno, inicio, pasos, transcripcion, tipo,
+   * tarea, terminado }. `inicio` es el del tramo en curso: un agente retomado
+   * (`SendMessage`, `DEF-228`) vuelve a empezar uno.
+   */
   agentes: new Map(),
   /** Promesas de alta de un subagente, para no anunciarlo dos veces. */
   altasAgente: new Map(),
@@ -406,7 +410,9 @@ export const register = (on) => {
           }
         } else {
           const ag = st.agentes.get(e.agentId);
-          if (ag) {
+          if (ag && !ag.terminado) {
+            // Terminado: si Claude lo retoma, `asegurarAgente` lo vuelve a anunciar.
+            ag.terminado = true;
             emitir({
               tipo: "agente_fin",
               agente: e.agentId,
@@ -984,9 +990,18 @@ async function leerArchivo($, ruta) {
   }
 }
 
-/** Anuncia un subagente la primera vez que aparece (su turno, un paso o un pedido). */
+/**
+ * Anuncia un subagente la primera vez que aparece (su turno, un paso o un
+ * pedido), y otra vez si ya había terminado y vuelve a trabajar: Claude lo
+ * retomó con `SendMessage` y sigue con el mismo `agentId` (`DEF-228`). Uno que
+ * sigue vivo no se anuncia dos veces.
+ */
 function asegurarAgente($, agentId, textoInicio) {
-  if (st.agentes.has(agentId)) return Promise.resolve();
+  const conocido = st.agentes.get(agentId);
+  if (conocido) {
+    if (conocido.terminado) retomarAgente(agentId, conocido, textoInicio);
+    return Promise.resolve();
+  }
   let alta = st.altasAgente.get(agentId);
   if (alta) return alta;
   alta = (async () => {
@@ -1009,20 +1024,37 @@ function asegurarAgente($, agentId, textoInicio) {
     } catch {
       transcripcion = undefined;
     }
-    st.agentes.set(agentId, { turno, inicio: info?.startTime ?? Date.now(), pasos: 0, transcripcion });
+    const tipo = info?.type ?? encargo?.tipo ?? "general-purpose";
+    const tarea = info?.description ?? encargo?.descripcion ?? "";
+    st.agentes.set(agentId, { turno, inicio: info?.startTime ?? Date.now(), pasos: 0, transcripcion, tipo, tarea, terminado: false });
     const texto = encargo?.encargo ?? textoInicio;
     emitir({
       tipo: "agente_inicio",
       agente: agentId,
       ...(encargo?.paso ? { padre_paso: encargo.paso } : {}),
-      tipo_agente: info?.type ?? encargo?.tipo ?? "general-purpose",
-      tarea: info?.description ?? encargo?.descripcion ?? "",
+      tipo_agente: tipo,
+      tarea,
       ...(texto ? { encargo: texto.length > TOPE_ENCARGO ? `${texto.slice(0, TOPE_ENCARGO)}…` : texto } : {}),
       ...(transcripcion ? { transcripcion } : {}),
     });
   })();
   st.altasAgente.set(agentId, alta);
   return alta;
+}
+
+/** Un agente terminado que vuelve a trabajar: tramo nuevo, desde ahora, en el turno de ahora. */
+function retomarAgente(agentId, ag, textoInicio) {
+  ag.terminado = false;
+  ag.inicio = Date.now();
+  ag.turno = turnoActual();
+  emitir({
+    tipo: "agente_inicio",
+    agente: agentId,
+    tipo_agente: ag.tipo ?? "general-purpose",
+    tarea: ag.tarea ?? "",
+    ...(textoInicio ? { encargo: textoInicio.length > TOPE_ENCARGO ? `${textoInicio.slice(0, TOPE_ENCARGO)}…` : textoInicio } : {}),
+    ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
+  });
 }
 
 function observarAviso(mensaje) {

@@ -319,7 +319,9 @@ export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReducto
  */
 function esVacio(v: VistaSesion, evento: EventoReductor): boolean {
   if (evento.tipo !== "pensando" || !evento.agente) return false;
-  return v.agentes[evento.agente]?.actividad?.clase === "pensando";
+  const a = v.agentes[evento.agente];
+  // Uno que terminó y vuelve a pensar no es vacío: lo retomaron (`DEF-228`).
+  return !!a && trabaja(a) && a.actividad?.clase === "pensando";
 }
 
 function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
@@ -443,7 +445,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
 
     case "turno_inicio":
       if (agente) {
-        tocarAgente(b, c, agente, evento.ts);
+        retomar(b, tocarAgente(b, c, agente, evento.ts), evento.ts);
         break;
       }
       b.turnoActual = evento.turno;
@@ -458,6 +460,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     case "pensando": {
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
         a.actividad = { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos };
         break;
       }
@@ -483,7 +486,10 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     case "texto": {
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        // Solo un texto con algo retoma: el cierre vacío de un globo no es trabajo nuevo.
+        if (evento.delta) retomar(b, a, evento.ts);
         a.elementos = escribirTextoEn(a.elementos ?? [], evento.turno, evento.bloque, evento.delta, evento.fin, evento.ts, agente, `${agente}:`);
+        if (!trabaja(a)) break;
         a.actividad = evento.fin
           ? { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos }
           : a.actividad?.clase === "escribiendo"
@@ -513,6 +519,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       };
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
         ponerPaso(b, c, paso);
         a.pasos += 1;
         a.elementos = agregarPasoEn((a.elementos ?? []).slice(), evento.turno, paso.id);
@@ -553,7 +560,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       const ag = agente ?? previo.agente;
       if (ag) {
         const a = tocarAgente(b, c, ag, evento.ts);
-        if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
+        if (trabaja(a)) {
           a.actividad = { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos };
         }
         break;
@@ -610,6 +617,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       }
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
         a.estado = "esperando_permiso";
       }
       break;
@@ -669,15 +677,17 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       const a: VistaAgente = {
         ...(previo ?? { id: evento.agente, pasos: 0 }),
         id: evento.agente,
-        tipoAgente: evento.tipo_agente,
-        tarea: evento.tarea,
-        estado: "trabajando",
+        tipoAgente: evento.tipo_agente || previo?.tipoAgente || "Subagente",
+        tarea: evento.tarea || previo?.tarea || "",
+        estado: previo?.estado ?? "trabajando",
         inicio: previo?.inicio ?? evento.ts,
-        padrePaso: evento.padre_paso,
+        // Anunciado otra vez (retomado, `DEF-228`): conserva de dónde salió.
+        padrePaso: evento.padre_paso ?? previo?.padrePaso,
         transcripcion: evento.transcripcion ?? previo?.transcripcion,
         turno: previo?.turno ?? b.turnoActual,
         actividad: previo?.actividad ?? { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: 0 },
       };
+      if (previo) retomar(b, a, evento.ts);
       b.agentes[evento.agente] = a;
       if (!b.ordenAgentes.includes(evento.agente)) b.ordenAgentes.push(evento.agente);
       const padre = evento.padre_paso ? pasoDe(b.pasos, evento.padre_paso) : undefined;
@@ -690,11 +700,17 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     }
 
     case "agente_fin": {
+      // El mismo fin repetido no cambia nada (ni deja otro «Terminó …»).
+      const antes = b.agentes[evento.agente];
+      if (antes && !trabaja(antes) && antes.fin === evento.ts) break;
       const a = tocarAgente(b, c, evento.agente, evento.ts);
       a.estado = evento.ok ? "terminado" : "error";
       a.fin = evento.ts;
       a.pasos = evento.pasos ?? a.pasos;
-      a.duracionMs = evento.duracion_ms ?? evento.ts - a.inicio;
+      // Un agente retomado (`DEF-228`) cuenta su tramo: desde que volvió a trabajar
+      // y los pasos de ahí en adelante. El primer «Terminó …» queda como estaba.
+      a.duracionMs = evento.duracion_ms ?? evento.ts - (a.tramo ?? a.inicio);
+      const pasosTramo = Math.max(0, a.pasos - (a.pasosAntes ?? 0));
       a.actividad = {
         verbo: evento.ok ? "Terminó" : "Falló",
         detalle: evento.ok ? "su resultado volvió a la sesión" : undefined,
@@ -703,12 +719,14 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         clase: "terminado",
         pasos: a.pasos,
       };
+      const devolvio = `devolvio:${evento.agente}`;
       a.elementos = [
         ...(a.elementos ?? []),
         {
           tipo: "marca",
-          id: `devolvio:${evento.agente}`,
-          texto: `Devolvió el resultado a la sesión · ${a.pasos} pasos · ${duracion(a.duracionMs)}`,
+          // La primera vez, el id de siempre; las siguientes (retomado), con su hora.
+          id: a.elementos?.some((e) => e.id === devolvio) ? `${devolvio}:${evento.ts}` : devolvio,
+          texto: `Devolvió el resultado a la sesión · ${pasosTramo} pasos · ${duracion(a.duracionMs)}`,
           ts: evento.ts,
           clase: "devolvio",
         },
@@ -732,7 +750,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           agentes: [evento.agente],
           texto: a.tipoAgente,
           objeto: a.tarea || undefined,
-          resumen: `${a.pasos === 1 ? "1 paso" : `${a.pasos} pasos`} · ${duracion(a.duracionMs)}`,
+          resumen: `${pasosTramo === 1 ? "1 paso" : `${pasosTramo} pasos`} · ${duracion(a.duracionMs)}`,
         });
         agregarPaso(b, c, turno, id);
       }
@@ -847,7 +865,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       }
       for (const id of b.ordenAgentes) {
         const a = b.agentes[id];
-        if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
+        if (trabaja(a)) {
           agentesPropios(b, c, id);
           b.agentes[id] = { ...a, estado: "error", fin: evento.ts };
         }
@@ -981,6 +999,28 @@ function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
   b.ultimoAvance ??= ts;
   b.turnos = [...(b.turnos ?? []).filter((t) => t !== turno), turno];
   b.interrumpido = undefined;
+}
+
+/** Si el agente está trabajando (o esperando un permiso suyo). */
+function trabaja(a: VistaAgente): boolean {
+  return a.estado === "trabajando" || a.estado === "esperando_permiso";
+}
+
+/**
+ * Un agente que terminó (o falló) y vuelve a hacer algo: Claude lo retomó con
+ * `SendMessage` en lugar de lanzar otro (`DEF-228`). Vuelve a trabajar, con un
+ * tramo nuevo que empieza ahora; conserva sus pasos y su conversación. Antes
+ * seguía «terminado» y no volvía al bloque «Subagentes» mientras trabajaba.
+ */
+function retomar(b: Borrador, a: VistaAgente, ts: number) {
+  if (trabaja(a)) return;
+  a.estado = "trabajando";
+  a.tramo = ts;
+  a.pasosAntes = a.pasos;
+  a.fin = undefined;
+  a.duracionMs = undefined;
+  a.turno = b.turnoActual ?? a.turno;
+  a.actividad = { verbo: "Pensando", desde: ts, tono: "normal", clase: "pensando", pasos: a.pasos };
 }
 
 /** El agente, copiado para modificarlo (lo crea si llegó un evento suyo antes de su inicio). */
@@ -1216,14 +1256,14 @@ function recalcular(b: Borrador, c: Ctx) {
   }
   const trabajando = b.ordenAgentes
     .map((id) => b.agentes[id])
-    .filter((a) => a.estado === "trabajando" || a.estado === "esperando_permiso");
+    .filter(trabaja);
   if (trabajando.length && b.turnoActual) {
     // El que se movió último es el que se cuenta en la línea.
     const ultimo = trabajando.reduce((x, y) => ((y.actividad?.desde ?? y.inicio) >= (x.actividad?.desde ?? x.inicio) ? y : x));
     const act = ultimo.actividad;
     fijar("esperando_agentes", {
       verbo: `Esperando a ${trabajando.length} ${trabajando.length === 1 ? "agente" : "agentes"}`,
-      desde: Math.min(...trabajando.map((a) => a.inicio)),
+      desde: Math.min(...trabajando.map((a) => a.tramo ?? a.inicio)),
       tono: "normal",
       clase: "agentes",
       destino: { tipo: "agentes" },
@@ -1270,6 +1310,68 @@ function recalcular(b: Borrador, c: Ctx) {
     tono: "quieta",
     clase: "quieta",
   });
+}
+
+// ── Rehacer una vista desde su registro ──────────────────────────────────────
+
+/** Si Rust guarda el evento en el registro de la sesión (`se_registra` y `bash_teclas` en `panel_claude`). */
+function seRegistra(e: { tipo: string }): boolean {
+  return e.tipo !== "ui_mod" && !e.tipo.startsWith("mods_pulsar_") && e.tipo !== "bash_teclas";
+}
+
+/** El evento como texto, con las claves ordenadas: el mismo evento da el mismo texto venga de donde venga. */
+function claveDeEvento(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(claveDeEvento).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${claveDeEvento(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/**
+ * El registro de una sesión más lo que llegó en vivo mientras se leía (`DEF-228`).
+ * Rehacer la vista (al abrir una ventana propia, al volver de ella, al abrir una
+ * sesión viva sin vista) pide el registro y espera; mientras tanto la sesión
+ * sigue y sus eventos llegan en vivo. Rust escribe cada lote en el registro
+ * antes de emitirlo, así que los primeros vivos pueden estar ya al final del
+ * registro: esos se quitan (sin duplicar un texto) y los demás van después.
+ * Antes se perdían: la vista quedaba con el registro solo, o con los vivos solos
+ * (sin la conversación ni los subagentes anunciados antes).
+ *
+ * Al final del registro Rust agrega el nombre de la sesión (`titulo`), que no
+ * es del registro: la coincidencia se busca con él y sin él.
+ */
+export function unirRegistroYVivos<E extends { tipo: string }>(registro: readonly E[], vivos: readonly E[]): E[] {
+  if (vivos.length === 0) return registro.slice();
+  const vivosRegistrables = vivos.filter(seRegistra).map(claveDeEvento);
+  const cola = registro.slice(-(vivosRegistrables.length + 1)).map(claveDeEvento);
+  const finales = [cola.length];
+  if (registro.at(-1)?.tipo === "titulo") finales.push(cola.length - 1);
+  let repetidos = 0;
+  for (const fin of finales) {
+    for (let n = Math.min(vivosRegistrables.length, fin); n > repetidos; n--) {
+      let igual = true;
+      for (let i = 0; i < n && igual; i++) igual = cola[fin - n + i] === vivosRegistrables[i];
+      if (igual) {
+        repetidos = n;
+        break;
+      }
+    }
+  }
+  let quitar = repetidos;
+  const nuevos = vivos.filter((e) => {
+    if (quitar > 0 && seRegistra(e)) {
+      quitar--;
+      return false;
+    }
+    return true;
+  });
+  return [...registro, ...nuevos];
 }
 
 // ── Lo que se deriva de una vista (para la interfaz) ─────────────────────────

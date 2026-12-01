@@ -213,8 +213,16 @@ export type VistaAgente = {
   /** Su conversación en vivo (los eventos con `agente`), para verlo sin transcripción. */
   elementos?: Elemento[];
   duracionMs?: number;
-  /** El turno en que lo lanzaron (para «recientes son los de los dos últimos turnos»). */
+  /** El turno en que lo lanzaron, o en que lo retomaron (para «recientes son los de los dos últimos turnos»). */
   turno?: IdTurno;
+  /**
+   * Cuándo empezó el tramo de trabajo en curso (o el último), si no es el
+   * primero: un agente que terminó y Claude retoma (`SendMessage`) vuelve a
+   * trabajar (`DEF-228`). Sin él, el tramo empezó en `inicio`.
+   */
+  tramo?: number;
+  /** Los pasos que llevaba al empezar ese tramo: su «Terminó …» cuenta solo los del tramo. */
+  pasosAntes?: number;
 };
 
 export type MensajeEnCola = {

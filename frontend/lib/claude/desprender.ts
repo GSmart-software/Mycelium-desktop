@@ -19,7 +19,7 @@ import type { IdSesion } from "@/lib/ia/sesion/protocolo";
 import { esBorrador } from "@/lib/claude/pestana";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { rehacerDesdeRegistro } from "@/stores/panelClaudeStore";
 import { marcarSiTermino, tituloDeSesion, type Origen } from "./acciones";
 
 /** Lo que Rust le manda a la ventana de origen al cerrarse la desprendida. */
@@ -61,14 +61,9 @@ async function recuperar(sesion: IdSesion) {
   } catch (e) {
     console.error("[Mycelium] no se pudo recuperar la sesión de Claude:", e);
   }
-  try {
-    const eventos = await panelClaude.registro(sesion);
-    const panel = usePanelClaude.getState();
-    panel.olvidar(sesion);
-    panel.aplicar(sesion, eventos);
-  } catch {
-    // Sin registro, queda la vista que había.
-  }
+  // Sin registro, queda la vista que había. Lo que llega en vivo mientras se
+  // lee va después del registro, sin perderse ni repetirse (`DEF-228`).
+  await rehacerDesdeRegistro(sesion, "reemplazar");
   // El nombre ya viene al final del registro: Rust agrega el de la sesión de
   // Claude Code (`DEF-226`; antes la vista rehecha quedaba como «Nueva sesión»,
   // `DEF-225`). La lista se vuelve a pedir: la de esta ventana no vio lo que

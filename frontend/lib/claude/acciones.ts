@@ -20,7 +20,7 @@ import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { useGraphStore } from "@/stores/graphStore";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { rehacerDesdeRegistro, usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { allLeaves, useTabsStore } from "@/stores/tabsStore";
 import { useVaultSessionStore } from "@/stores/vaultSessionStore";
@@ -104,14 +104,10 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
   const panel = usePanelClaude.getState();
   if (panel.sesiones[sesion] || rehidratadas.has(sesion)) return;
   rehidratadas.add(sesion);
-  try {
-    const eventos = await panelClaude.registro(sesion);
-    if (!usePanelClaude.getState().sesiones[sesion]) usePanelClaude.getState().aplicar(sesion, eventos);
-  } catch {
-    // Rust trae la conversación de una anterior de Claude Code desde su
-    // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía.
-    usePanelClaude.getState().aplicar(sesion, []);
-  }
+  // Rust trae la conversación de una anterior de Claude Code desde su
+  // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía. Lo que
+  // llega en vivo mientras tanto va después del registro (`DEF-228`).
+  await rehacerDesdeRegistro(sesion, "si_falta");
   await marcarSiTermino(sesion, !useClaudeUi.getState().resumenes.length);
 }
 

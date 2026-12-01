@@ -74,7 +74,9 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
 - **Subagentes**: mientras Claude tiene agentes trabajando, al **final** de la conversación hay
   un bloque **Subagentes** con uno por fila: su tipo, su tarea y qué hace ahora. Lo nuevo de la
   sesión aparece arriba y el bloque se queda abajo. Cuando un agente termina, sale del bloque y
-  queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Un clic (en la
+  queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Si Claude le
+  pide que siga con algo más, el agente vuelve al bloque mientras trabaja y, al terminar otra vez,
+  deja un segundo «Terminó …» con los pasos y el tiempo de ese tramo; el primero no cambia. Un clic (en la
   fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
   resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
 - **Una conversación larga** muestra sus últimos 20 turnos; lo anterior se carga al subir: al
