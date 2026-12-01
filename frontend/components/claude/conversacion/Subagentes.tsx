@@ -5,7 +5,8 @@
  * línea, qué hace ahora y el nodo de su estado—. Lo nuevo de la sesión aparece
  * arriba y el bloque se queda abajo. Cuando un agente termina sale de acá y
  * queda en la conversación, donde terminó, como «Terminó …» (el paso
- * `agente_fin` del rastro). Sin ninguno trabajando no se dibuja.
+ * `agente_fin` del rastro). Si Claude lo retoma (`SendMessage`), vuelve a
+ * trabajar y vuelve acá (`DEF-228`). Sin ninguno trabajando no se dibuja.
  *
  * Barato por evento: lee del store solo los agentes de la sesión (su objeto
  * cambia únicamente con un evento de un agente) y cada fila es un `memo` que

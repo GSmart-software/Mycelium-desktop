@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { create } from "zustand";
 import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/reductor";
+import { reducirMods, reducirTodos, unirRegistroYVivos, type EventoReductor } from "@/lib/ia/sesion/reductor";
 import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS, EVENTO_TAURI_TITULO, type ConClave } from "@/lib/ia/sesion/canal";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
@@ -642,6 +642,56 @@ export function useVistaPor(
 // «Mencionar» y soltar desde el explorador llegan por `lib/ia/sesion/soltar.ts`.
 registrarAdjuntarClaude((sesion, ruta) => usePanelClaude.getState().adjuntar(sesion, ruta));
 
+// ── Rehacer una vista desde su registro ─────────────────────────────────────
+
+/** Las sesiones que se están rehaciendo, con lo que llegó en vivo mientras tanto. */
+const rehaciendo = new Map<IdSesion, EventoSesion[]>();
+
+/**
+ * Rehace la vista de una sesión desde su registro (`claude_registro`) sin perder
+ * lo que llega en vivo mientras se lee (`DEF-228`): esos eventos esperan y van
+ * después del registro, sin repetir los que ya estaban en él. Antes, con la
+ * sesión trabajando, la vista quedaba con lo vivo solo (sin la conversación
+ * ni los subagentes anunciados antes) o perdía lo que llegó en la espera.
+ *
+ * - `si_falta`: solo si la sesión no tiene vista (abrirla, la ventana propia).
+ *   Si no se pudo leer, queda una vista vacía.
+ * - `reemplazar`: la vista que hay se tira y se rehace (volver de la ventana
+ *   propia). Si no se pudo leer, queda la que había.
+ *
+ * `antes` corre ya con lo vivo en espera y antes de leer: la ventana propia
+ * adopta ahí la sesión, para que nada de lo que le llega desde ese momento
+ * arme una vista sin el registro.
+ *
+ * Devuelve si se pudo leer el registro.
+ */
+export async function rehacerDesdeRegistro(
+  sesion: IdSesion,
+  modo: "si_falta" | "reemplazar",
+  antes?: () => Promise<void>,
+): Promise<boolean> {
+  if (rehaciendo.has(sesion)) return false;
+  rehaciendo.set(sesion, []);
+  let registro: EventoSesion[] | null = null;
+  try {
+    if (antes) await antes();
+    registro = await panelClaude.registro(sesion);
+  } catch {
+    registro = null;
+  }
+  const vivos = rehaciendo.get(sesion) ?? [];
+  rehaciendo.delete(sesion);
+  const panel = usePanelClaude.getState();
+  if (registro && (modo === "reemplazar" || !panel.sesiones[sesion])) {
+    if (modo === "reemplazar") panel.olvidar(sesion);
+    panel.aplicar(sesion, unirRegistroYVivos(registro, vivos));
+    return true;
+  }
+  if (!registro && modo === "si_falta" && !panel.sesiones[sesion]) panel.aplicar(sesion, []);
+  if (vivos.length) panel.aplicar(sesion, vivos);
+  return registro !== null;
+}
+
 // ── La escucha de los eventos de Rust ───────────────────────────────────────
 
 let escuchando: Promise<void> | null = null;
@@ -659,6 +709,12 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
     const clave = await panelClaude.claveEventos();
     await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] } & ConClave>(EVENTO_TAURI, ({ payload }) => {
       if (payload?.clave !== clave || !payload.sesion || !Array.isArray(payload.eventos)) return;
+      // Mientras se rehace desde el registro, espera para ir después de él.
+      const enEspera = rehaciendo.get(payload.sesion);
+      if (enEspera) {
+        enEspera.push(...payload.eventos);
+        return;
+      }
       usePanelClaude.getState().aplicar(payload.sesion, payload.eventos);
     });
     // Las respuestas a las órdenes (las de los botones de los mods las sigue también `pulsarModsStore`).

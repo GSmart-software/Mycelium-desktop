@@ -1056,3 +1056,140 @@ test("el cascarón dice el límite con el nombre de su ventana (`nombreVentana`)
   assert.equal(E.estadoEnPalabras({ estado: "limite", consumo: { limites: [] } }).texto, "Límite de 5 horas alcanzado");
   assert.equal(E.estadoEnPalabras({ estado: "arrancando", consumo: { limites: [] } }).texto, "Arrancando");
 });
+
+// ── DEF-228: un subagente retomado (`SendMessage`) vuelve al bloque «Subagentes» ──
+
+/**
+ * La secuencia real de un subagente que termina y Claude retoma con
+ * `SendMessage` («Resuming agent …», el mismo `agentId` y la misma
+ * transcripción): su `turn.complete` da `agente_fin`; el turno nuevo del agente
+ * llega con el mismo agente y, con el adaptador nuevo, un `agente_inicio` otra
+ * vez (sin `padre_paso`).
+ */
+const retomado = (conAnuncio = true) => [
+  hola(),
+  { tipo: "turno_inicio", sesion: "s1", ts: T0, turno: "t1" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 1, turno: "t1", paso: "task", herramienta: "Agent", clase: "agente" },
+  { tipo: "agente_inicio", sesion: "s1", ts: T0 + 2, agente: "a1", padre_paso: "task", tipo_agente: "general-purpose", tarea: "Arreglar DEF" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 3, turno: "t1", paso: "ap1", herramienta: "Read", clase: "leer", objeto: "a.md", agente: "a1" },
+  { tipo: "paso_fin", sesion: "s1", ts: T0 + 4, turno: "t1", paso: "ap1", ok: true, agente: "a1" },
+  { tipo: "paso_fin", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "task", ok: true },
+  { tipo: "agente_fin", sesion: "s1", ts: T0 + 10_000, agente: "a1", ok: true, pasos: 1, duracion_ms: 10_000 },
+  { tipo: "turno_fin", sesion: "s1", ts: T0 + 11_000, turno: "t1", motivo: "terminado" },
+  // Turno nuevo de la sesión: Claude le manda un SendMessage al agente.
+  { tipo: "turno_inicio", sesion: "s1", ts: T0 + 60_000, turno: "t2" },
+  { tipo: "paso_inicio", sesion: "s1", ts: T0 + 60_001, turno: "t2", paso: "send", herramienta: "SendMessage", clase: "otro" },
+  { tipo: "paso_fin", sesion: "s1", ts: T0 + 60_002, turno: "t2", paso: "send", ok: true },
+  ...(conAnuncio
+    ? [{ tipo: "agente_inicio", sesion: "s1", ts: T0 + 60_003, agente: "a1", tipo_agente: "general-purpose", tarea: "Arreglar DEF", encargo: "Sigue con esto" }]
+    : []),
+  { tipo: "turno_inicio", sesion: "s1", ts: T0 + 60_003, turno: "t-a1-2", agente: "a1" },
+  { tipo: "pensando", sesion: "s1", ts: T0 + 60_004, turno: "t2", agente: "a1" },
+];
+
+test("un agente terminado que se retoma vuelve a trabajar, con un tramo nuevo (DEF-228)", () => {
+  for (const conAnuncio of [true, false]) {
+    let v = aplicar(retomado(conAnuncio));
+    const a = v.agentes.a1;
+    assert.equal(a.estado, "trabajando", `vuelve a trabajar (anuncio: ${conAnuncio})`);
+    assert.equal(a.actividad.clase, "pensando");
+    assert.equal(a.tramo, T0 + 60_003);
+    assert.equal(a.pasosAntes, 1);
+    assert.equal(a.pasos, 1, "conserva los pasos acumulados");
+    assert.equal(a.inicio, T0 + 2, "la hora del encargo no cambia");
+    assert.equal(a.padrePaso, "task", "conserva de dónde salió");
+    assert.equal(a.tarea, "Arreglar DEF");
+    assert.equal(a.turno, "t2", "es de este turno");
+    assert.equal(a.fin, undefined);
+    assert.equal(v.estado, "esperando_agentes");
+    assert.equal(v.actividad.desde, T0 + 60_003, "la espera cuenta desde que volvió");
+    // Trabaja: un paso suyo.
+    v = aplicar([{ tipo: "paso_inicio", sesion: "s1", ts: T0 + 61_000, turno: "t2", paso: "ap2", herramienta: "Edit", clase: "editar", objeto: "b.md", agente: "a1" }], v);
+    assert.equal(v.agentes.a1.pasos, 2);
+    // Termina otra vez: un segundo «Terminó …», en su lugar, sin tocar el primero.
+    v = aplicar(
+      [
+        { tipo: "paso_fin", sesion: "s1", ts: T0 + 62_000, turno: "t2", paso: "ap2", ok: true, agente: "a1" },
+        { tipo: "agente_fin", sesion: "s1", ts: T0 + 64_000, agente: "a1", ok: true, pasos: 3, duracion_ms: 4_000 },
+      ],
+      v,
+    );
+    const fines = todosLosPasos(v.pasos).filter((x) => x.especial === "agente_fin").sort((x, y) => x.inicio - y.inicio);
+    assert.equal(fines.length, 2);
+    assert.equal(fines[0].resumen, "1 paso · 10 s", "el primero queda como estaba");
+    assert.equal(fines[0].turno, "t1");
+    assert.equal(fines[1].resumen, "2 pasos · 4 s", "el segundo cuenta su tramo");
+    assert.equal(fines[1].turno, "t2");
+    assert.equal(v.elementos.at(-1).tipo, "pasos");
+    assert.ok(v.elementos.at(-1).pasos.includes(fines[1].id), "al final del rastro del turno t2");
+    const rastroT1 = v.elementos.find((e) => e.tipo === "pasos" && e.pasos.includes(fines[0].id));
+    assert.equal(rastroT1.turno, "t1", "el primero sigue en el turno t1");
+    assert.equal(v.agentes.a1.estado, "terminado");
+    assert.equal(v.agentes.a1.pasos, 3);
+    const marcas = v.agentes.a1.elementos.filter((e) => e.tipo === "marca" && e.clase === "devolvio");
+    assert.equal(marcas.length, 2);
+    assert.notEqual(marcas[0].id, marcas[1].id, "ids distintos");
+    assert.match(marcas[1].texto, /2 pasos · 4 s/);
+  }
+});
+
+test("un agente que se retoma dos veces deja tres «Terminó», y el fin repetido no cuenta (DEF-228)", () => {
+  let v = aplicar(retomado());
+  const tramo = (ts, pasos) => [
+    { tipo: "paso_inicio", sesion: "s1", ts, turno: "t2", paso: `p${ts}`, herramienta: "Read", clase: "leer", objeto: "x.md", agente: "a1" },
+    { tipo: "paso_fin", sesion: "s1", ts: ts + 1, turno: "t2", paso: `p${ts}`, ok: true, agente: "a1" },
+    { tipo: "agente_fin", sesion: "s1", ts: ts + 2, agente: "a1", ok: true, pasos },
+  ];
+  v = aplicar(tramo(T0 + 70_000, 2), v);
+  v = aplicar([{ tipo: "agente_fin", sesion: "s1", ts: T0 + 70_002, agente: "a1", ok: true, pasos: 2 }], v);
+  assert.equal(todosLosPasos(v.pasos).filter((x) => x.especial === "agente_fin").length, 2, "el fin repetido no deja otro");
+  assert.equal(v.agentes.a1.elementos.filter((e) => e.clase === "devolvio").length, 2);
+  // Sin anuncio: la actividad del agente basta para retomarlo.
+  v = aplicar([{ tipo: "pensando", sesion: "s1", ts: T0 + 80_000, turno: "t2", agente: "a1" }], v);
+  assert.equal(v.agentes.a1.estado, "trabajando", "un «pensando» de un terminado no es vacío");
+  v = aplicar(tramo(T0 + 80_010, 3), v);
+  const fines = todosLosPasos(v.pasos).filter((x) => x.especial === "agente_fin").sort((x, y) => x.inicio - y.inicio);
+  assert.equal(fines.length, 3);
+  assert.match(fines[2].resumen, /^1 paso · /, "sin duración del adaptador, la del tramo");
+  // El cierre vacío de un globo después de terminar no lo retoma.
+  v = aplicar([{ tipo: "texto", sesion: "s1", ts: T0 + 90_000, turno: "t2", bloque: "z", delta: "", fin: true, agente: "a1" }], v);
+  assert.equal(v.agentes.a1.estado, "terminado");
+  assert.equal(v.agentes.a1.actividad.clase, "terminado");
+  // Un fallido también se retoma (con un permiso que pide).
+  v = aplicar(
+    [
+      { tipo: "agente_fin", sesion: "s1", ts: T0 + 95_000, agente: "a1", ok: false, pasos: 3 },
+      { tipo: "permiso_pedido", sesion: "s1", ts: T0 + 96_000, turno: "t2", permiso: "pm", pedido: { herramienta: "Bash", resumen: "x" }, agente: "a1" },
+    ],
+    v,
+  );
+  assert.equal(v.agentes.a1.estado, "esperando_permiso");
+});
+
+test("rehacer la vista desde el registro con un agente en curso no lo pierde ni lo deja viejo (DEF-228)", () => {
+  const eventos = retomado();
+  // El registro, como lo lee Rust, con el nombre de la sesión al final.
+  const registro = [...eventos.slice(0, -2), { tipo: "titulo", sesion: "s1", ts: T0 + 60_003, titulo: "Prueba" }];
+  // Lo vivo mientras se leía: los dos primeros ya estaban escritos en el
+  // registro, y llegan más (con un ui_mod, que no se registra, entre medio).
+  const vivos = [...eventos.slice(-4, -2), { tipo: "ui_mod", sesion: "s1", ts: T0 + 60_003, sitio: "banda" }, ...eventos.slice(-2)];
+  const unidos = R.unirRegistroYVivos(registro, vivos);
+  assert.equal(unidos.length, registro.length + 3, "sin repetir lo que ya estaba");
+  assert.deepEqual(unidos.slice(-2), eventos.slice(-2));
+  const rehecha = aplicar(unidos);
+  const directa = aplicar(eventos);
+  assert.equal(rehecha.agentes.a1.estado, "trabajando");
+  assert.deepEqual(rehecha.agentes.a1, directa.agentes.a1, "el mismo agente que en vivo");
+  assert.deepEqual(rehecha.ordenAgentes, directa.ordenAgentes);
+  // Con las claves en otro orden (otra serialización) también se reconocen.
+  const reordenado = vivos.map((e) => Object.fromEntries(Object.entries(e).reverse()));
+  assert.equal(R.unirRegistroYVivos(registro, reordenado).length, registro.length + 3);
+  // Sin nada en común: todo lo vivo va después.
+  assert.equal(R.unirRegistroYVivos(registro.slice(0, 3), eventos.slice(-2)).length, 5);
+  // Sin vivos: el registro tal cual.
+  assert.deepEqual(R.unirRegistroYVivos(registro, []), registro);
+  // El registro de una sesión con un agente en curso lo deja trabajando, con su tarea.
+  const enCurso = aplicar(eventos.slice(0, 6));
+  assert.equal(enCurso.agentes.a1.estado, "trabajando");
+  assert.equal(enCurso.agentes.a1.tarea, "Arreglar DEF");
+});
