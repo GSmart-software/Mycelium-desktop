@@ -41,6 +41,10 @@ con **Retomar**: también las que empezaste en la terminal de Claude Code. Al ab
 conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
 sesión, con lo anterior a la vista.
 
+La lista no se actualiza sola: se lee al abrir el panel y cuando creas, retomas o renombras una
+sesión. Si empezaste una en la terminal de Claude Code (en la carpeta del vault), pulsa
+**Recargar** (↻, arriba del panel) para que aparezca; aparece después de su primer mensaje.
+
 - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
   nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
 - El **clic derecho** ofrece además *Abrir en otra ventana*, *Renombrar*, *Terminar sesión* y

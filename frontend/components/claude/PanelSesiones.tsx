@@ -12,7 +12,7 @@
  *   Ctrl+Alt+clic (al lado) y el menú contextual. La misma sesión no se abre
  *   dos veces: si ya tiene pestaña, se enfoca.
  */
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import {
@@ -22,6 +22,7 @@ import {
   nuevaSesion,
   renombrarSesion,
   retomar,
+  refrescarSesiones,
   terminarSesion,
   textoBorrarSesion,
   type ModoAbrir,
@@ -107,6 +108,13 @@ export function PanelSesiones({
   const root = useTabsStore((s) => s.root);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [hayRelativas, setHayRelativas] = useState(false);
+  // La lista no se vigila sola: se pide al abrir y con este botón (`DEF-230`,
+  // decisión del usuario: nada de comprobaciones en segundo plano).
+  const [recargando, setRecargando] = useState(false);
+  const recargar = () => {
+    setRecargando(true);
+    void refrescarSesiones().finally(() => setRecargando(false));
+  };
   // El reloj de «hace X» corre solo con las líneas a la vista (no plegado a la tira).
   const ahora = useMinuto(hayRelativas && !tira);
 
@@ -335,6 +343,17 @@ export function PanelSesiones({
         <h2>Sesiones</h2>
         <button type="button" className={styles.nueva} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
           <Plus size={15} aria-hidden />
+        </button>
+        <button
+          type="button"
+          className={styles.icbtn}
+          title="Recargar la lista de sesiones del vault"
+          aria-label="Recargar la lista de sesiones"
+          aria-busy={recargando}
+          disabled={recargando}
+          onClick={recargar}
+        >
+          <RefreshCw size={14} aria-hidden />
         </button>
         <button
           type="button"
