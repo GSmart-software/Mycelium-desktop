@@ -126,6 +126,41 @@ export function fusionarSettings(
 }
 
 /**
+ * Las variables de entorno que el framework pone en `.claude/settings.json`
+ * (`env`), para todas las sesiones de Claude Code del vault.
+ *
+ * - `CLAUDE_CODE_ENABLE_TODO_TOOLS`: Claude Code apaga TodoWrite por defecto con
+ *   algunos modelos (2.1.33x); sin ella, la sección Tareas del panel de Claude
+ *   queda vacía (pedido del usuario, 2026-12-01).
+ */
+export const ENV_FRAMEWORK: Readonly<Record<string, string>> = { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" };
+
+/**
+ * El contenido con nuestras variables en `env`. Solo agrega las que faltan:
+ * una que el usuario ya definió (aunque sea con otro valor, como `"0"`) no se
+ * pisa. `cambia` es `false` si no faltaba ninguna. Un archivo que no es un
+ * objeto JSON, o con un `env` que no es un objeto, no se toca.
+ */
+export function fusionarEnv(
+  existente: string | null,
+  variables: Readonly<Record<string, string>> = ENV_FRAMEWORK,
+): { texto: string; cambia: boolean } {
+  if (existente === null || existente.trim() === "") return { texto: formatear({ env: { ...variables } }), cambia: true };
+  let crudo: unknown;
+  try {
+    crudo = JSON.parse(existente);
+  } catch {
+    throw new Error(`${ARCHIVO_SETTINGS} no es JSON válido: no se toca.`);
+  }
+  if (!esObjeto(crudo)) throw new Error(`${ARCHIVO_SETTINGS} no es un objeto JSON: no se toca.`);
+  if ("env" in crudo && !esObjeto(crudo.env)) throw new Error(`En ${ARCHIVO_SETTINGS}, «env» no es un objeto: no se toca.`);
+  const env = (crudo.env ?? {}) as Record<string, unknown>;
+  const faltan = Object.entries(variables).filter(([k]) => !(k in env));
+  if (faltan.length === 0) return { texto: existente, cambia: false };
+  return { texto: formatear({ ...crudo, env: { ...env, ...Object.fromEntries(faltan) } }), cambia: true };
+}
+
+/**
  * El contenido sin nuestro hook. `null` = no queda nada: el archivo se puede
  * borrar si era nuestro. `cambia` es `false` si no estaba.
  */

@@ -84,8 +84,10 @@ actualizas:
 - Si ya tenías un `CLAUDE.md`, el bloque se agrega **al principio** y lo tuyo queda debajo,
   sin cambios. Al actualizar, se reemplaza solo el bloque.
 - Tus propios agentes, comandos, hooks y ajustes de `.claude/` no se tocan. En
-  `.claude/settings.json`, Mycelium solo agrega la entrada de su hook y deja lo demás como
-  estaba; si el archivo no es JSON válido, no lo toca y lo avisa.
+  `.claude/settings.json`, Mycelium solo agrega la entrada de su hook y, en `env`,
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS` (para que Claude lleve su lista de tareas, la que el panel de
+  Claude muestra en **Tareas**), si no la habías definido; deja lo demás como estaba. Si el
+  archivo no es JSON válido, no lo toca y lo avisa.
 
 > [!warning] Lo de Mycelium se reescribe al regenerar
 > El bloque y los archivos con `mycelium` en el nombre vuelven a escribirse enteros cada
