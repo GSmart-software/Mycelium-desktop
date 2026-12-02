@@ -616,20 +616,20 @@ test("settings.json: sin archivo se crea con nuestro hook; con hooks del usuario
   assert.throws(() => settings.fusionarSettings('{"hooks": {"PreToolUse": {}}}'), /no es una lista/);
 });
 
-test("settings.json: env agrega CLAUDE_CODE_ENABLE_TODO_TOOLS sin pisar lo del usuario", () => {
-  assert.deepEqual(JSON.parse(settings.fusionarEnv(null).texto), { env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" } });
+test("settings.json: env agrega CLAUDE_CODE_ENABLE_TASKS sin pisar lo del usuario", () => {
+  assert.deepEqual(JSON.parse(settings.fusionarEnv(null).texto), { env: { CLAUDE_CODE_ENABLE_TASKS: "1" } });
   const conHook = settings.fusionarSettings(null).texto;
   const f = settings.fusionarEnv(conHook);
   assert.equal(f.cambia, true);
   const o = JSON.parse(f.texto);
   assert.deepEqual(o.hooks, JSON.parse(conHook).hooks);
-  assert.equal(o.env.CLAUDE_CODE_ENABLE_TODO_TOOLS, "1");
+  assert.equal(o.env.CLAUDE_CODE_ENABLE_TASKS, "1");
   // Otra vez: ya estaba.
   assert.equal(settings.fusionarEnv(f.texto).cambia, false);
   // El usuario la apagó, o tiene otras: no se pisa, se suma.
-  assert.equal(settings.fusionarEnv('{"env": {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"}}').cambia, false);
+  assert.equal(settings.fusionarEnv('{"env": {"CLAUDE_CODE_ENABLE_TASKS": "0"}}').cambia, false);
   const otras = JSON.parse(settings.fusionarEnv('{"env": {"FOO": "bar"}}').texto);
-  assert.deepEqual(otras.env, { FOO: "bar", CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" });
+  assert.deepEqual(otras.env, { FOO: "bar", CLAUDE_CODE_ENABLE_TASKS: "1" });
   // Un archivo roto, o un env raro, no se toca.
   assert.throws(() => settings.fusionarEnv("{ esto no"), /no es JSON válido/);
   assert.throws(() => settings.fusionarEnv('{"env": []}'), /no es un objeto/);
@@ -662,7 +662,7 @@ test("generar instala el hook de referencias: el script con la marca y su entrad
   const ajustes = JSON.parse(disco.get(".claude/settings.json"));
   assert.deepEqual(ajustes, {
     hooks: { PostToolUse: [settings.entradaHook(REF.HOOK_REFERENCIAS_DEF)] },
-    env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
+    env: { CLAUDE_CODE_ENABLE_TASKS: "1" },
   });
   assert.equal(ajustes.hooks.PostToolUse[0].matcher, "Write|Edit|MultiEdit");
   assert.match(ajustes.hooks.PostToolUse[0].hooks[0].command, /\$CLAUDE_PROJECT_DIR\/\.claude\/hooks\/mycelium-referencias\.mjs/);

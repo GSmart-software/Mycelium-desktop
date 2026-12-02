@@ -212,9 +212,10 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   recordatorio, no una orden del usuario: los de otra sesión llegan marcados
  *   y no se ejecutan sin que el usuario lo confirme.
  *   **Minor**: la IA gana una herramienta nueva.
- * - 2.8.1 — `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` en el `env` de `.claude/settings.json`
- *   (solo si el usuario no la definió): Claude Code apaga TodoWrite por defecto con
- *   algunos modelos, y la sección Tareas del panel de Claude quedaba vacía.
+ * - 2.8.1 — `CLAUDE_CODE_ENABLE_TASKS=1` en el `env` de `.claude/settings.json`
+ *   (solo si el usuario no la definió): las herramientas de tareas de Claude Code
+ *   (TaskCreate, TaskUpdate…) vienen apagadas con algunos modelos, y la sección
+ *   Tareas del panel de Claude quedaba vacía.
  *   **Patch**: la IA no aprende nada nuevo; recupera una herramienta.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin
@@ -379,7 +380,7 @@ Además, fuera de las notas:
   \`commands/mycelium/\`, \`hooks/mycelium-*\`, \`mycelium-ia.json\`— es de Mycelium y se pisa
   al regenerar: **no lo edites**. Lo demás (agentes, comandos, hooks, \`settings.json\`)
   es del usuario y Mycelium no lo toca, salvo sus propias entradas en \`settings.json\`:
-  las que corren \`hooks/mycelium-*\` y la variable \`CLAUDE_CODE_ENABLE_TODO_TOOLS\` de
+  las que corren \`hooks/mycelium-*\` y la variable \`CLAUDE_CODE_ENABLE_TASKS\` de
   \`env\`, si el usuario no la había definido.
 - **\`.mycignore\`** (opcional, raíz): qué ignora Mycelium (abajo).
 
