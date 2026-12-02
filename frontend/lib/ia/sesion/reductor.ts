@@ -39,7 +39,7 @@
 import type { ClasePaso, DecisionPlan, EventoSesion, IdAgente, IdPaso, IdPermiso, IdPregunta, IdTurno, ItemPlan } from "./protocolo";
 import type { Actividad, Elemento, FilaMod, MapaPasos, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
 import { cubetaDe, cubetaNueva, modsVacios, pasoDe, todosLosPasos, vistaVacia } from "./modelo";
-import { duracion, fechaLocal, gerundio, minutoArriba, nombreVentana, textoTareasFondo } from "./formato";
+import { duracion, fechaLocal, gerundio, minutoArriba, nombreModoPermisos, nombreVentana, textoTareasFondo } from "./formato";
 
 /** Eventos que no vienen del adaptador sino de la propia pestaña. */
 export type EventoLocal =
@@ -278,11 +278,11 @@ function pendientesPropios(b: Borrador, c: Ctx): IdPermiso[] {
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
-const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida", "tareas_fondo", "local_canal"]);
+const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "modo_permisos", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida", "tareas_fondo", "local_canal"]);
 
 /** Los eventos que este reductor sabe aplicar; los demás (de un adaptador más nuevo) solo mueven `actualizada`. */
 const CONOCIDOS = new Set([
-  "hola", "titulo", "modelo", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
+  "hola", "titulo", "modelo", "modo_permisos", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
   "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
   "pregunta", "pregunta_resuelta",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
@@ -385,6 +385,22 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           texto: `Modelo cambiado a ${nombre} · /model`,
           ts: evento.ts,
           clase: "modelo",
+        });
+      }
+      break;
+    }
+
+    case "modo_permisos": {
+      const antes = b.modoPermisos;
+      b.modoPermisos = evento.modo;
+      // El primero (al conectar) no es un cambio.
+      if (antes && antes !== evento.modo) {
+        agregarElemento(b, c, {
+          tipo: "marca",
+          id: `modo:${evento.ts}:${b.elementos.length}`,
+          texto: `Modo de permisos: ${nombreModoPermisos(evento.modo)}`,
+          ts: evento.ts,
+          clase: "modo",
         });
       }
       break;
@@ -1557,9 +1573,9 @@ function recalcular(b: Borrador, c: Ctx) {
 
 // ── Rehacer una vista desde su registro ──────────────────────────────────────
 
-/** Si Rust guarda el evento en el registro de la sesión (`se_registra` y `bash_teclas` en `panel_claude`). */
+/** Si Rust guarda el evento en el registro de la sesión (`se_registra`, `bash_teclas` y `modo_teclas` en `panel_claude`). */
 function seRegistra(e: { tipo: string }): boolean {
-  return e.tipo !== "ui_mod" && !e.tipo.startsWith("mods_pulsar_") && e.tipo !== "bash_teclas";
+  return e.tipo !== "ui_mod" && !e.tipo.startsWith("mods_pulsar_") && e.tipo !== "bash_teclas" && e.tipo !== "modo_teclas";
 }
 
 /** El evento como texto, con las claves ordenadas: el mismo evento da el mismo texto venga de donde venga. */

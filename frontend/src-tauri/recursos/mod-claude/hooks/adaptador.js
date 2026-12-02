@@ -23,6 +23,7 @@ import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from 
 import { canjearToken, crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
 import { conciliar, finDeAviso, listaDeTareas, tareaDeResultado, tareaDetenida } from "./fondo.js";
+import { errorDeRecorrido, modoInvalido, recorrerModos } from "./modo.js";
 import { TOPE_PEDIDO, alcanceSiempre, cubre, describirRuta } from "./permisos.js";
 import {
   crearMods,
@@ -128,6 +129,8 @@ const TOPE_ENCARGO = 4 * 1024;
 const ESPERA_TECLA_BASH_MS = 350;
 const ESPERA_TEXTO_BASH_MS = 2000;
 const ESPERA_ACUSE_BASH_MS = 4000;
+/** El modo de permisos (`FUN-S-52`, ver `modo.js`): cuánto se espera a que cambie tras cada pulsación. */
+const ESPERA_MODO_MS = 1500;
 
 const CAPACIDADES = [
   "conversacion",
@@ -235,6 +238,14 @@ const st = {
   bashCorriendo: null,
   /** Las tareas en segundo plano (`fondo.js`, `FUN-M-64`): id → tarea. */
   fondo: new Map(),
+  /** El modo de permisos de la sesión (`FUN-S-52`), como lo dice el motor; `undefined` si no lo informa. */
+  modo: undefined,
+  /** El último modo mandado en `modo_permisos`. */
+  modoInformado: undefined,
+  /** La orden `modo_permisos` en curso (una a la vez): mientras recorre el ciclo no se informan los modos de paso. */
+  cambiandoModo: null,
+  /** Quienes esperan el próximo cambio de modo (`state.set` del motor) o el `modo_sin_atajo` de Rust. */
+  esperasModo: new Set(),
 };
 
 const emitir = (ev) => st.canal?.emitir(ev);
@@ -823,6 +834,18 @@ export const register = (on) => {
     }
     return r;
   });
+
+  // El modo de permisos cambió (`FUN-S-52`): Shift+Tab en la terminal cruda,
+  // Claude que sale del plan, o una pulsación de la orden `modo_permisos`.
+  on("state.set", { plugin: "engine", key: "mode" }, async ($, e, next) => {
+    const r = await next(e);
+    try {
+      if (st.activo && typeof e.value === "string") observarModo(e.value);
+    } catch {
+      // Observar.
+    }
+    return r;
+  });
 };
 
 async function arrancar($, e) {
@@ -906,6 +929,14 @@ async function arrancar($, e) {
     // Sin atajos, no se declara.
   }
   if (modsPuedePulsar(mods)) capacidades = [...capacidades, "mods_pulsar"];
+  // El modo de permisos (`FUN-S-52`): solo si el motor lo informa.
+  try {
+    const { value } = await $.state.get({ plugin: "engine", key: "mode" });
+    if (typeof value === "string" && value) st.modo = value;
+  } catch {
+    st.modo = undefined;
+  }
+  if (st.modo) capacidades = [...capacidades, "modo_permisos"];
 
   emitir({
     tipo: "hola",
@@ -918,6 +949,7 @@ async function arrancar($, e) {
     ...(modelo ? { modelo: nombreModelo(modelo) } : {}),
   });
   if (modelo) informarModelo(modelo, true);
+  informarModo(true);
   try {
     modsPropio(mods, $.plugin.name);
   } catch {
@@ -964,6 +996,20 @@ async function olvidarCanal($) {
   } catch {
     // Muere con el proceso.
   }
+}
+
+/** El motor cambió el modo: se avisa a quien espera y, fuera de un recorrido, a la pestaña. */
+function observarModo(modo) {
+  st.modo = modo;
+  for (const w of [...st.esperasModo]) w(modo);
+  if (!st.cambiandoModo) informarModo();
+}
+
+/** Manda `modo_permisos` si cambió (o siempre, con `forzar`). */
+function informarModo(forzar = false) {
+  if (!st.modo || (!forzar && st.modo === st.modoInformado)) return;
+  st.modoInformado = st.modo;
+  emitir({ tipo: "modo_permisos", modo: st.modo });
 }
 
 /** Manda `modelo` si cambió (o siempre, con `forzar`). */
@@ -1774,6 +1820,12 @@ async function manejarOrden($, orden) {
       return modsPulsarCancelar($, mods, orden);
     case "bash":
       return correrBash($, orden);
+    case "modo_permisos":
+      return cambiarModo($, orden);
+    case "modo_sin_atajo":
+      // Rust no tiene con qué pulsar `chat:cycleMode` (ver `modo.rs`).
+      for (const w of [...st.esperasModo]) w(null, "sin_atajo");
+      return { ok: true };
     default:
       return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
   }
@@ -1920,5 +1972,88 @@ async function correrBash($, orden) {
     if (st.bash === b) st.bash = null;
     // Rust olvida el comando que tenía para esta orden.
     emitir({ tipo: "bash_teclas", bash: b.id, paso: "fin" });
+  }
+}
+
+// ── El modo de permisos (orden `modo_permisos`, capacidad `modo_permisos`; ver `modo.js`) ──
+
+/** Por qué no se puede pulsar `chat:cycleMode` ahora, o `null`. */
+function modoNoPuede() {
+  if (st.permisos.size > 0) return "Hay un permiso pendiente: respóndelo antes de cambiar el modo.";
+  if (st.preguntas.size > 0) return "Claude te hizo una pregunta: respóndela antes de cambiar el modo.";
+  if (st.bash) return "Se está escribiendo un comando con !: espera a que termine.";
+  if (mods.pulsar) return "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento.";
+  const ajeno = modsFocoAjeno(mods);
+  if (ajeno) return `El panel de ${ajeno} tiene el teclado en la terminal: ciérralo o sal de él con Esc en la terminal cruda.`;
+  return null;
+}
+
+/**
+ * Pide a Rust una pulsación de `chat:cycleMode` para la orden `id` y espera a
+ * que el modo deje de ser `actual`. `null` si no cambió a tiempo.
+ */
+async function pulsarModo($, id, actual) {
+  const noPuede = modoNoPuede();
+  if (noPuede) throw new Error(noPuede);
+  // Un diálogo con el teclado (un `/config`, la primera vez del modo auto) se
+  // llevaría la tecla: `fill` sin texto lo dice sin tocar el prompt.
+  const f = await $.prompt.fill({ text: "", mode: "append" });
+  if (f && f.isFilled === false && f.refusal === "dialog") {
+    throw new Error("Claude Code tiene un diálogo abierto: respóndelo en la terminal cruda y vuelve a intentarlo.");
+  }
+  let sinAtajo = false;
+  const cambio = new Promise((resolver) => {
+    const w = (modo, motivo) => {
+      if (motivo === "sin_atajo") sinAtajo = true;
+      if (modo !== actual) {
+        st.esperasModo.delete(w);
+        resolver(modo);
+      }
+    };
+    st.esperasModo.add(w);
+    $.clock.after(ESPERA_MODO_MS, () => {
+      st.esperasModo.delete(w);
+      resolver(null);
+    });
+  });
+  emitir({ tipo: "modo_teclas", orden: id });
+  await st.canal.vaciar(1500);
+  const modo = await cambio;
+  if (sinAtajo) {
+    throw new Error("Tu Claude Code no tiene Shift+Tab (ni Alt+M) para cambiar de modo: lo reasignaste en keybindings.json y el panel no tiene con qué pulsarlo.");
+  }
+  if (modo) return modo;
+  // Por si el aviso del motor no llegó: el modo, leído.
+  try {
+    const { value } = await $.state.get({ plugin: "engine", key: "mode" });
+    if (typeof value === "string" && value !== actual) {
+      st.modo = value;
+      return value;
+    }
+  } catch {
+    // Sin cambio.
+  }
+  return null;
+}
+
+/** La orden `modo_permisos { id, modo }`: recorre el ciclo de modos hasta `modo`. */
+async function cambiarModo($, orden) {
+  const objetivo = orden?.modo;
+  const invalido = modoInvalido(objetivo);
+  if (invalido) return { ok: false, error: invalido };
+  if (st.cambiandoModo) return { ok: false, error: "Ya se está cambiando el modo: espera un momento." };
+  const noPuede = modoNoPuede();
+  if (noPuede) return { ok: false, error: noPuede };
+  const id = String(orden?.id ?? Date.now());
+  st.cambiandoModo = { id };
+  try {
+    const r = await recorrerModos({ objetivo, inicial: st.modo, pulsar: (actual) => pulsarModo($, id, actual) });
+    return r.ok ? { ok: true } : { ok: false, error: errorDeRecorrido(r, objetivo) };
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err).slice(0, 300) };
+  } finally {
+    st.cambiandoModo = null;
+    // El modo en que quedó, una vez (los de paso no se informan).
+    informarModo();
   }
 }

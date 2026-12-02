@@ -160,9 +160,26 @@ trabaja) y tus pendientes.
   **Cargar**: mientras tanto se ve «Imagen externa · dominio» (lo mismo un vídeo). Un enlace a la
   web muestra su destino al pasar el puntero.
 
-Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
-modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
+Arriba, la cabecera muestra el título y el estado, el **modelo**, el **modo de permisos**,
+**Cambios** (las notas que modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
 una nota, copiar su id, mostrar u ocultar las vistas previas, terminarla y borrarla.
+
+**El modo de permisos** está siempre a la vista junto al modelo (el modo **Plan** se ve
+resaltado), y con un clic lo cambias, como con **Shift+Tab** en la terminal:
+
+| Modo | Qué hace |
+|---|---|
+| **Normal** | Claude pide permiso para editar y para correr comandos. |
+| **Aceptar ediciones** | Edita archivos sin preguntar; los comandos siguen pidiendo permiso. |
+| **Plan** | Investiga y te propone un plan, sin editar ni correr nada. Al aprobarlo, sale solo del modo plan. |
+| **Auto** | Un clasificador decide cada permiso. Solo si tu cuenta y tu configuración de Claude Code lo tienen: si no, te avisa y el modo queda como estaba. |
+
+Por dentro, el panel pulsa Shift+Tab en la terminal oculta hasta llegar al modo elegido, así que
+puede pasar un instante por los intermedios. Se puede cambiar con Claude trabajando, pero no
+mientras espera un permiso o una respuesta tuya. Si cambias el modo en la terminal cruda, o
+Claude sale del plan, la cabecera lo muestra y la conversación deja una marca («Modo de
+permisos: Plan»). **Omitir permisos** no se ofrece: Claude Code solo lo permite si se lanza con
+`--dangerously-skip-permissions`, y Mycelium no lo lanza así.
 
 **Borrar sesión** (en **⋯** o con el clic derecho en el panel de sesiones) pide confirmación y
 borra la conversación, su tablero y su registro en Mycelium, y la sesión de Claude Code: ya no

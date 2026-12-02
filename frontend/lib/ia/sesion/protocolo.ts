@@ -37,6 +37,7 @@ export type Capacidad =
   | "interrumpir" // cortar el turno
   | "avisar" // inyectar un aviso en el turno sin cortarlo (a confirmar)
   | "modelo" // ver y cambiar el modelo
+  | "modo_permisos" // ver y cambiar el modo de permisos (normal, aceptar ediciones, plan, auto)
   | "comandos" // listar y correr comandos `/`
   | "tareas" // el plan nativo (TodoWrite)
   | "agentes" // subagentes
@@ -110,6 +111,12 @@ export type ComandoDisponible = {
 };
 
 export type ModeloDisponible = { id: string; nombre: string; descripcion?: string };
+
+/**
+ * El modo de permisos de Claude Code, como lo escriben sus ajustes. La pestaña
+ * ofrece cambiar a los cuatro primeros; los otros solo se muestran.
+ */
+export type ModoPermisos = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions" | "dontAsk";
 
 /** Lo que pide un permiso, para mostrarlo en la compuerta (spec § 4.5). */
 export type PedidoPermiso = {
@@ -216,6 +223,12 @@ export type EventoSesion =
     })
   | (Base & { tipo: "titulo"; titulo: string })
   | (Base & { tipo: "modelo"; modelo: string; disponibles?: ModeloDisponible[] })
+  /**
+   * El modo de permisos de la sesión (`FUN-S-52`): al conectar y en cada cambio
+   * (la orden `modo_permisos`, Shift+Tab en la terminal cruda, Claude que sale
+   * del plan). Un modo que esta versión no conoce llega tal cual.
+   */
+  | (Base & { tipo: "modo_permisos"; modo: ModoPermisos | (string & {}) })
   | (Base & { tipo: "comandos"; comandos: ComandoDisponible[] })
   /** El usuario (o la pestaña) mandó un mensaje; abre un turno. */
   | (Base & { tipo: "mensaje_usuario"; turno: IdTurno; texto: string; adjuntos?: string[] })
@@ -408,6 +421,13 @@ export type EventoSesion =
    * (`panel_claude/bash.rs`). La pestaña lo ignora.
    */
   | (Base & { tipo: "bash_teclas"; bash: string; paso: "salir" | "modo" | "texto" | "enter" | "fin" })
+  /**
+   * La orden `modo_permisos` con id `orden`: el adaptador pide a **Rust** una
+   * pulsación de la acción `chat:cycleMode` (Shift+Tab) en la terminal oculta.
+   * Rust la escribe solo mientras esa orden siga en curso y hasta un tope
+   * (`panel_claude/modo.rs`). La pestaña lo ignora.
+   */
+  | (Base & { tipo: "modo_teclas"; orden: string })
   | (Base & { tipo: "chau"; motivo?: string });
 
 export type TipoEvento = EventoSesion["tipo"];
@@ -442,6 +462,17 @@ export type OrdenSesion =
    */
   | { orden: "modelo"; id: string; modelo: string }
   | { orden: "pedir_comandos"; id: string }
+  /**
+   * Cambiar el modo de permisos de esta sesión (`FUN-S-52`). Solo con la
+   * capacidad `modo_permisos`. La API de hooks no tiene con qué cambiarlo: el
+   * adaptador pulsa Shift+Tab (por Rust, `modo_teclas`) hasta llegar. La
+   * respuesta dice si llegó o por qué no (el modo no está en esta sesión, un
+   * diálogo abierto); el modo en que quedó llega en `modo_permisos`. Omitir
+   * permisos no se acepta: Claude Code lo exige al lanzarse.
+   */
+  | { orden: "modo_permisos"; id: string; modo: "default" | "acceptEdits" | "plan" | "auto" }
+  /** La manda **Rust**: no tiene un atajo de `chat:cycleMode` que pueda escribir (`modo_orden`). */
+  | { orden: "modo_sin_atajo"; id: string; modo_orden: string }
   /**
    * Que el adaptador mande (o deje de mandar) `ui_mod`. La pestaña lo pide
    * mientras la franja de los mods o la vista «Mods» están a la vista; con

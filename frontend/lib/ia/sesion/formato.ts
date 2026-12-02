@@ -336,3 +336,23 @@ export function textoTareasFondo(tareas: readonly Pick<TareaFondo, "clase">[] | 
   const nombre = clase === "comando" ? (n === 1 ? "comando" : "comandos") : clase === "monitor" ? (n === 1 ? "monitor" : "monitores") : n === 1 ? "tarea" : "tareas";
   return `${n} ${nombre} en segundo plano`;
 }
+
+// ── El modo de permisos (`FUN-S-52`) ──────────────────────────────────────────
+
+/** Los modos que la pestaña ofrece cambiar, en el orden del ciclo de Shift+Tab. */
+export type ModoCambiable = "default" | "acceptEdits" | "plan" | "auto";
+
+/** Los modos del selector, con su nombre y lo que hacen. */
+export const MODOS_PERMISOS: readonly { id: ModoCambiable; nombre: string; descripcion: string }[] = [
+  { id: "default", nombre: "Normal", descripcion: "Pide permiso para editar y para los comandos" },
+  { id: "acceptEdits", nombre: "Aceptar ediciones", descripcion: "Edita archivos sin preguntar; los comandos sí preguntan" },
+  { id: "plan", nombre: "Plan", descripcion: "Investiga y propone un plan; no edita ni corre nada" },
+  { id: "auto", nombre: "Auto", descripcion: "Un clasificador decide cada permiso, si tu cuenta lo tiene" },
+];
+
+/** El nombre de un modo de permisos («Plan», «Aceptar ediciones»); uno desconocido, tal cual. */
+export function nombreModoPermisos(modo: string): string {
+  if (modo === "bypassPermissions") return "Omitir permisos";
+  if (modo === "dontAsk") return "No preguntar";
+  return MODOS_PERMISOS.find((m) => m.id === modo)?.nombre ?? modo;
+}

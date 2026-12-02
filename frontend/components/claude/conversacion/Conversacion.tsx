@@ -349,4 +349,5 @@ function contenedorVisible(el: HTMLElement): { top: number; bottom: number } {
 }
 
 export { default as SelectorModelo } from "./SelectorModelo";
+export { default as SelectorModo } from "./SelectorModo";
 export { default as MenuCambios } from "./MenuCambios";

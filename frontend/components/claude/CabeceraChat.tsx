@@ -1,8 +1,8 @@
 "use client";
 /**
  * La cabecera del chat de la pestaña de Claude (`FUN-XL-06`, spec § 3.4):
- * título y estado (`role="status"`, lo único que se anuncia), selector de
- * modelo, «Cambios n», «Tablero» con su número (cuando el tablero está oculto
+ * título y estado (`role="status"`, lo único que se anuncia), selectores de
+ * modelo y de modo de permisos (`FUN-S-52`), «Cambios n», «Tablero» con su número (cuando el tablero está oculto
  * por el ancho), Desprender o Volver, y «⋯» (renombrar, terminal cruda,
  * exportar a una nota, copiar id, terminar).
  */
@@ -10,6 +10,7 @@ import { ExternalLink, MoreHorizontal, PanelRight, PanelTopClose } from "lucide-
 import { useRef, useState } from "react";
 import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import SelectorModelo from "@/components/claude/conversacion/SelectorModelo";
+import SelectorModo from "@/components/claude/conversacion/SelectorModo";
 import MenuCambios from "@/components/claude/conversacion/MenuCambios";
 import {
   borrarSesion,
@@ -138,6 +139,7 @@ export function CabeceraChat({ vista, tablero, ventanaPropia, onDesprender, onVo
         </small>
       </div>
       {tiene("modelo") && <SelectorModelo sesion={vista.id} />}
+      {tiene("modo_permisos") && <SelectorModo sesion={vista.id} />}
       {tiene("cambios") && (
         <span data-claude-cambios="" style={{ display: "contents" }}>
           <MenuCambios sesion={vista.id} />

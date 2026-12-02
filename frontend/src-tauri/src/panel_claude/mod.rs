@@ -40,6 +40,7 @@ mod bash;
 pub mod canal;
 mod instalar;
 mod lanzar;
+mod modo;
 pub mod proyectos;
 mod pulsar;
 pub mod registro;
@@ -251,6 +252,8 @@ struct Teclado {
     /// Los permisos pedidos y las preguntas de Claude (`DEF-229`) todavía sin
     /// resolver: los dos abren un diálogo en la terminal oculta.
     permisos: HashSet<String>,
+    /// La orden `modo_permisos` en curso (`FUN-S-52`, ver `modo.rs`).
+    modo: Option<modo::OrdenModo>,
 }
 
 /// Lo que hay que hacer con un evento del adaptador.
@@ -259,6 +262,8 @@ enum Tecla {
     Nada,
     /// Escribir esto en el PTY (un paso del `!`).
     Escribir(String),
+    /// Pasar al modo de permisos siguiente (`chat:cycleMode`) para la orden `modo_permisos` con este id.
+    CambiarModo(String),
     /// Pulsar el botón armado (`mods_pulsar_listo`): el acorde de esta acción.
     Pulsar { pulsar: String, accion: String },
 }
@@ -271,6 +276,11 @@ impl Teclado {
         }
         self.bash = Some(bash::OrdenBash::nueva(id, comando, ahora));
         Ok(())
+    }
+
+    /// La pestaña manda una orden `modo_permisos`: queda en curso (la nueva reemplaza a la vieja).
+    fn ordenar_modo(&mut self, id: String, ahora: Instant) {
+        self.modo = Some(modo::OrdenModo::nueva(id, ahora));
     }
 
     fn ordenar_pulsar(&mut self, id: String, ahora: Instant) {
@@ -320,6 +330,18 @@ impl Teclado {
                     }
                 }
             }
+            // Una pulsación de `chat:cycleMode` para la orden `modo_permisos` en curso.
+            "modo_teclas" => {
+                let Some(o) = self.modo.as_mut() else { return Tecla::Nada };
+                if o.id != texto("orden") {
+                    return Tecla::Nada;
+                }
+                if !self.permisos.is_empty() || !o.pulsar(ahora) {
+                    self.modo = None;
+                    return Tecla::Nada;
+                }
+                Tecla::CambiarModo(o.id.clone())
+            }
             "mods_pulsar_listo" => {
                 let id = texto("pulsar");
                 let Some((pedido, desde)) = &self.pulsar else { return Tecla::Nada };
@@ -351,6 +373,9 @@ impl Teclado {
         let Some(id) = r.get("orden_id").and_then(Value::as_str) else { return };
         if self.bash.as_ref().is_some_and(|o| o.id == id) {
             self.bash = None;
+        }
+        if self.modo.as_ref().is_some_and(|o| o.id == id) {
+            self.modo = None;
         }
         let rechazada = r.get("ok").and_then(Value::as_bool) == Some(false);
         if rechazada && self.pulsar.as_ref().is_some_and(|(p, _)| p == id) {
@@ -488,6 +513,7 @@ impl Emisor for EmisorTauri {
                 Tecla::Nada => {}
                 Tecla::Escribir(bytes) => escribir_en_terminal(&self.app, sesion, bytes),
                 Tecla::Pulsar { pulsar, accion } => pulsar_en_terminal(&self.app, sesion, pulsar, accion),
+                Tecla::CambiarModo(orden) => cambiar_modo_en_terminal(&self.app, sesion, orden),
             }
         }
         let mut titulo_nuevo = None;
@@ -496,10 +522,13 @@ impl Emisor for EmisorTauri {
             // lote y, si el nombre cambió, entra el efectivo. El índice está en
             // memoria: un lote sin nombre nuevo no toca el disco.
             titulo_nuevo = titulo_de_lote(&self.app, &dir, sesion, &mut eventos);
-            // `bash_teclas` es la conversación entre el adaptador y Rust, no
-            // algo que pasó en la sesión: no va al registro.
-            let registrables: Vec<Value> =
-                eventos.iter().filter(|e| e.get("tipo").and_then(Value::as_str) != Some("bash_teclas")).cloned().collect();
+            // `bash_teclas` y `modo_teclas` son la conversación entre el
+            // adaptador y Rust, no algo que pasó en la sesión: no van al registro.
+            let registrables: Vec<Value> = eventos
+                .iter()
+                .filter(|e| !matches!(e.get("tipo").and_then(Value::as_str), Some("bash_teclas" | "modo_teclas")))
+                .cloned()
+                .collect();
             let _ = registro::agregar(&dir, sesion, &registrables);
         }
         if let Some(r) = self.receptor(sesion) {
@@ -599,6 +628,24 @@ fn pulsar_en_terminal(app: &AppHandle, sesion: &str, id: String, accion: String)
 
 /// Escribe en el PTY un paso del `!` que [`Teclado`] aceptó. En otro hilo,
 /// como `pulsar_en_terminal`.
+/// `modo_teclas { orden }` (`FUN-S-52`): [`Teclado`] ya comprobó que es la
+/// orden `modo_permisos` en curso, dentro de su tope y sin permisos pendientes.
+/// Se escribe el acorde que la persona tiene para `chat:cycleMode` (leído ahora
+/// de `keybindings.json`). Sin uno de la lista cerrada no se escribe nada y el
+/// adaptador recibe `modo_sin_atajo`.
+fn cambiar_modo_en_terminal(app: &AppHandle, sesion: &str, orden: String) {
+    let usuario = pulsar::leer_atajos(proyectos::dir_claude().as_deref());
+    match modo::acorde(usuario.as_ref()).and_then(|a| modo::bytes_de(&a)) {
+        Some(bytes) => escribir_en_terminal(app, sesion, bytes),
+        None => {
+            let estado = app.state::<PanelState>();
+            if let Some(c) = canal_de(&estado) {
+                let _ = c.encolar(sesion, json!({ "orden": "modo_sin_atajo", "id": format!("sin-atajo-{orden}"), "modo_orden": orden }));
+            }
+        }
+    }
+}
+
 fn escribir_en_terminal(app: &AppHandle, sesion: &str, bytes: String) {
     let app = app.clone();
     let sesion = sesion.to_string();
@@ -1072,6 +1119,14 @@ pub fn claude_ordenar(ventana: tauri::Window, state: tauri::State<'_, PanelState
         }
         // Pulsar el botón de otro mod: el acorde se escribe una vez, cuando el
         // adaptador avise que lo armó (`mods_pulsar_listo`).
+        // Cambiar el modo de permisos: el acorde de `chat:cycleMode` se escribe
+        // cuando el adaptador lo pida (`modo_teclas`, ver `modo.rs`).
+        "modo_permisos" => {
+            if id.is_empty() {
+                return Err("La orden no es válida.".into());
+            }
+            bloquear(&state.0.teclado).entry(sesion.clone()).or_default().ordenar_modo(id.clone(), ahora);
+        }
         "mods_pulsar" => {
             if id.is_empty() {
                 return Err("La orden no es válida.".into());
@@ -1589,6 +1644,32 @@ mod tests {
         assert!(!puede_adoptar("vault-2", s, "vault-1", None));
         assert!(!puede_adoptar("main", s, "vault-1", None));
         assert!(!puede_adoptar("captura", s, "vault-1", None));
+    }
+
+    #[test]
+    fn modo_solo_para_la_orden_en_curso_y_hasta_el_tope() {
+        let ahora = Instant::now();
+        let mut t = Teclado::default();
+        let tecla = |o: &str| json!({"tipo":"modo_teclas","orden":o});
+        // Sin orden de la pestaña, nada.
+        assert_eq!(t.evento(&tecla("m1"), ahora), Tecla::Nada);
+        t.ordenar_modo("m1".into(), ahora);
+        assert_eq!(t.evento(&tecla("otra"), ahora), Tecla::Nada);
+        for _ in 0..modo::TOPE_PULSACIONES {
+            assert_eq!(t.evento(&tecla("m1"), ahora), Tecla::CambiarModo("m1".into()));
+        }
+        assert_eq!(t.evento(&tecla("m1"), ahora), Tecla::Nada, "pasado el tope");
+        assert_eq!(t.evento(&tecla("m1"), ahora), Tecla::Nada, "y la orden se olvidó");
+        // Con un permiso pendiente no se pulsa, y la orden se olvida.
+        t.ordenar_modo("m2".into(), ahora);
+        t.evento(&json!({"tipo":"permiso_pedido","permiso":"p"}), ahora);
+        assert_eq!(t.evento(&tecla("m2"), ahora), Tecla::Nada);
+        t.evento(&json!({"tipo":"permiso_resuelto","permiso":"p"}), ahora);
+        assert_eq!(t.evento(&tecla("m2"), ahora), Tecla::Nada);
+        // La respuesta del adaptador la cierra.
+        t.ordenar_modo("m3".into(), ahora);
+        t.respuesta(&json!({"orden_id":"m3","ok":true}));
+        assert_eq!(t.evento(&tecla("m3"), ahora), Tecla::Nada);
     }
 
     /// La orden `bash` en un `Teclado`, con la secuencia de una ronda hasta el comando.

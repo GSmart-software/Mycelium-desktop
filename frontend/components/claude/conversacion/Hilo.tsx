@@ -12,7 +12,7 @@
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChevronsUp, CircleStop, FileText, GitFork, Check, ShieldAlert, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
+import { ChevronsUp, CircleStop, FileText, GitFork, Check, ShieldAlert, ShieldCheck, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
 import type { Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { PedidoPermiso, RespuestaATarjeta } from "@/lib/ia/sesion/protocolo";
 import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } from "@/lib/ia/sesion/formato";
@@ -488,6 +488,9 @@ function Marca({ el, clase }: { el: Extract<Elemento, { tipo: "marca" }>; clase:
       break;
     case "modelo":
       Icono = Sprout;
+      break;
+    case "modo":
+      Icono = ShieldCheck;
       break;
     default:
       break;
