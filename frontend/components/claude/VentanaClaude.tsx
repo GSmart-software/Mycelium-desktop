@@ -16,14 +16,14 @@ import PestanaClaude from "@/components/claude/PestanaClaude";
 import { ControlesVentana } from "@/components/ventana/ControlesVentana";
 import { Avisos, EsquinaDerecha } from "@/components/workspace/Avisos";
 import { DialogoConfirmar } from "@/components/workspace/DialogoConfirmar";
-import { fijarVaultDeVentanaPropia, refrescarSesiones } from "@/lib/claude/acciones";
+import { fijarVaultDeVentanaPropia, marcarSiTermino } from "@/lib/claude/acciones";
 import { volverAMycelium } from "@/lib/claude/desprender";
 import { IconoClaude } from "@/lib/claude/icono";
 import { useTituloClaude } from "@/lib/claude/useNombresClaude";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
 import { enTauri } from "@/lib/ventana";
 import { avisarFallo } from "@/stores/avisosStore";
-import { iniciarEscuchaPanelClaude } from "@/stores/panelClaudeStore";
+import { iniciarEscuchaPanelClaude, rehacerDesdeRegistro } from "@/stores/panelClaudeStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { usePrefsVaultStore } from "@/stores/prefsVaultStore";
 import styles from "./VentanaClaude.module.css";
@@ -51,15 +51,22 @@ export function VentanaClaude() {
       }
       usePreferencesStore.getState().hydrateFromUser();
       await iniciarEscuchaPanelClaude();
-      try {
-        await panelClaude.adoptar(s);
-      } catch (e) {
-        // Una sesión que ya terminó se lee desde su registro: no hay nada que
-        // adoptar. Cualquier otro rechazo se dice, porque la pestaña no
-        // recibiría lo que pasa en la sesión.
-        if (!/ya no está abierta/.test(String(e))) avisarFallo("mostrar la sesión en esta ventana")(e);
-      }
-      void refrescarSesiones();
+      // Adopta con lo que llegue en vivo en espera, y rehace la vista desde el
+      // registro con eso después (`DEF-228`): antes el primer evento vivo armaba
+      // una vista sin la conversación ni los subagentes en curso, y la pestaña
+      // ya no la redibujaba porque «había vista».
+      await rehacerDesdeRegistro(s, "si_falta", async () => {
+        try {
+          await panelClaude.adoptar(s);
+        } catch (e) {
+          // Una sesión que ya terminó se lee desde su registro: no hay nada que
+          // adoptar. Cualquier otro rechazo se dice, porque la pestaña no
+          // recibiría lo que pasa en la sesión.
+          if (!/ya no está abierta/.test(String(e))) avisarFallo("mostrar la sesión en esta ventana")(e);
+        }
+      });
+      // Rehecha acá, `asegurarVista` no lo hace: si terminó, se marca.
+      void marcarSiTermino(s, true);
       setSesion(s);
     })();
   }, []);

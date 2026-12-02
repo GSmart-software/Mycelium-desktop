@@ -19,11 +19,16 @@ import type {
   IdAgente,
   IdPaso,
   IdPermiso,
+  IdPregunta,
   IdSesion,
   IdTurno,
   ItemPlan,
   ModeloDisponible,
   PedidoPermiso,
+  DecisionPlan,
+  PreguntaClaude,
+  RespuestasPregunta,
+  TareaFondo,
 } from "./protocolo";
 
 /** Estado de la sesión, dicho con palabras en la interfaz (spec § 7). */
@@ -36,6 +41,7 @@ export type EstadoSesion =
   | "ejecutando" // hay un paso en curso
   | "esperando_agentes"
   | "esperando_permiso"
+  | "esperando_respuesta" // Claude le hizo una pregunta (`DEF-229`)
   | "esperando_terminal"
   | "reintentando"
   | "error"
@@ -98,6 +104,7 @@ export type ClaseMarca =
   | "interrumpido" // «Interrumpido por ti · 14:23»
   | "interrumpido_enviar" // «Interrumpido para enviar tu mensaje · 14:22:40»
   | "modelo" // «Modelo cambiado a Sonnet 4.5 · /model»
+  | "modo" // «Modo de permisos: Plan» (`FUN-S-52`)
   | "encargo" // «Subagente · encargado a las 14:22:14»
   | "devolvio"; // «Devolvió el resultado a la sesión · 14:20:52 · 4 pasos · 9 s»
 
@@ -123,6 +130,33 @@ export type Elemento =
       agente?: IdAgente;
       /** Quién lo resolvió y cuándo. */
       por?: "usuario" | "regla" | "terminal";
+      resuelto?: number;
+    }
+  /**
+   * Una pregunta de Claude (AskUserQuestion, `DEF-229`): una tarjeta en la
+   * hifa, como la compuerta de un permiso. Pendiente, se responde ahí;
+   * respondida, queda como resumen («Respondiste: …»).
+   */
+  | {
+      tipo: "pregunta";
+      id: IdPregunta;
+      turno: IdTurno;
+      preguntas: PreguntaClaude[];
+      estado: "pendiente" | "respondida" | "cerrada";
+      ts: number;
+      paso?: IdPaso;
+      /** El subagente que pregunta (la tarjeta va igual en la conversación de la sesión). */
+      agente?: IdAgente;
+      /** Un plan para aprobar (ExitPlanMode): el plan en Markdown, si se pudo leer. */
+      clase?: "plan";
+      plan?: string;
+      /** Lo que se respondió, si se sabe (en la pestaña o en la terminal). */
+      respuestas?: RespuestasPregunta;
+      /** De un plan: si se aprobó o se pidió seguir planificando, y lo que se dijo. */
+      decision?: DecisionPlan;
+      motivo?: string;
+      /** Dónde se resolvió: en la pestaña o en la terminal cruda. */
+      por?: "usuario" | "terminal";
       resuelto?: number;
     }
   /**
@@ -169,7 +203,7 @@ export type Actividad = {
   desde: number;
   tono: "normal" | "aviso" | "error" | "quieta";
   /** A qué lleva un clic: un paso, la compuerta o la mitad de subagentes. */
-  destino?: { tipo: "paso"; id: IdPaso } | { tipo: "permiso"; id: IdPermiso } | { tipo: "agentes" };
+  destino?: { tipo: "paso"; id: IdPaso } | { tipo: "permiso"; id: IdPermiso } | { tipo: "pregunta"; id: IdPregunta } | { tipo: "agentes" };
   /** Qué situación es (decide cómo se dibuja el objeto y la hora). */
   clase?: ClaseActividad;
   /** La clase del paso en curso: el objeto es un `[[enlace]]`, un comando… */
@@ -180,6 +214,14 @@ export type Actividad = {
   agente?: { tipo: string; verbo: string; objeto?: string; clasePaso?: ClasePaso };
   /** En la vista de un subagente: cuántos pasos lleva. */
   pasos?: number;
+  /**
+   * Mientras trabaja: el minuto (redondeado hacia arriba) del último evento que
+   * llegó **después** de que empezó esta actividad (`FUN-M-64`). Sin ella, no
+   * llegó nada desde `desde`. Es para «sin novedades hace 6 min»
+   * (`tiempoDeActividad`): al minuto, para que la actividad no cambie con cada
+   * evento (`DEF-221`), y hacia arriba, para no decir «sin novedades» antes de tiempo.
+   */
+  novedad?: number;
 };
 
 export type ClaseActividad =
@@ -191,18 +233,20 @@ export type ClaseActividad =
   | "paso"
   | "agentes"
   | "permiso"
+  | "pregunta"
   | "terminal"
   | "reintento"
   | "error"
   | "limite"
   | "terminada"
-  | "terminado"; // un subagente que ya devolvió su resultado
+  | "terminado" // un subagente que ya devolvió su resultado
+  | "fondo"; // un subagente que espera algo suyo en segundo plano (`DEF-231`)
 
 export type VistaAgente = {
   id: IdAgente;
   tipoAgente: string;
   tarea: string;
-  estado: "trabajando" | "esperando_permiso" | "terminado" | "error";
+  estado: "trabajando" | "esperando_permiso" | "esperando_respuesta" | "terminado" | "error";
   inicio: number;
   fin?: number;
   pasos: number;
@@ -213,8 +257,16 @@ export type VistaAgente = {
   /** Su conversación en vivo (los eventos con `agente`), para verlo sin transcripción. */
   elementos?: Elemento[];
   duracionMs?: number;
-  /** El turno en que lo lanzaron (para «recientes son los de los dos últimos turnos»). */
+  /** El turno en que lo lanzaron, o en que lo retomaron (para «recientes son los de los dos últimos turnos»). */
   turno?: IdTurno;
+  /**
+   * Cuándo empezó el tramo de trabajo en curso (o el último), si no es el
+   * primero: un agente que terminó y Claude retoma (`SendMessage`) vuelve a
+   * trabajar (`DEF-228`). Sin él, el tramo empezó en `inicio`.
+   */
+  tramo?: number;
+  /** Los pasos que llevaba al empezar ese tramo: su «Terminó …» cuenta solo los del tramo. */
+  pasosAntes?: number;
 };
 
 export type MensajeEnCola = {
@@ -235,6 +287,8 @@ export type VistaSesion = {
   estado: EstadoSesion;
   modelo?: string;
   modelos: ModeloDisponible[];
+  /** El modo de permisos (`FUN-S-52`), como lo escribe Claude Code (`plan`, `acceptEdits`…). */
+  modoPermisos?: string;
   comandos: ComandoDisponible[];
   elementos: Elemento[];
   /** Los pasos de la sesión, por id: se leen con `pasoDe` y `todosLosPasos`. */
@@ -244,6 +298,8 @@ export type VistaSesion = {
   ordenAgentes: IdAgente[];
   plan: ItemPlan[];
   permisosPendientes: IdPermiso[];
+  /** Las preguntas de Claude sin responder (`DEF-229`), en orden de llegada. */
+  preguntasPendientes: IdPregunta[];
   actividad: Actividad;
   consumo: Consumo;
   turnoActual?: IdTurno;
@@ -254,10 +310,23 @@ export type VistaSesion = {
   // ── Agregados por la conversación (opcionales; los escribe el reductor) ──
   /** Llegó `hola`: hay adaptador. */
   conectada?: boolean;
+  /**
+   * El complemento dejó de hablar (`DEF-233`): cuándo lo notó Mycelium. Hasta
+   * que vuelva (`local_canal` conectado, o un `hola` de un adaptador nuevo).
+   */
+  desconectada?: number;
   turnoInicio?: number;
   ultimoTurnoFin?: number;
   /** Última vez que algo avanzó dentro del turno: el «desde» de «Pensando». */
   ultimoAvance?: number;
+  /**
+   * La hora del último evento que dice que algo pasó (no los informativos:
+   * consumo, comandos, modelo…), de la sesión o de un subagente (`FUN-M-64`).
+   * De ahí sale `Actividad.novedad`.
+   */
+  ultimaNovedad?: number;
+  /** Las tareas en segundo plano que siguen corriendo (`FUN-M-64`), por orden de inicio. */
+  tareasFondo?: TareaFondo[];
   /** La fecha local (`AAAA-MM-DD`) de la última marca de día. */
   ultimoDia?: string;
   /** El turno terminó interrumpido (hasta el próximo mensaje). */
@@ -367,6 +436,7 @@ export function vistaVacia(id: IdSesion, ahora: number): VistaSesion {
     ordenAgentes: [],
     plan: [],
     permisosPendientes: [],
+    preguntasPendientes: [],
     actividad: { verbo: "Conectando", desde: ahora, tono: "quieta" },
     consumo: { limites: [] },
     creada: ahora,

@@ -202,8 +202,8 @@ export function notaPorNombre(nombre: string): string | null {
 }
 
 /**
- * Exporta el tablero a una nota nueva en la raíz (§ 5.6): decisiones,
- * anotaciones, fijados, los pendientes abiertos y las notas tocadas, como
+ * Exporta el tablero a una nota nueva en la raíz (§ 5.6): «En curso», decisiones,
+ * anotaciones, fijados, «Para comprobar», los pendientes abiertos y las notas tocadas, como
  * `[[enlaces]]`. Devuelve su ruta.
  */
 export async function exportarTablero(
@@ -218,6 +218,7 @@ export async function exportarTablero(
   const dec = t.decisiones.filter(vivo);
   const ano = t.anotaciones.filter(vivo);
   const fij = t.fijados.filter(vivo);
+  if (t.enCurso) l.push("## En curso", "", t.enCurso.texto, "");
   if (dec.length) {
     l.push("## Decisiones", "");
     for (const d of dec) l.push(`- ${d.texto}${d.porque ? ` — porque: ${d.porque}` : ""}${d.enVault ? ` (en [[${tituloDe(d.enVault)}]])` : ""}`);
@@ -233,6 +234,15 @@ export async function exportarTablero(
     for (const f of fij) {
       if (f.tipo === "fijado_nota") l.push(`- [[${tituloDe(f.ruta)}]]${f.motivo ? ` — ${f.motivo}` : ""}`);
       else l.push(`- > ${f.extracto.replace(/\n+/g, " ")}`);
+    }
+    l.push("");
+  }
+  const pc = (t.comprobaciones ?? []).filter(vivo);
+  if (pc.length) {
+    l.push("## Para comprobar", "");
+    for (const c of pc) {
+      const marca = c.resultado === "ok" ? "[x] ✓" : c.resultado === "falla" ? "[x] ✗" : "[ ]";
+      l.push(`- ${marca} ${c.titulo ? `${c.titulo}: ` : ""}${c.texto}${c.comentario ? ` — ${c.comentario}` : ""}`);
     }
     l.push("");
   }

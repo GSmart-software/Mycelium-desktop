@@ -12,9 +12,19 @@
  * horas, las duraciones, «hace X», las cantidades y la frase de la actividad
  * son de `lib/ia/sesion/formato.ts`, la única fuente de esos textos.
  */
-import type { EstadoSesion, VistaSesion } from "@/lib/ia/sesion/modelo";
+import type { Actividad, EstadoSesion, VistaSesion } from "@/lib/ia/sesion/modelo";
 import type { IdSesion, LimiteUso } from "@/lib/ia/sesion/protocolo";
-import { diaDeLaSemana, fraseDeActividad, haceCuanto, horaCorta, horaEnPalabras, nombreVentana } from "@/lib/ia/sesion/formato";
+import {
+  actividadConTiempo,
+  diaDeLaSemana,
+  fraseDeActividad,
+  haceCuanto,
+  horaCorta,
+  horaEnPalabras,
+  nombreVentana,
+  textoTareasFondo,
+  tiempoDeActividad,
+} from "@/lib/ia/sesion/formato";
 
 /**
  * El tono con el que se pinta un estado: el color acompaña a la palabra.
@@ -39,6 +49,8 @@ export function estadoEnPalabras(v: Pick<VistaSesion, "estado" | "consumo">): { 
       return { texto: "Trabajando", tono: "trabaja" };
     case "esperando_permiso":
       return { texto: "Esperando tu permiso", tono: "aviso" };
+    case "esperando_respuesta":
+      return { texto: "Espera tu respuesta", tono: "aviso" };
     case "esperando_terminal":
       return { texto: "Espera en la terminal", tono: "aviso" };
     case "reintentando":
@@ -61,9 +73,14 @@ function textoDeLimite(limites: readonly LimiteUso[]): string {
 /** ¿Está trabajando (el nodo con anillo en glow, también al arrancar)? Para contar «N trabajan». */
 const trabaja = (f: Pick<FilaSesion, "tono">) => f.tono === "trabaja";
 
-/** ¿Ya hace algo que la línea de actividad sepa decir? (Al arrancar, no: dice «Arrancando».) */
+/**
+ * ¿La línea de estado es la de actividad? Si trabaja (al arrancar no: dice
+ * «Arrancando»), si espera algo (tu permiso, tu respuesta, un reintento) o si
+ * falló o llegó al límite: la frase dice qué y por qué (`FUN-M-64`), donde la
+ * palabra del estado solo diría «Esperando tu permiso» o «Error».
+ */
 const conActividad = (f: Pick<FilaSesion, "tono" | "estado">) =>
-  trabaja(f) && f.estado !== "sin_conexion" && f.estado !== "arrancando";
+  f.estado !== "sin_conexion" && f.estado !== "arrancando" && (f.tono === "trabaja" || f.tono === "aviso" || f.tono === "error");
 
 /**
  * ¿La sesión tiene proceso? Terminada, no; si no, la lanzó esta corrida, es una
@@ -101,8 +118,19 @@ export type FilaSesion = {
   /** La palabra del estado y su tono (`estadoEnPalabras`). */
   texto: string;
   tono: Tono;
-  /** La línea de actividad en una frase (`fraseDeActividad`). */
+  /** La línea de actividad en una frase (`fraseDeActividad`), sin el tiempo. */
   frase: string;
+  /**
+   * Lo de la actividad que hace falta para decir lo que lleva y si está sin
+   * novedades (`tiempoDeActividad`, `FUN-M-64`). Cambian con la actividad, no
+   * con cada evento (`novedad` va al minuto).
+   */
+  clase?: Actividad["clase"];
+  clasePaso?: Actividad["clasePaso"];
+  desde: number;
+  novedad?: number;
+  /** «1 comando en segundo plano» (`textoTareasFondo`), si queda alguno. */
+  fondo?: string;
   /** Cuántos permisos esperan respuesta. */
   permisos: number;
   /** La línea dice «Lista · hace X» (`lineaConHace`). */
@@ -134,6 +162,11 @@ export function filaDeVista(v: VistaSesion, previa?: FilaSesion): FilaSesion {
     texto: e.texto,
     tono: e.tono,
     frase: fraseDeActividad(v.actividad),
+    clase: v.actividad.clase,
+    clasePaso: v.actividad.clasePaso,
+    desde: v.actividad.desde,
+    novedad: v.actividad.novedad,
+    fondo: textoTareasFondo(v.tareasFondo),
     permisos: v.permisosPendientes.length,
     conHace,
     hace: conHace ? v.actualizada : undefined,
@@ -153,6 +186,11 @@ function mismaFila(a: FilaSesion, b: FilaSesion): boolean {
     a.texto === b.texto &&
     a.tono === b.tono &&
     a.frase === b.frase &&
+    a.clase === b.clase &&
+    a.clasePaso === b.clasePaso &&
+    a.desde === b.desde &&
+    a.novedad === b.novedad &&
+    a.fondo === b.fondo &&
     a.permisos === b.permisos &&
     a.conHace === b.conHace &&
     a.hace === b.hace &&
@@ -178,19 +216,37 @@ export function filasDe(
   return cambio ? filas : (previas as Record<IdSesion, FilaSesion>);
 }
 
+/** Qué espera del usuario una sesión que espera: «espera tu respuesta» (una pregunta de Claude) o «espera tu permiso». */
+export const queEspera = (f: Pick<FilaSesion, "estado">, varias = false) =>
+  f.estado === "esperando_respuesta" ? (varias ? "esperan tu respuesta" : "espera tu respuesta") : varias ? "esperan tu permiso" : "espera tu permiso";
+
 /** ¿Espera algo del usuario? (El punto ámbar del rail.) */
 export const filaEspera = (f: Pick<FilaSesion, "estado" | "permisos">) =>
-  f.estado === "esperando_permiso" || f.estado === "esperando_terminal" || f.permisos > 0;
+  f.estado === "esperando_permiso" || f.estado === "esperando_respuesta" || f.estado === "esperando_terminal" || f.permisos > 0;
 
 /**
- * La línea de estado de una sesión (spec § 3.3): si trabaja, su línea de
- * actividad abreviada (`fraseDeActividad`); si no, la palabra del estado.
+ * La línea de estado de una sesión (spec § 3.3 y `FUN-M-64`): **qué espera y
+ * desde cuándo**, el mismo texto en el panel de sesiones y en la línea de
+ * actividad. Si trabaja o espera algo, su línea de actividad abreviada con lo
+ * que lleva («Ejecutando npm test · 4 min», «Esperando tu permiso para git
+ * commit · 2 min», «Esperando a 2 agentes · 12 min · sin novedades hace 4
+ * min»); quieta, «Lista», lo que sigue en segundo plano y «hace X»; si no, la
+ * palabra del estado.
  */
 export function lineaDeFila(f: FilaSesion, ahora = Date.now()): string {
-  if (conActividad(f)) return f.frase;
-  if (f.conHace && f.hace !== undefined) return `Lista · ${haceCuanto(f.hace, ahora)}`;
+  if (conActividad(f)) {
+    const t = tiempoDeActividad(f, ahora);
+    return [f.frase, t.lleva, t.sinNovedades].filter(Boolean).join(" · ");
+  }
+  if (f.estado === "quieta" && (f.fondo || (f.conHace && f.hace !== undefined))) {
+    return ["Lista", f.fondo, f.conHace && f.hace !== undefined ? haceCuanto(f.hace, ahora) : undefined].filter(Boolean).join(" · ");
+  }
   return f.texto;
 }
+
+/** ¿La línea de estado cambia con el reloj? («hace X», lo que lleva, «sin novedades».) */
+export const filaConReloj = (f: Pick<FilaSesion, "conHace" | "clase" | "tono" | "estado">) =>
+  f.conHace || (conActividad(f) && actividadConTiempo(f.clase));
 
 /**
  * El resumen de todas las sesiones para la barra de estado de Mycelium (spec
@@ -203,14 +259,15 @@ export function resumenDeSesiones(filas: readonly FilaSesion[]): { texto: string
   const esperan = vivas.filter(filaEspera);
   if (vivas.length === 1) {
     const v = vivas[0];
-    const texto = trabaja(v) ? v.frase : v.texto;
+    // La misma frase que su línea de estado, sin el reloj: la barra no tiene uno.
+    const texto = conActividad(v) ? v.frase : v.estado === "quieta" && v.fondo ? `Lista · ${v.fondo}` : v.texto;
     return { texto: `Claude · ${texto}`, tono: v.tono };
   }
   const partes: string[] = [];
   const nTrabajan = vivas.filter(trabaja).length;
   if (nTrabajan > 0) partes.push(nTrabajan === 1 ? "1 trabaja" : `${nTrabajan} trabajan`);
-  if (esperan.length === 1) partes.push(`${esperan[0].titulo} espera tu permiso`);
-  else if (esperan.length > 1) partes.push(`${esperan.length} esperan tu permiso`);
+  if (esperan.length === 1) partes.push(`${esperan[0].titulo} ${queEspera(esperan[0])}`);
+  else if (esperan.length > 1) partes.push(`${esperan.length} ${queEspera(esperan.every((f) => f.estado === "esperando_respuesta") ? esperan[0] : { estado: "esperando_permiso" }, true)}`);
   if (partes.length === 0) partes.push(vivas.length === 1 ? "1 sesión lista" : `${vivas.length} sesiones listas`);
   const tono: Tono = esperan.length > 0 ? "aviso" : vivas.some((v) => v.estado === "error") ? "error" : nTrabajan > 0 ? "trabaja" : "quieta";
   return { texto: `Claude · ${partes.join(" · ")}`, tono };

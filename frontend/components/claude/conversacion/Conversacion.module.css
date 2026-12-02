@@ -240,6 +240,26 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .avisosPermiso li { display: flex; gap: 6px; align-items: flex-start; }
 .avisosPermiso .ico { width: 14px; height: 14px; margin-top: 2px; flex: none; }
 .compuerta pre.desplazable { max-height: 16em; overflow: auto; }
+/* ── Una pregunta de Claude (DEF-229): una compuerta con opciones ── */
+.tarjetaPregunta form { display: flex; flex-direction: column; gap: 10px; }
+.pq { border: 0; margin: 0; padding: 0; min-width: 0; }
+.pqLeyenda { padding: 0; margin: 0 0 6px; font-size: 13px; line-height: 1.45; color: var(--mic-text-primary); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.pqLeyenda small { color: var(--cv-tenue); font-size: 12px; }
+.pqChip { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; color: var(--cv-aviso-txt); border: 1px solid color-mix(in srgb, var(--cv-aviso) 55%, transparent); white-space: nowrap; }
+.pqOpciones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pqOpcion { display: flex; align-items: flex-start; gap: 8px; padding: 4px 8px; margin-left: -8px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
+.pqOpcion:hover { background: var(--mic-bg-hover); }
+.pqOpcion input { margin: 3px 0 0; flex: none; accent-color: var(--cv-aviso); }
+.pqOpcion input:focus-visible { outline: 2px solid var(--mic-accent, var(--cv-enlace)); outline-offset: 2px; }
+.pqMarcada { background: color-mix(in srgb, var(--cv-aviso) 12%, transparent); }
+.pqTx { display: flex; flex-direction: column; min-width: 0; }
+.pqTx b { font-weight: 600; color: var(--mic-text-primary); }
+.pqTx small { color: var(--cv-tenue); font-size: 12px; line-height: 1.4; }
+.pq[disabled] .pqOpcion { cursor: default; }
+.compuerta pre.pqPrevia { margin: 4px 0 6px 22px; padding: 6px 8px; border-radius: 6px; background: var(--mic-bg-canvas); border: 1px solid var(--mic-border); }
+.pqCampo { width: 100%; min-width: 0; font: inherit; font-size: 12.5px; background: var(--mic-bg-canvas); color: var(--mic-text-primary); border: 1px solid var(--mic-border); border-radius: 8px; padding: 3px 8px; }
+.pqOtro { margin: 2px 0 0 22px; width: calc(100% - 22px); }
+.pqCampo::placeholder { color: var(--cv-tenue); }
 .acc { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .atajo { margin-left: auto; font-size: 11px; display: flex; gap: 4px; }
 .motivo { display: flex; gap: 6px; margin-top: 8px; }
@@ -451,3 +471,14 @@ button.lin:hover { background: var(--mic-bg-hover); }
 }
 .cargarAnteriores .ico { width: 12px; height: 12px; }
 .cargarAnteriores:hover, .cargarAnteriores:focus-visible { color: var(--mic-text-primary); border-color: var(--mic-accent); }
+.compuerta .pqPlan { max-height: 22em; overflow: auto; margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: var(--mic-bg-canvas); border: 1px solid var(--mic-border); font-size: 13px; }
+
+/* Las tareas en segundo plano (FUN-M-64): filas como las de los subagentes, que no abren nada; el nodo es un cuadrado, el de un comando. */
+.subagentes .fondo { cursor: default; }
+.fondo .subagenteNodo { border-radius: 2px; }
+.fondo .subagenteAhora code { font-size: 11px; }
+
+/* El selector del modo de permisos (`FUN-S-52`): la forma del de modelo; plan y los modos que no preguntan, a la vista. */
+.modo[data-modo='plan'] { border-color: color-mix(in srgb, var(--mic-accent) 55%, var(--mic-border)); background: color-mix(in srgb, var(--mic-accent) 12%, transparent); }
+.modo[data-modo='acceptEdits'], .modo[data-modo='auto'] { border-color: color-mix(in srgb, var(--cv-aviso) 50%, var(--mic-border)); }
+.modo[data-modo='bypassPermissions'] { border-color: var(--mic-callout-error-border); background: color-mix(in srgb, var(--mic-callout-error-border) 12%, transparent); }

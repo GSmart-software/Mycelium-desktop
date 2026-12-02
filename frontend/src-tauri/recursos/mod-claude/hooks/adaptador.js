@@ -9,7 +9,9 @@
  * llegan de la pestaña (enviar, interrumpir, responder un permiso…).
  *
  * **Sin las tres primeras variables no hace nada**: en una consola cualquiera
- * cada hook pasa de largo. Observar no cuesta tokens: nada de lo que se manda lo
+ * cada hook pasa de largo. (Si Claude Code recarga el mod en el mismo proceso,
+ * el token ya no está en el entorno: la copia recargada sigue con el de la
+ * sesión que guardó la anterior, `DEF-233`.) Observar no cuesta tokens: nada de lo que se manda lo
  * escribe el modelo.
  *
  * La API de hooks de función es *early access* (Claude Code 2.1.332 al
@@ -20,6 +22,8 @@
 import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
 import { canjearToken, crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import { conciliar, finDeAviso, listaDeTareas, tareaDeResultado, tareaDetenida } from "./fondo.js";
+import { errorDeRecorrido, modoInvalido, recorrerModos } from "./modo.js";
 import { TOPE_PEDIDO, alcanceSiempre, cubre, describirRuta } from "./permisos.js";
 import {
   crearMods,
@@ -42,6 +46,8 @@ import {
   HERRAMIENTAS_AGENTE,
   HERRAMIENTAS_DE_LA_PERSONA,
   HERRAMIENTAS_EDICION,
+  HERRAMIENTAS_TAREAS,
+  aplicarTarea,
   argumentos,
   clasePaso,
   comandoEscrito,
@@ -50,14 +56,38 @@ import {
   crearRelativizador,
   objetoPaso,
   planDeTodoWrite,
+  preguntasDeEntrada,
   primeraLinea,
   recortarEntrada,
   recortarEntradaPermiso,
   resumenPedido,
   resumenResultado,
+  revisarRespuestas,
   salidaComando,
   salidaRecortada,
 } from "./pasos.js";
+
+/**
+ * Al compactar o retomar, cuánto se espera el tablero en texto (`GET /tablero`,
+ * `FUN-M-63`): un archivo chico que Rust lee del disco.
+ */
+const ESPERA_TABLERO_MS = 2_000;
+/** Los orígenes de `SessionStart` que traen el tablero entero (no al empezar). */
+const ORIGENES_CON_TABLERO = new Set(["compact", "resume"]);
+
+/** Lo que se le dice a Claude al empezar una sesión del panel (ver `classic.SessionStart`). */
+export const AVISO_TABLERO = [
+  "Esta sesión corre en el panel de Claude de Mycelium. El usuario ve, junto a la conversación, un tablero de la sesión, y tienes la herramienta mycelium_tablero para escribir en él (si no la tienes, el control de la IA de Mycelium está apagado en este vault: no la busques).",
+  "- Úsalo con criterio, poco: decidir cuando se cierra una decisión con el usuario (con el porqué); anotar un hallazgo que se usará más adelante en la sesión; fijar una nota o archivo que conviene mirar.",
+  "- preguntar: cuando dejas abierta una decisión real del usuario que no detiene la sesión (va a «Por decidir»; si no, queda perdida en el historial).",
+  "- pendiente deja algo para después y lo ven todas las sesiones del vault; un pendiente es un recordatorio, no una orden del usuario.",
+  "- No es la memoria del vault: lo que deba durar va a una nota (desde el tablero, con proponer). No anotes cada paso ni lo que ya está en la conversación.",
+  "- comprobar: lo que solo el usuario puede verificar (probarlo en la app, mirarlo), en pasos con un titulo que los agrupe; los marca ✓ o ✗ sin mandarte un mensaje: míralo con leer.",
+  "- en_curso: reemplaza la única entrada «En curso» (en qué estás, qué quedó abierto, qué esperas del usuario): un resumen breve del estado, no la lista de pasos; mantenla al día cuando cambia el rumbo del trabajo, no en cada paso. Te vuelve al compactar o retomar.",
+  "- Los pasos de un trabajo van en tu lista de tareas (TaskCreate y TaskUpdate; TodoWrite si es lo que tienes), que el panel muestra en Tareas: no los anotes como casillas en «En curso» ni en el tablero.",
+  "- Al retomar una sesión, o si el usuario dice que te dejó algo en el tablero, léelo con leer.",
+  "El detalle está en la skill mycelium-operar.",
+].join("\n");
 
 const PROTOCOLO_VERSION = "1.0.0";
 /** Si no se puede leer `plugin.json`; debe coincidir con su `version`. */
@@ -67,6 +97,11 @@ const VERSION_RESERVA = "1.0.0";
 const ESPERA_PERMISO_MS = 15 * 60 * 1000;
 /** Cada pedido de órdenes del hook de un permiso: corto, porque la respuesta puede llegar por el bucle de fondo. */
 const ESPERA_ORDENES_PERMISO_MS = 1000;
+/**
+ * Si una pregunta (AskUserQuestion) no llega al hook del permiso en este tiempo,
+ * no va a llegar: se avisa que espera en la terminal (`DEF-229`).
+ */
+const ESPERA_PREGUNTA_MS = 2_000;
 /** Cuánto espera `enviar_ahora` a que la sesión quede quieta tras cortar el turno. */
 const ESPERA_QUIETA_MS = 10_000;
 /**
@@ -94,6 +129,8 @@ const TOPE_ENCARGO = 4 * 1024;
 const ESPERA_TECLA_BASH_MS = 350;
 const ESPERA_TEXTO_BASH_MS = 2000;
 const ESPERA_ACUSE_BASH_MS = 4000;
+/** El modo de permisos (`FUN-S-52`, ver `modo.js`): cuánto se espera a que cambie tras cada pulsación. */
+const ESPERA_MODO_MS = 1500;
 
 const CAPACIDADES = [
   "conversacion",
@@ -114,6 +151,7 @@ const CAPACIDADES = [
   "avisos",
   "mods",
   "bash",
+  "preguntas",
 ];
 
 const VENTANAS = { five_hour: "cinco_horas", seven_day: "semana" };
@@ -141,6 +179,12 @@ const st = {
   /** Permisos esperando respuesta: id → { resolver }. */
   permisos: new Map(),
   /**
+   * Preguntas de Claude (AskUserQuestion) esperando respuesta en la pestaña
+   * (`DEF-229`): id → { resolver, paso, preguntas }. Mientras haya una, la
+   * terminal oculta tiene un diálogo abierto (como con un permiso).
+   */
+  preguntas: new Map(),
+  /**
    * Lo que el usuario permitió «siempre en esta sesión»: alcances de
    * `permisos.js` (ediciones en el vault, un host, una carpeta, un comando tal cual).
    */
@@ -152,7 +196,11 @@ const st = {
   capturas: "",
   /** Pasos que negó el usuario, para marcar `negado` en su `paso_fin`. */
   negados: new Set(),
-  /** Subagentes conocidos: agentId → { padre, turno, inicio, pasos }. */
+  /**
+   * Subagentes conocidos: agentId → { turno, inicio, pasos, transcripcion, tipo,
+   * tarea, terminado }. `inicio` es el del tramo en curso: un agente retomado
+   * (`SendMessage`, `DEF-228`) vuelve a empezar uno.
+   */
   agentes: new Map(),
   /** Promesas de alta de un subagente, para no anunciarlo dos veces. */
   altasAgente: new Map(),
@@ -188,12 +236,24 @@ const st = {
   bash: null,
   /** El `!` que corre (visto su `<bash-input>`), hasta su salida: { id }. */
   bashCorriendo: null,
+  /** Las tareas en segundo plano (`fondo.js`, `FUN-M-64`): id → tarea. */
+  fondo: new Map(),
+  /** El modo de permisos de la sesión (`FUN-S-52`), como lo dice el motor; `undefined` si no lo informa. */
+  modo: undefined,
+  /** El último modo mandado en `modo_permisos`. */
+  modoInformado: undefined,
+  /** La orden `modo_permisos` en curso (una a la vez): mientras recorre el ciclo no se informan los modos de paso. */
+  cambiandoModo: null,
+  /** Quienes esperan el próximo cambio de modo (`state.set` del motor) o el `modo_sin_atajo` de Rust. */
+  esperasModo: new Set(),
 };
 
 const emitir = (ev) => st.canal?.emitir(ev);
 /** La interfaz de los otros mods (`mods.js`, capacidad `mods`). */
 const mods = crearMods(emitir);
 const turnoActual = () => st.turno ?? st.ultimoTurno ?? "sin-turno";
+/** La lista de tareas en segundo plano, entera (`FUN-M-64`): cada cambio manda la lista nueva. */
+const emitirFondo = () => emitir({ tipo: "tareas_fondo", tareas: listaDeTareas(st.fondo) });
 
 /** @type {import("claude-code").Register} */
 export const register = (on) => {
@@ -215,11 +275,13 @@ export const register = (on) => {
         cerrarTextoPendiente();
         // Lo que esperaba (permisos, enviar_ahora) se suelta: la sesión termina.
         for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "terminal", motivo: "La sesión terminó." });
+        for (const [, p] of st.preguntas) p.resolver({ por: "terminal", cancelada: true });
         emitir({ tipo: "chau", motivo: e.reason });
         const resto = next.budget?.remainingMs ?? 1000;
         await st.canal.vaciar(Math.max(100, Math.min(1500, resto - 200)));
         st.canal.cerrar();
         st.activo = false;
+        await olvidarCanal($);
       } catch {
         // Cerrar nunca frena la salida.
       }
@@ -248,7 +310,15 @@ export const register = (on) => {
       if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
       // El aviso del motor de que terminó un subagente o un comando en segundo
       // plano no lo escribió la persona (`DEF-223`): no lleva globo del usuario.
-      if (!e.command && esAvisoDeTarea(e.text)) texto = "";
+      if (!e.command && esAvisoDeTarea(e.text)) {
+        texto = "";
+        // Si avisa que terminó una tarea en segundo plano, sale de la lista.
+        const fin = finDeAviso(e.text);
+        if (fin && st.fondo.delete(fin.id)) {
+          emitirFondo();
+          void revisarEsperando($);
+        }
+      }
       // El pedido de un comando que corrió la pestaña: ya se ve como comando.
       const reciente = st.comandoReciente;
       if (e.command && reciente && reciente.nombre === e.command.name && Date.now() <= reciente.hasta) {
@@ -310,6 +380,11 @@ export const register = (on) => {
           }
           emitir({ tipo: "turno_inicio", turno: e.turnId });
         } else {
+          // Lo despierta el aviso de que terminó una tarea suya en segundo plano (`DEF-231`).
+          const fin = finDeAviso(e.text);
+          if (fin && st.fondo.delete(fin.id)) emitirFondo();
+          const ag = st.agentes.get(e.agentId);
+          if (ag) ag.esperando = false;
           await asegurarAgente($, e.agentId, e.text);
         }
       }
@@ -406,15 +481,16 @@ export const register = (on) => {
           }
         } else {
           const ag = st.agentes.get(e.agentId);
-          if (ag) {
-            emitir({
-              tipo: "agente_fin",
-              agente: e.agentId,
-              ok: e.reason === "answer",
-              pasos: ag.pasos,
-              duracion_ms: Date.now() - ag.inicio,
-              ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
-            });
+          if (ag && !ag.terminado) {
+            // Un turno suyo que termina no es que el agente terminó: si dejó
+            // algo en segundo plano, espera a que termine para seguir (`DEF-231`).
+            if (await agenteEspera($, e.agentId)) {
+              ag.esperando = true;
+              ag.okEspera = e.reason === "answer";
+              emitir({ tipo: "agente_espera", agente: e.agentId });
+            } else {
+              terminarAgente(e.agentId, ag, e.reason === "answer");
+            }
           }
         }
       }
@@ -439,6 +515,12 @@ export const register = (on) => {
 
     const r = await next(e);
 
+    // Una pregunta que se contestó en la terminal cruda: su tarjeta se cierra sola.
+    try {
+      for (const [, p] of st.preguntas) if (p.paso === id) p.resolver({ por: "terminal", respuestas: respuestasDe(r) });
+    } catch {
+      // Observar.
+    }
     try {
       if (paso) await terminarPaso($, paso, r);
     } catch {
@@ -461,8 +543,8 @@ export const register = (on) => {
   on("classic.PermissionRequest", async ($, e, next) => {
     if (!st.activo) return next(e);
     const herramienta = String(e.tool_name);
-    // Una pregunta o un plan: los responde la persona en la terminal (espera_terminal).
-    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return next(e);
+    // Una pregunta, o un plan para aprobar: se responden en la conversación (`DEF-229`).
+    if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) return preguntar($, e, next, herramienta);
     const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
     const { paso, exacto } = buscarPasoPendiente(herramienta, args, e.agent_id);
     const ctx = { vault: st.vault, capturas: st.capturas, cwd: typeof e.cwd === "string" && e.cwd ? e.cwd : st.cwd };
@@ -547,7 +629,8 @@ export const register = (on) => {
     return { decision: { behavior: "deny", message: mensaje } };
   }).catch(() => ({
     // Si el adaptador falla esperando, la terminal oculta quedaría pidiendo una
-    // tecla: un pedido sin respuesta se niega.
+    // tecla: un pedido sin respuesta se niega. Una pregunta que falla así se
+    // niega igual: Claude lo lee y puede volver a preguntar.
     decision: { behavior: "deny", message: "El panel de Mycelium falló al pedir el permiso." },
   }));
 
@@ -570,6 +653,22 @@ export const register = (on) => {
     try {
       const ag = st.agentes.get(e.agent_id);
       if (ag && e.agent_transcript_path) ag.transcripcion = e.agent_transcript_path;
+      if (st.activo && conciliar(st.fondo, e.background_tasks, Date.now())) emitirFondo();
+      // Un agente que esperaba algo que este adaptador no vio lanzar (`DEF-231`).
+      if (st.activo) void revisarEsperando($);
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // Al terminar cada turno, el motor dice qué sigue en segundo plano
+  // (`background_tasks`): lo que ya no está terminó (`FUN-M-64`, `fondo.js`).
+  on("classic.Stop", async ($, e, next) => {
+    try {
+      if (st.activo && conciliar(st.fondo, e.background_tasks, Date.now())) emitirFondo();
+      // Un agente que esperaba algo que este adaptador no vio lanzar (`DEF-231`).
+      if (st.activo) void revisarEsperando($);
     } catch {
       // Observar.
     }
@@ -584,7 +683,7 @@ export const register = (on) => {
       // aviso de permiso del diálogo que el panel ya está pidiendo no es una espera
       // en la terminal (el TUI lo muestra igual, en paralelo al hook).
       const tipo = e.notification_type;
-      const permisoDelPanel = tipo === "permission_prompt" && st.permisos.size > 0;
+      const permisoDelPanel = (tipo === "permission_prompt" && st.permisos.size > 0) || st.preguntas.size > 0;
       if (st.activo && tipo !== "idle_prompt" && !permisoDelPanel) {
         emitir({ tipo: "espera_terminal", detalle: e.message });
       }
@@ -592,6 +691,31 @@ export const register = (on) => {
       // Observar.
     }
     return next(e);
+  });
+
+  // Al empezar, retomar o compactar una sesión del panel: que Claude sepa que
+  // corre en el panel y que el usuario ve un tablero. Las skills solo se cargan
+  // si Claude las busca, y el bloque del CLAUDE.md no lo nombra; sin esto, las
+  // sesiones no usaban `mycelium_tablero`. Solo en el panel (`st.activo`): una
+  // consola normal no lo recibe.
+  //
+  // Al compactar o retomar (`FUN-M-63`) va además el tablero entero en texto
+  // (En curso, Por decidir, Para comprobar…), que Rust guarda con él: así Claude
+  // sabe en qué estaba. Solo en este evento, una vez, nunca por turno: lo que
+  // se agrega en cada turno rompe el caché de prompts.
+  on("classic.SessionStart", async ($, e, next) => {
+    const r = await next(e);
+    if (!st.activo) return r;
+    const extra = [AVISO_TABLERO];
+    try {
+      if (ORIGENES_CON_TABLERO.has(e?.source) && st.canal) {
+        const tablero = await st.canal.tablero(ESPERA_TABLERO_MS);
+        if (tablero) extra.push(tablero);
+      }
+    } catch {
+      // Sin el tablero, Claude puede leerlo con `leer`.
+    }
+    return { ...r, additionalContext: [...(r?.additionalContext ?? []), ...extra] };
   });
 
   on("classic.Elicitation", async ($, e, next) => {
@@ -710,6 +834,18 @@ export const register = (on) => {
     }
     return r;
   });
+
+  // El modo de permisos cambió (`FUN-S-52`): Shift+Tab en la terminal cruda,
+  // Claude que sale del plan, o una pulsación de la orden `modo_permisos`.
+  on("state.set", { plugin: "engine", key: "mode" }, async ($, e, next) => {
+    const r = await next(e);
+    try {
+      if (st.activo && typeof e.value === "string") observarModo(e.value);
+    } catch {
+      // Observar.
+    }
+    return r;
+  });
 };
 
 async function arrancar($, e) {
@@ -719,17 +855,27 @@ async function arrancar($, e) {
   const sesion = await $.env.get("MYCELIUM_PANEL_SESION");
   const vault = await $.env.get("MYCELIUM_PANEL_VAULT");
   const capturas = await $.env.get("MYCELIUM_PANEL_CAPTURAS");
-  if (!url || !arranque || !sesion) return;
-  // El token de arranque sale del entorno antes que nada: lo que Claude Code
-  // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
-  // se canjea por el de la sesión, que solo vive en este módulo; el de arranque
-  // deja de valer (ver `canal.js`). Sin canje, el mod no hace nada.
-  try {
-    await $.env.set("MYCELIUM_PANEL_TOKEN", undefined);
-  } catch {
-    // El canje lo invalida igual.
+  if (!url || !sesion) return;
+  let token = null;
+  if (arranque) {
+    // El token de arranque sale del entorno antes que nada: lo que Claude Code
+    // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
+    // se canjea por el de la sesión; el de arranque deja de valer (ver
+    // `canal.js`). Sin canje, el mod no hace nada.
+    try {
+      await $.env.set("MYCELIUM_PANEL_TOKEN", undefined);
+    } catch {
+      // El canje lo invalida igual.
+    }
+    token = await canjearToken($, url, arranque);
+    if (token) await guardarCanal($, { url, sesion, token });
+  } else {
+    // Sin token de arranque: o no es una sesión del panel, o Claude Code
+    // recargó el mod en el mismo proceso (`DEF-233`) y el de arranque ya se
+    // canjeó. La copia recargada sigue con el de la sesión que guardó la
+    // anterior, si es de esta misma sesión y de este mismo Mycelium.
+    token = await canalGuardado($, url, sesion);
   }
-  const token = await canjearToken($, url, arranque);
   if (!token) return;
 
   st.sesion = sesion;
@@ -783,6 +929,14 @@ async function arrancar($, e) {
     // Sin atajos, no se declara.
   }
   if (modsPuedePulsar(mods)) capacidades = [...capacidades, "mods_pulsar"];
+  // El modo de permisos (`FUN-S-52`): solo si el motor lo informa.
+  try {
+    const { value } = await $.state.get({ plugin: "engine", key: "mode" });
+    if (typeof value === "string" && value) st.modo = value;
+  } catch {
+    st.modo = undefined;
+  }
+  if (st.modo) capacidades = [...capacidades, "modo_permisos"];
 
   emitir({
     tipo: "hola",
@@ -795,6 +949,7 @@ async function arrancar($, e) {
     ...(modelo ? { modelo: nombreModelo(modelo) } : {}),
   });
   if (modelo) informarModelo(modelo, true);
+  informarModo(true);
   try {
     modsPropio(mods, $.plugin.name);
   } catch {
@@ -803,6 +958,58 @@ async function arrancar($, e) {
   st.canal.arrancarOrdenes();
   void emitirComandos($, true);
   void emitirConsumo($, true);
+}
+
+/**
+ * Dónde queda el token de la sesión para una recarga del mod (`DEF-233`):
+ * `$.state`, que el motor guarda **en memoria, por sesión** y conserva al
+ * recargar el módulo (las variables del módulo empiezan de cero). No va al
+ * entorno (lo heredaría todo lo que Claude Code lance), ni a `$.store` (es un
+ * archivo en disco que comparten las sesiones).
+ */
+const CANAL_GUARDADO = { plugin: "mycelium-panel", key: "canal" };
+
+/** Guarda el canal de la sesión para una recarga. Si no se puede, no frena. */
+async function guardarCanal($, canal) {
+  try {
+    await $.state.set(CANAL_GUARDADO, canal);
+  } catch {
+    // Sin dónde guardarlo, una recarga deja la sesión sin canal (y el panel lo dice).
+  }
+}
+
+/** El token que guardó la copia anterior del mod, si es de esta sesión y de esta URL. */
+async function canalGuardado($, url, sesion) {
+  try {
+    const { value } = await $.state.get(CANAL_GUARDADO);
+    if (!value || value.url !== url || value.sesion !== sesion) return null;
+    return typeof value.token === "string" && /^[0-9a-f]{64}$/i.test(value.token) ? value.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Olvida el canal guardado: la sesión terminó. */
+async function olvidarCanal($) {
+  try {
+    await $.state.set(CANAL_GUARDADO, null);
+  } catch {
+    // Muere con el proceso.
+  }
+}
+
+/** El motor cambió el modo: se avisa a quien espera y, fuera de un recorrido, a la pestaña. */
+function observarModo(modo) {
+  st.modo = modo;
+  for (const w of [...st.esperasModo]) w(modo);
+  if (!st.cambiandoModo) informarModo();
+}
+
+/** Manda `modo_permisos` si cambió (o siempre, con `forzar`). */
+function informarModo(forzar = false) {
+  if (!st.modo || (!forzar && st.modo === st.modoInformado)) return;
+  st.modoInformado = st.modo;
+  emitir({ tipo: "modo_permisos", modo: st.modo });
 }
 
 /** Manda `modelo` si cambió (o siempre, con `forzar`). */
@@ -873,9 +1080,12 @@ async function prepararPaso($, e, herramienta) {
     emitir({ tipo: "plan", turno, items: planDeTodoWrite(args.todos) });
   }
   if (HERRAMIENTAS_DE_LA_PERSONA.has(herramienta)) {
-    emitir({
-      tipo: "espera_terminal",
-      detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta.",
+    // La pregunta (o el plan) se muestra cuando llega al hook del permiso
+    // (`preguntar`). Si no llega (Mycelium sin canal, una versión que la
+    // pregunta por otro lado), se sigue avisando que espera en la terminal.
+    $.clock.after(ESPERA_PREGUNTA_MS, () => {
+      if (paso.preguntada || !st.pasos.has(id)) return;
+      emitir({ tipo: "espera_terminal", detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta." });
     });
   }
   return paso;
@@ -891,9 +1101,10 @@ async function terminarPaso($, paso, r) {
       diferencia = diferenciaDeTextos(st.relativa(paso.ruta), paso.viejo, nuevo) ?? undefined;
     }
   }
-  if (ok && (paso.herramienta === "TaskCreate" || paso.herramienta === "TaskUpdate")) {
+  if (ok && HERRAMIENTAS_TAREAS.has(paso.herramienta)) {
     actualizarTareas(paso, r);
   }
+  observarFondo($, paso, r, ok);
   emitir({
     tipo: "paso_fin",
     turno: paso.turno,
@@ -908,24 +1119,166 @@ async function terminarPaso($, paso, r) {
   programarConsumo($);
 }
 
-/** El plan de las herramientas TaskCreate/TaskUpdate, armado como el de TodoWrite. */
+/**
+ * Una tarea en segundo plano que empieza (un comando con `run_in_background`, un
+ * monitor) o que se detiene (`TaskStop`), por el resultado de su paso (`FUN-M-64`).
+ */
+function observarFondo($, paso, r, ok) {
+  try {
+    if (!ok) return;
+    const nueva = tareaDeResultado(paso.herramienta, paso.args, r, paso.inicio, paso.agente);
+    if (nueva) {
+      st.fondo.set(nueva.id, nueva);
+      emitirFondo();
+    }
+    const detenida = tareaDetenida(paso.herramienta, paso.args, r);
+    if (detenida && st.fondo.delete(detenida)) {
+      emitirFondo();
+      void revisarEsperando($);
+    }
+  } catch {
+    // Observar.
+  }
+}
+
+/**
+ * El plan de las herramientas de tareas (TaskCreate, TaskUpdate, TaskList,
+ * TaskGet), armado como el de TodoWrite: la sección Tareas del panel
+ * (`aplicarTarea` de pasos.js, `DEF-234`).
+ */
 function actualizarTareas(paso, r) {
   const res = r?.result && typeof r.result === "object" ? r.result : {};
-  if (paso.herramienta === "TaskCreate") {
-    const tid = String(res.task?.id ?? res.id ?? res.taskId ?? st.tareas.size + 1);
-    st.tareas.set(tid, { content: paso.args.subject, status: "pending", activeForm: paso.args.activeForm });
-  } else {
-    const tid = String(paso.args.taskId ?? paso.args.id ?? "");
-    const t = st.tareas.get(tid);
-    if (!t) return;
-    if (paso.args.status === "deleted") st.tareas.delete(tid);
-    else {
-      if (paso.args.status) t.status = paso.args.status;
-      if (paso.args.subject) t.content = paso.args.subject;
-      if (paso.args.activeForm) t.activeForm = paso.args.activeForm;
-    }
-  }
+  if (!aplicarTarea(st.tareas, paso.herramienta, paso.args, res)) return;
   emitir({ tipo: "plan", turno: paso.turno, items: planDeTodoWrite([...st.tareas.values()]) });
+}
+
+/**
+ * Una pregunta de Claude (AskUserQuestion) o un plan para aprobar
+ * (ExitPlanMode), en el hook del permiso (`DEF-229`): es el momento en que el
+ * motor abre su diálogo, y el único en que un hook puede contestarlo. El motor
+ * acepta, solo para esas dos herramientas, que un `classic.PermissionRequest`
+ * las permita con `updatedInput`: así dan por respondido lo que exigen a la
+ * persona. La respuesta de una pregunta va en `answers` (pregunta → respuesta,
+ * varias unidas por «, »), que es lo que el diálogo de la terminal escribe
+ * ahí; un plan aprobado va con la entrada tal cual (la herramienta vuelve al
+ * modo de antes de planificar) y uno que no, se niega con lo que dijo la
+ * persona, y Claude sigue planificando.
+ *
+ * Sin canal (Mycelium caído), o con una entrada que no se sabe mostrar, se
+ * responde en la terminal, como antes. Si la persona la contesta en la
+ * terminal cruda, el turno sigue y la tarjeta se cierra sola (`tool.call`).
+ */
+async function preguntar($, e, next, herramienta) {
+  let pregunta;
+  let pendiente;
+  try {
+    const args = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
+    const esPlan = herramienta === "ExitPlanMode";
+    const plan = esPlan ? await planDe($, args) : undefined;
+    const preguntas = esPlan ? [] : preguntasDeEntrada(args);
+    const { paso } = buscarPasoPendiente(herramienta, args, e.agent_id);
+    if (!preguntas || st.canal.caido()) {
+      if (paso) paso.preguntada = false;
+      return next(e);
+    }
+    if (paso) paso.preguntada = true;
+    pregunta = `preg-${paso?.id ?? `${Date.now()}`}`;
+    let respuesta = null;
+    pendiente = {
+      paso: paso?.id,
+      preguntas,
+      esPlan,
+      resolver: (valor) => {
+        if (respuesta === null) respuesta = valor;
+      },
+    };
+    st.preguntas.set(pregunta, pendiente);
+    emitir({
+      tipo: "pregunta",
+      turno: paso?.turno ?? turnoActual(),
+      pregunta,
+      ...(paso ? { paso: paso.id } : {}),
+      preguntas,
+      ...(esPlan ? { clase: "plan", ...(plan ? { plan } : {}) } : {}),
+      ...(e.agent_id ? { agente: e.agent_id } : {}),
+    });
+
+    // Espera como un permiso: con sus propios GET /ordenes cortos.
+    const desde = Date.now();
+    while (respuesta === null) {
+      if (next.signal?.aborted) respuesta = { por: "terminal", cancelada: true };
+      else if (Date.now() - desde > ESPERA_PERMISO_MS) respuesta = { por: "terminal", vencida: true };
+      else if (st.canal.caido()) respuesta = { por: "terminal", sinCanal: true };
+      else await esperarOrdenes($, st.canal, ESPERA_ORDENES_PERMISO_MS);
+    }
+    st.preguntas.delete(pregunta);
+
+    if (respuesta.plan && respuesta.por === "usuario") {
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "usuario", plan: respuesta.plan, ...(respuesta.motivo ? { motivo: respuesta.motivo } : {}) });
+      if (respuesta.plan === "aprobar") return { decision: { behavior: "allow", updatedInput: { ...args } } };
+      return {
+        decision: {
+          behavior: "deny",
+          message: respuesta.motivo
+            ? `El usuario no aprobó el plan y quiere seguir planificando: ${respuesta.motivo}`
+            : "El usuario no aprobó el plan: quiere seguir planificando. Sigue en modo plan.",
+        },
+      };
+    }
+    if (respuesta.respuestas && respuesta.por === "usuario") {
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "usuario", respuestas: respuesta.respuestas });
+      return { decision: { behavior: "allow", updatedInput: { ...args, answers: respuesta.respuestas } } };
+    }
+    if (respuesta.sinCanal || respuesta.vencida) {
+      // Que la responda en la terminal, como antes (el diálogo sigue abierto ahí).
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "terminal" });
+      if (respuesta.sinCanal) return next(e);
+      return {
+        decision: { behavior: "deny", message: "Nadie respondió la pregunta en el panel de Mycelium a tiempo. Vuelve a preguntar si todavía hace falta." },
+      };
+    }
+    // Contestada en la terminal cruda (el motor ya siguió) o cortada.
+    emitir({ tipo: "pregunta_resuelta", pregunta, por: respuesta.por, ...(respuesta.respuestas ? { respuestas: respuesta.respuestas } : {}) });
+    if (respuesta.cancelada && respuesta.por === "usuario") {
+      // `cortarTurno` corta el turno enseguida: esto solo cierra el diálogo.
+      return { decision: { behavior: "deny", message: "El usuario interrumpió el turno sin responder la pregunta." } };
+    }
+    return next(e);
+  } catch {
+    if (pregunta) {
+      st.preguntas.delete(pregunta);
+      emitir({ tipo: "pregunta_resuelta", pregunta, por: "terminal" });
+    }
+    // Que la responda en la terminal: nunca se inventa una respuesta.
+    return next(e);
+  }
+}
+
+/**
+ * El plan que se aprueba: el que trae la llamada (`plan`) o, si no, el del
+ * archivo del plan (`planFilePath`). `undefined` si no se puede leer: la
+ * tarjeta dice que se ve en la terminal.
+ */
+async function planDe($, args) {
+  if (typeof args.plan === "string" && args.plan.trim()) return recortarPlan(args.plan);
+  if (typeof args.planFilePath === "string" && args.planFilePath) {
+    const texto = await leerArchivo($, args.planFilePath);
+    if (typeof texto === "string" && texto.trim()) return recortarPlan(texto);
+  }
+  return undefined;
+}
+
+const TOPE_PLAN = 64 * 1024;
+const recortarPlan = (t) =>
+  t.length > TOPE_PLAN ? `${t.slice(0, TOPE_PLAN)}\n\n… [${t.length - TOPE_PLAN} caracteres más: el plan entero está en la terminal]` : t;
+
+/** Las respuestas de un AskUserQuestion ya resuelto (lo que devolvió `tool.call`), si las trae. */
+function respuestasDe(r) {
+  const a = r?.result && typeof r.result === "object" ? r.result.answers : undefined;
+  if (!a || typeof a !== "object") return undefined;
+  const salida = {};
+  for (const [k, v] of Object.entries(a)) if (typeof v === "string") salida[k] = v;
+  return Object.keys(salida).length ? salida : undefined;
 }
 
 /**
@@ -984,9 +1337,18 @@ async function leerArchivo($, ruta) {
   }
 }
 
-/** Anuncia un subagente la primera vez que aparece (su turno, un paso o un pedido). */
+/**
+ * Anuncia un subagente la primera vez que aparece (su turno, un paso o un
+ * pedido), y otra vez si ya había terminado y vuelve a trabajar: Claude lo
+ * retomó con `SendMessage` y sigue con el mismo `agentId` (`DEF-228`). Uno que
+ * sigue vivo no se anuncia dos veces.
+ */
 function asegurarAgente($, agentId, textoInicio) {
-  if (st.agentes.has(agentId)) return Promise.resolve();
+  const conocido = st.agentes.get(agentId);
+  if (conocido) {
+    if (conocido.terminado) retomarAgente(agentId, conocido, textoInicio);
+    return Promise.resolve();
+  }
   let alta = st.altasAgente.get(agentId);
   if (alta) return alta;
   alta = (async () => {
@@ -1009,20 +1371,92 @@ function asegurarAgente($, agentId, textoInicio) {
     } catch {
       transcripcion = undefined;
     }
-    st.agentes.set(agentId, { turno, inicio: info?.startTime ?? Date.now(), pasos: 0, transcripcion });
+    const tipo = info?.type ?? encargo?.tipo ?? "general-purpose";
+    const tarea = info?.description ?? encargo?.descripcion ?? "";
+    st.agentes.set(agentId, { turno, inicio: info?.startTime ?? Date.now(), pasos: 0, transcripcion, tipo, tarea, terminado: false });
     const texto = encargo?.encargo ?? textoInicio;
     emitir({
       tipo: "agente_inicio",
       agente: agentId,
       ...(encargo?.paso ? { padre_paso: encargo.paso } : {}),
-      tipo_agente: info?.type ?? encargo?.tipo ?? "general-purpose",
-      tarea: info?.description ?? encargo?.descripcion ?? "",
+      tipo_agente: tipo,
+      tarea,
       ...(texto ? { encargo: texto.length > TOPE_ENCARGO ? `${texto.slice(0, TOPE_ENCARGO)}…` : texto } : {}),
       ...(transcripcion ? { transcripcion } : {}),
     });
   })();
   st.altasAgente.set(agentId, alta);
   return alta;
+}
+
+/** El agente terminó (o falló): `agente_fin`. Si Claude lo retoma, `asegurarAgente` lo vuelve a anunciar. */
+function terminarAgente(agentId, ag, ok) {
+  ag.terminado = true;
+  ag.esperando = false;
+  emitir({
+    tipo: "agente_fin",
+    agente: agentId,
+    ok,
+    pasos: ag.pasos,
+    duracion_ms: Date.now() - ag.inicio,
+    ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
+  });
+}
+
+/**
+ * ¿El agente terminó su turno pero espera algo en segundo plano (`DEF-231`)?
+ * El motor lo dice en `$.agent.list()`: `waiting` es un agente «held» por
+ * trabajo en segundo plano suyo (`AgentStatus`); `taskStatus` dice `completed`
+ * aunque algo lo retenga, así que no sirve. Por si el estado todavía no cambió
+ * al llegar `turn.complete`, también cuenta lo que este adaptador sabe: una
+ * tarea en segundo plano que lanzó ese agente y no terminó (`fondo.js`).
+ */
+async function agenteEspera($, agentId) {
+  for (const t of st.fondo.values()) if (t.agente === agentId) return true;
+  try {
+    const info = (await $.agent.list()).find((a) => a.id === agentId);
+    return info?.status === "waiting";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Los agentes que esperaban algo en segundo plano y ya no (`DEF-231`): si no
+ * retomaron, terminaron. Se mira cuando cambia la lista de tareas (un aviso de
+ * fin, `TaskStop`, la conciliación de `Stop`). Uno que retoma se ve por su
+ * `turn.start` y sigue su curso.
+ */
+async function revisarEsperando($) {
+  for (const [id, ag] of st.agentes) {
+    if (!ag.esperando || ag.terminado) continue;
+    if ([...st.fondo.values()].some((t) => t.agente === id)) continue;
+    let estado;
+    try {
+      estado = (await $.agent.list()).find((a) => a.id === id)?.status;
+    } catch {
+      estado = undefined;
+    }
+    // Sigue esperando (otra cosa suya) o ya está trabajando de nuevo: nada.
+    if (estado === "waiting" || estado === "running" || estado === "pending") continue;
+    if (!ag.esperando || ag.terminado) continue;
+    terminarAgente(id, ag, estado ? estado === "completed" || estado === "idle" : ag.okEspera !== false);
+  }
+}
+
+/** Un agente terminado que vuelve a trabajar: tramo nuevo, desde ahora, en el turno de ahora. */
+function retomarAgente(agentId, ag, textoInicio) {
+  ag.terminado = false;
+  ag.inicio = Date.now();
+  ag.turno = turnoActual();
+  emitir({
+    tipo: "agente_inicio",
+    agente: agentId,
+    tipo_agente: ag.tipo ?? "general-purpose",
+    tarea: ag.tarea ?? "",
+    ...(textoInicio ? { encargo: textoInicio.length > TOPE_ENCARGO ? `${textoInicio.slice(0, TOPE_ENCARGO)}…` : textoInicio } : {}),
+    ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
+  });
 }
 
 function observarAviso(mensaje) {
@@ -1314,6 +1748,7 @@ async function renombrar($, orden) {
 /** Corta el turno en curso; los permisos que esperaban se niegan (cortar es no permitir). */
 async function cortarTurno($) {
   for (const [, p] of st.permisos) p.resolver({ decision: "negar", por: "usuario", motivo: "Interrumpió el turno." });
+  for (const [, p] of st.preguntas) p.resolver({ por: "usuario", cancelada: true });
   if (st.turno !== null) await $.turn.abort({ turnId: st.turno });
 }
 
@@ -1344,6 +1779,20 @@ async function manejarOrden($, orden) {
       p.resolver({ decision: orden.decision === "permitir" ? "permitir" : "negar", por: "usuario", siempre: orden.siempre, motivo: orden.motivo });
       return { ok: true };
     }
+    case "responder_pregunta": {
+      const p = st.preguntas.get(orden.pregunta);
+      if (!p) return { ok: false, error: "Esa pregunta ya no está pendiente." };
+      if (p.esPlan) {
+        if (orden.plan !== "aprobar" && orden.plan !== "seguir") return { ok: false, error: "Falta si apruebas el plan." };
+        const motivo = typeof orden.motivo === "string" && orden.motivo.trim() ? orden.motivo.trim() : undefined;
+        p.resolver({ por: "usuario", plan: orden.plan, ...(motivo ? { motivo } : {}) });
+        return { ok: true };
+      }
+      const revisadas = revisarRespuestas(p.preguntas, orden.respuestas);
+      if (revisadas.error) return { ok: false, error: revisadas.error };
+      p.resolver({ por: "usuario", respuestas: revisadas.respuestas });
+      return { ok: true };
+    }
     case "modelo": {
       const modelo = typeof orden.modelo === "string" ? orden.modelo.trim() : "";
       if (!modelo) return { ok: false, error: "Falta el modelo." };
@@ -1371,6 +1820,12 @@ async function manejarOrden($, orden) {
       return modsPulsarCancelar($, mods, orden);
     case "bash":
       return correrBash($, orden);
+    case "modo_permisos":
+      return cambiarModo($, orden);
+    case "modo_sin_atajo":
+      // Rust no tiene con qué pulsar `chat:cycleMode` (ver `modo.rs`).
+      for (const w of [...st.esperasModo]) w(null, "sin_atajo");
+      return { ok: true };
     default:
       return { ok: false, error: `Orden desconocida: ${orden?.orden}` };
   }
@@ -1410,7 +1865,7 @@ function observarBash(mensaje) {
  * Con un permiso pendiente no se teclea (una tecla podría contestarlo): se corta.
  */
 async function teclearBash($, b, paso) {
-  if (st.permisos.size > 0) throw new Error(PERMISO_EN_MEDIO);
+  if (st.permisos.size > 0 || st.preguntas.size > 0) throw new Error(PERMISO_EN_MEDIO);
   emitir({ tipo: "bash_teclas", bash: b.id, paso });
   await st.canal.vaciar(1500);
   await $.clock.sleep(ESPERA_TECLA_BASH_MS);
@@ -1435,6 +1890,7 @@ function bashNoPuede(comando) {
   if (st.turno !== null) return "Claude está trabajando: el modo ! se usa con la sesión quieta.";
   if (st.comandoCorriendo) return `El comando /${st.comandoCorriendo.nombre} todavía no terminó: si espera en la terminal, respóndelo allí.`;
   if (st.permisos.size > 0) return "Hay un permiso pendiente: respóndelo antes de correr un comando con !.";
+  if (st.preguntas.size > 0) return "Claude te hizo una pregunta: respóndela antes de correr un comando con !.";
   if (st.bash || st.bashCorriendo) return "Ya hay un comando con ! corriendo: espera a que termine.";
   if (mods.pulsar) return "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento.";
   const ajeno = modsFocoAjeno(mods);
@@ -1516,5 +1972,88 @@ async function correrBash($, orden) {
     if (st.bash === b) st.bash = null;
     // Rust olvida el comando que tenía para esta orden.
     emitir({ tipo: "bash_teclas", bash: b.id, paso: "fin" });
+  }
+}
+
+// ── El modo de permisos (orden `modo_permisos`, capacidad `modo_permisos`; ver `modo.js`) ──
+
+/** Por qué no se puede pulsar `chat:cycleMode` ahora, o `null`. */
+function modoNoPuede() {
+  if (st.permisos.size > 0) return "Hay un permiso pendiente: respóndelo antes de cambiar el modo.";
+  if (st.preguntas.size > 0) return "Claude te hizo una pregunta: respóndela antes de cambiar el modo.";
+  if (st.bash) return "Se está escribiendo un comando con !: espera a que termine.";
+  if (mods.pulsar) return "Se está pulsando el botón de un mod: vuelve a intentarlo en un momento.";
+  const ajeno = modsFocoAjeno(mods);
+  if (ajeno) return `El panel de ${ajeno} tiene el teclado en la terminal: ciérralo o sal de él con Esc en la terminal cruda.`;
+  return null;
+}
+
+/**
+ * Pide a Rust una pulsación de `chat:cycleMode` para la orden `id` y espera a
+ * que el modo deje de ser `actual`. `null` si no cambió a tiempo.
+ */
+async function pulsarModo($, id, actual) {
+  const noPuede = modoNoPuede();
+  if (noPuede) throw new Error(noPuede);
+  // Un diálogo con el teclado (un `/config`, la primera vez del modo auto) se
+  // llevaría la tecla: `fill` sin texto lo dice sin tocar el prompt.
+  const f = await $.prompt.fill({ text: "", mode: "append" });
+  if (f && f.isFilled === false && f.refusal === "dialog") {
+    throw new Error("Claude Code tiene un diálogo abierto: respóndelo en la terminal cruda y vuelve a intentarlo.");
+  }
+  let sinAtajo = false;
+  const cambio = new Promise((resolver) => {
+    const w = (modo, motivo) => {
+      if (motivo === "sin_atajo") sinAtajo = true;
+      if (modo !== actual) {
+        st.esperasModo.delete(w);
+        resolver(modo);
+      }
+    };
+    st.esperasModo.add(w);
+    $.clock.after(ESPERA_MODO_MS, () => {
+      st.esperasModo.delete(w);
+      resolver(null);
+    });
+  });
+  emitir({ tipo: "modo_teclas", orden: id });
+  await st.canal.vaciar(1500);
+  const modo = await cambio;
+  if (sinAtajo) {
+    throw new Error("Tu Claude Code no tiene Shift+Tab (ni Alt+M) para cambiar de modo: lo reasignaste en keybindings.json y el panel no tiene con qué pulsarlo.");
+  }
+  if (modo) return modo;
+  // Por si el aviso del motor no llegó: el modo, leído.
+  try {
+    const { value } = await $.state.get({ plugin: "engine", key: "mode" });
+    if (typeof value === "string" && value !== actual) {
+      st.modo = value;
+      return value;
+    }
+  } catch {
+    // Sin cambio.
+  }
+  return null;
+}
+
+/** La orden `modo_permisos { id, modo }`: recorre el ciclo de modos hasta `modo`. */
+async function cambiarModo($, orden) {
+  const objetivo = orden?.modo;
+  const invalido = modoInvalido(objetivo);
+  if (invalido) return { ok: false, error: invalido };
+  if (st.cambiandoModo) return { ok: false, error: "Ya se está cambiando el modo: espera un momento." };
+  const noPuede = modoNoPuede();
+  if (noPuede) return { ok: false, error: noPuede };
+  const id = String(orden?.id ?? Date.now());
+  st.cambiandoModo = { id };
+  try {
+    const r = await recorrerModos({ objetivo, inicial: st.modo, pulsar: (actual) => pulsarModo($, id, actual) });
+    return r.ok ? { ok: true } : { ok: false, error: errorDeRecorrido(r, objetivo) };
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err).slice(0, 300) };
+  } finally {
+    st.cambiandoModo = null;
+    // El modo en que quedó, una vez (los de paso no se informan).
+    informarModo();
   }
 }

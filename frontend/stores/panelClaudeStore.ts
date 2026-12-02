@@ -1,8 +1,8 @@
 import { useRef } from "react";
 import { create } from "zustand";
-import type { EventoSesion, IdSesion, OrdenSesion, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
+import type { EventoSesion, IdSesion, OrdenSesion, RespuestaATarjeta, RespuestaOrden } from "@/lib/ia/sesion/protocolo";
 import { vistaVacia, type MensajeEnCola, type VistaMods, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { reducirMods, reducirTodos, type EventoReductor } from "@/lib/ia/sesion/reductor";
+import { reducirMods, reducirTodos, unirRegistroYVivos, type EventoReductor } from "@/lib/ia/sesion/reductor";
 import { EVENTO_TAURI, EVENTO_TAURI_FIN, EVENTO_TAURI_RESPUESTAS, EVENTO_TAURI_TITULO, type ConClave } from "@/lib/ia/sesion/canal";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { panelClaude } from "@/lib/ia/sesion/comandos";
@@ -10,6 +10,7 @@ import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
 import { hayEnCola, moverEnCola, queSale } from "@/lib/ia/sesion/cola";
 import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
+import type { ModoCambiable } from "@/lib/ia/sesion/formato";
 import { filasDe, type FilaSesion } from "@/lib/claude/estado";
 
 /**
@@ -118,8 +119,15 @@ type Estado = {
     decision: "permitir" | "negar",
     opciones?: { siempre?: boolean; motivo?: string },
   ) => Promise<void>;
+  /**
+   * Responde una pregunta de Claude, o un plan para aprobar (`DEF-229`): si el
+   * servicio la aceptó.
+   */
+  responderPregunta: (sesion: IdSesion, pregunta: string, respuesta: RespuestaATarjeta) => Promise<boolean>;
   /** Corre `/model <id>` (solo con la sesión quieta, § 4.6). */
   cambiarModelo: (sesion: IdSesion, modelo: string) => Promise<void>;
+  /** Cambia el modo de permisos de la sesión (`FUN-S-52`). Resuelve con la respuesta del adaptador (si llegó al modo). */
+  cambiarModoPermisos: (sesion: IdSesion, modo: ModoCambiable) => Promise<boolean>;
   /** Pide la lista de comandos `/` (al abrir el autocompletado si está vacía). */
   pedirComandos: (sesion: IdSesion) => Promise<void>;
   alternarTareas: (abiertas?: boolean) => void;
@@ -176,6 +184,15 @@ const saliendo = new Map<IdSesion, number>();
  */
 const vigiladas = new Map<string, { sesion: IdSesion; texto: string; adjuntos: string[] }>();
 const MAX_VIGILADAS = 200;
+/**
+ * Las respuestas a una pregunta de Claude que esperan el acuse del adaptador
+ * (`DEF-229`): id de la orden → quien espera. La tarjeta se deshabilita al
+ * responder y vuelve si el adaptador la rechaza (faltaba una respuesta, ya no
+ * estaba pendiente). Sin acuse en `ESPERA_ACUSE_PREGUNTA_MS`, se da por llegada.
+ * También las de `modo_permisos` (`FUN-S-52`), que sin acuse se dan por fallidas.
+ */
+const acusesPregunta = new Map<string, (ok: boolean) => void>();
+const ESPERA_ACUSE_PREGUNTA_MS = 15_000;
 
 /** Quién mira los mods de cada sesión (la franja, la vista «Mods»). */
 const miranMods = new Map<IdSesion, Set<string>>();
@@ -274,6 +291,9 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       adjuntos = orden.adjuntos ?? [];
     } else if (orden.orden === "bash") {
       texto = `!${orden.comando}`;
+    } else if (orden.orden === "responder_pregunta" || orden.orden === "modo_permisos") {
+      // Sin texto que devolver al compositor: solo que, si falla, se diga por qué.
+      texto = "";
     } else if (orden.orden === "comando" && !orden.silencioso) {
       texto = `/${orden.nombre.replace(/^\//, "")}${orden.argumentos ? ` ${orden.argumentos}` : ""}`;
     }
@@ -315,8 +335,14 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         if (v.turnoActual && v.permisosPendientes.length <= 1) ev.push({ tipo: "turno_fin", sesion, ts: ts + 2, turno: v.turnoActual, motivo: "terminado" });
         break;
       }
+      case "responder_pregunta":
+        ev.push({ tipo: "pregunta_resuelta", sesion, ts, pregunta: orden.pregunta, por: "usuario", respuestas: orden.respuestas, plan: orden.plan, motivo: orden.motivo });
+        break;
       case "modelo":
         ev.push({ tipo: "modelo", sesion, ts, modelo: orden.modelo });
+        break;
+      case "modo_permisos":
+        ev.push({ tipo: "modo_permisos", sesion, ts, modo: orden.modo });
         break;
       case "bash":
         ev.push(
@@ -395,7 +421,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         });
       }
       // Las pulsaciones de sus botones (`mods_pulsar_*`) las sigue `pulsarModsStore`.
-      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_") || e.tipo === "bash_teclas";
+      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_") || e.tipo === "bash_teclas" || e.tipo === "modo_teclas";
       const resto = eventos.some(aparte) ? eventos.filter((e) => !aparte(e)) : eventos;
       // El lote entero en una pasada: una sola vista nueva, no una por evento.
       if (resto.length) cambiarVista(sesion, (v) => reducirTodos(v, resto));
@@ -515,6 +541,21 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       });
     },
 
+    responderPregunta: async (sesion, pregunta, respuesta) => {
+      const id = nuevoId();
+      const acuse = new Promise<boolean>((resolver) => {
+        acusesPregunta.set(id, resolver);
+        setTimeout(() => {
+          if (acusesPregunta.delete(id)) resolver(true);
+        }, ESPERA_ACUSE_PREGUNTA_MS);
+      });
+      if (!(await ordenar(sesion, { orden: "responder_pregunta", id, pregunta, ...respuesta }))) {
+        acusesPregunta.delete(id);
+        return false;
+      }
+      return acuse;
+    },
+
     cambiarModelo: async (sesion, modelo) => {
       const v = get().sesiones[sesion];
       // Solo para esta sesión: `/model` cambiaría el modelo predeterminado del
@@ -522,6 +563,25 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       // `protocolo.ts`). Sin la capacidad `modelo`, el adaptador no sabe hacerlo.
       if (!v || v.estado !== "quieta" || !v.capacidades.includes("modelo")) return;
       await ordenar(sesion, { orden: "modelo", id: nuevoId(), modelo });
+    },
+
+    cambiarModoPermisos: async (sesion, modo) => {
+      const v = get().sesiones[sesion];
+      if (!v || v.estado === "terminada" || !v.capacidades.includes("modo_permisos")) return false;
+      // Con acuse, como una pregunta: el selector deja de decir «Cambiando…»
+      // cuando el adaptador responde (el motivo de un fallo se ve en la conversación).
+      const id = nuevoId();
+      const acuse = new Promise<boolean>((resolver) => {
+        acusesPregunta.set(id, resolver);
+        setTimeout(() => {
+          if (acusesPregunta.delete(id)) resolver(false);
+        }, ESPERA_ACUSE_PREGUNTA_MS);
+      });
+      if (!(await ordenar(sesion, { orden: "modo_permisos", id, modo }))) {
+        acusesPregunta.delete(id);
+        return false;
+      }
+      return acuse;
     },
 
     pedirComandos: async (sesion) => {
@@ -574,6 +634,11 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
 
     respuestas: (sesion, respuestas) => {
       for (const r of respuestas) {
+        const acuse = r?.orden_id ? acusesPregunta.get(r.orden_id) : undefined;
+        if (acuse) {
+          acusesPregunta.delete(r.orden_id);
+          acuse(r.ok);
+        }
         const vigilada = r?.orden_id ? vigiladas.get(r.orden_id) : undefined;
         if (!vigilada || vigilada.sesion !== sesion) continue;
         vigiladas.delete(r.orden_id);
@@ -581,7 +646,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         get().aplicarLocal(sesion, [{ tipo: "local_orden_fallida", sesion, ts: Date.now(), orden: r.orden_id, error: r.error }]);
         // Lo que escribió vuelve al compositor, si está vacío: corregir un comando mal escrito es más fácil.
         const b = get().borradores[sesion];
-        if (!b || (!b.texto.trim() && b.adjuntos.length === 0)) {
+        if ((vigilada.texto || vigilada.adjuntos.length) && (!b || (!b.texto.trim() && b.adjuntos.length === 0))) {
           get().fijarBorrador(sesion, { texto: vigilada.texto, adjuntos: vigilada.adjuntos });
         }
       }
@@ -642,6 +707,56 @@ export function useVistaPor(
 // «Mencionar» y soltar desde el explorador llegan por `lib/ia/sesion/soltar.ts`.
 registrarAdjuntarClaude((sesion, ruta) => usePanelClaude.getState().adjuntar(sesion, ruta));
 
+// ── Rehacer una vista desde su registro ─────────────────────────────────────
+
+/** Las sesiones que se están rehaciendo, con lo que llegó en vivo mientras tanto. */
+const rehaciendo = new Map<IdSesion, EventoSesion[]>();
+
+/**
+ * Rehace la vista de una sesión desde su registro (`claude_registro`) sin perder
+ * lo que llega en vivo mientras se lee (`DEF-228`): esos eventos esperan y van
+ * después del registro, sin repetir los que ya estaban en él. Antes, con la
+ * sesión trabajando, la vista quedaba con lo vivo solo (sin la conversación
+ * ni los subagentes anunciados antes) o perdía lo que llegó en la espera.
+ *
+ * - `si_falta`: solo si la sesión no tiene vista (abrirla, la ventana propia).
+ *   Si no se pudo leer, queda una vista vacía.
+ * - `reemplazar`: la vista que hay se tira y se rehace (volver de la ventana
+ *   propia). Si no se pudo leer, queda la que había.
+ *
+ * `antes` corre ya con lo vivo en espera y antes de leer: la ventana propia
+ * adopta ahí la sesión, para que nada de lo que le llega desde ese momento
+ * arme una vista sin el registro.
+ *
+ * Devuelve si se pudo leer el registro.
+ */
+export async function rehacerDesdeRegistro(
+  sesion: IdSesion,
+  modo: "si_falta" | "reemplazar",
+  antes?: () => Promise<void>,
+): Promise<boolean> {
+  if (rehaciendo.has(sesion)) return false;
+  rehaciendo.set(sesion, []);
+  let registro: EventoSesion[] | null = null;
+  try {
+    if (antes) await antes();
+    registro = await panelClaude.registro(sesion);
+  } catch {
+    registro = null;
+  }
+  const vivos = rehaciendo.get(sesion) ?? [];
+  rehaciendo.delete(sesion);
+  const panel = usePanelClaude.getState();
+  if (registro && (modo === "reemplazar" || !panel.sesiones[sesion])) {
+    if (modo === "reemplazar") panel.olvidar(sesion);
+    panel.aplicar(sesion, unirRegistroYVivos(registro, vivos));
+    return true;
+  }
+  if (!registro && modo === "si_falta" && !panel.sesiones[sesion]) panel.aplicar(sesion, []);
+  if (vivos.length) panel.aplicar(sesion, vivos);
+  return registro !== null;
+}
+
 // ── La escucha de los eventos de Rust ───────────────────────────────────────
 
 let escuchando: Promise<void> | null = null;
@@ -659,6 +774,12 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
     const clave = await panelClaude.claveEventos();
     await ventana.listen<{ sesion: IdSesion; eventos: EventoSesion[] } & ConClave>(EVENTO_TAURI, ({ payload }) => {
       if (payload?.clave !== clave || !payload.sesion || !Array.isArray(payload.eventos)) return;
+      // Mientras se rehace desde el registro, espera para ir después de él.
+      const enEspera = rehaciendo.get(payload.sesion);
+      if (enEspera) {
+        enEspera.push(...payload.eventos);
+        return;
+      }
       usePanelClaude.getState().aplicar(payload.sesion, payload.eventos);
     });
     // Las respuestas a las órdenes (las de los botones de los mods las sigue también `pulsarModsStore`).

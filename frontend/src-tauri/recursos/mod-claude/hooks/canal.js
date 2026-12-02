@@ -12,9 +12,13 @@
  *   espera la respuesta de un permiso hace además sus propios `GET /ordenes`
  *   cortos (`esperarOrdenes`): puede haber dos pedidos de órdenes a la vez.
  * - **Respuestas**: `POST /respuestas`, con la misma cola de un envío a la vez.
+ * - **El tablero en texto**: `GET /tablero` (`tablero`, `FUN-M-63`), solo al
+ *   compactar o retomar la sesión.
  * - **El token**: el de `MYCELIUM_PANEL_TOKEN` es de arranque y se canjea una vez
- *   (`canjearToken`, `POST /canje`) por el de la sesión, que solo vive aquí, en
- *   memoria: todo lo que Claude Code lanza hereda su entorno.
+ *   (`canjearToken`, `POST /canje`) por el de la sesión, que vive en memoria:
+ *   aquí y en el `$.state` de la sesión, para que una recarga del mod siga con
+ *   él (`DEF-233`, ver `canalGuardado` en el adaptador). Nunca en el entorno:
+ *   todo lo que Claude Code lanza lo hereda.
  *
  * Todo pasa por `$.http.fetch` (el módulo no tiene red propia).
  */
@@ -243,10 +247,27 @@ export function crearCanal($, { url, token, sesion }, alRecibirOrden) {
     avisarVacia();
   }
 
+  /**
+   * El tablero de la sesión en texto (`GET /tablero`, `FUN-M-63`), o `null` si
+   * no hay o no se pudo pedir en `ms`.
+   */
+  async function tablero(ms) {
+    if (!abierto) return null;
+    try {
+      const r = await $.http.fetch(`${base}/tablero`, { method: "GET", headers: cabeceras, timeoutMs: ms });
+      if (r.status !== 200) return null;
+      const texto = JSON.parse(r.text ?? "")?.texto;
+      return typeof texto === "string" && texto.trim() ? texto : null;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     emitir,
     responder,
     vaciar,
+    tablero,
     arrancarOrdenes: () => $.clock.after(0, sondearOrdenes),
     pedirOrdenes,
     urlOrdenes,

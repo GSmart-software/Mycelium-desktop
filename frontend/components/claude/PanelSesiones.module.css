@@ -62,9 +62,28 @@
   color: var(--mic-claude-tenue);
   flex: none;
 }
-.icbtn:hover {
+.icbtn:hover:not(:disabled) {
   background: var(--mic-bg-hover) !important;
   color: var(--mic-text-primary);
+}
+/* Recargar mientras lee (`DEF-235`): deshabilitado a la vista y el ícono da
+   una sola vuelta (600 ms, `VUELTA_MS` de PanelSesiones.tsx). Sin bucle. */
+.icbtn:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+.recargando svg {
+  animation: vuelta 600ms ease-in-out 1;
+}
+@keyframes vuelta {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recargando svg {
+    animation: none;
+  }
 }
 /* ── La red de sesiones ── */
 .raiz {

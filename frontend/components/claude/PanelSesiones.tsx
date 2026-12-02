@@ -12,7 +12,7 @@
  *   Ctrl+Alt+clic (al lado) y el menú contextual. La misma sesión no se abre
  *   dos veces: si ya tiene pestaña, se enfoca.
  */
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ContextMenu, type MenuItem } from "@/components/explorer/ContextMenu";
 import {
@@ -22,18 +22,21 @@ import {
   nuevaSesion,
   renombrarSesion,
   retomar,
+  refrescarSesiones,
   terminarSesion,
   textoBorrarSesion,
+  textoListaRecargada,
   type ModoAbrir,
   type Navegar,
   type Origen,
 } from "@/lib/claude/acciones";
-import { alMinuto, estaViva, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
+import { alMinuto, estaViva, filaConReloj, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
 import { haceCuanto } from "@/lib/ia/sesion/formato";
 import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
+import { avisar } from "@/stores/avisosStore";
 import { useConfirmarStore } from "@/stores/confirmarStore";
 import { porDecidirAbiertas } from "@/lib/ia/sesion/tableroLogica";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
@@ -58,6 +61,9 @@ type Props = {
   ventanaPropia?: boolean;
 };
 
+/** Lo que tarda la vuelta del ícono de Recargar (la misma que en el CSS). */
+const VUELTA_MS = 600;
+
 /** Una sesión como la dibuja la red. */
 type Fila = {
   id: IdSesion;
@@ -67,12 +73,12 @@ type Fila = {
   permisos: number;
   viva: boolean;
   dondeMas: "" | "pestana" | "ventana";
-  /** La línea dice «hace X»: se renueva con el reloj (`useMinuto`). */
+  /** La línea cambia con la hora («hace X», lo que lleva, «sin novedades»): se renueva con el reloj (`useMinuto`). */
   relativa?: boolean;
 };
 
 function filaDeVista(v: FilaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
-  return { id: v.id, titulo: v.titulo, linea: lineaDeFila(v, ahora), tono: v.tono, permisos: v.permisos, relativa: v.conHace };
+  return { id: v.id, titulo: v.titulo, linea: lineaDeFila(v, ahora), tono: v.tono, permisos: v.permisos, relativa: filaConReloj(v) };
 }
 
 export function PanelSesiones({
@@ -107,7 +113,22 @@ export function PanelSesiones({
   const root = useTabsStore((s) => s.root);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [hayRelativas, setHayRelativas] = useState(false);
-  // El reloj de «hace X» corre solo con las líneas a la vista (no plegado a la tira).
+  // La lista no se vigila sola: se pide al abrir y con este botón (`DEF-230`,
+  // decisión del usuario: nada de comprobaciones en segundo plano).
+  // Mientras lee, el botón queda deshabilitado y su ícono da una vuelta; al
+  // terminar, un aviso cuenta cuántas hay o por qué no se pudo (`DEF-235`).
+  // La vuelta dura lo mismo aunque la lista llegue antes: si no, no se ve.
+  const [recargando, setRecargando] = useState(false);
+  const recargar = () => {
+    if (recargando) return;
+    setRecargando(true);
+    void Promise.all([refrescarSesiones(), new Promise((r) => setTimeout(r, VUELTA_MS))]).then(([r]) => {
+      setRecargando(false);
+      avisar(textoListaRecargada(r));
+    });
+  };
+  // El reloj de «hace X» y de lo que lleva cada sesión (`FUN-M-64`) corre solo
+  // con las líneas a la vista (no plegado a la tira): uno para todas las filas.
   const ahora = useMinuto(hayRelativas && !tira);
 
   // ── Las sesiones ──
@@ -144,7 +165,7 @@ export function PanelSesiones({
     // `origen` y las pestañas cambian el «en otra pestaña»; `ahora`, el «hace X».
   }, [resumenes, vistas, lanzadas, demos, desprendidas, sesion, origen, root, ahora]);
 
-  // ¿Hay algún «hace X» en lo que se muestra? (Las anteriores se muestran hasta 20.)
+  // ¿Hay algo que cambie con la hora en lo que se muestra? (Las anteriores se muestran hasta 20.)
   const relativas = vivas.some((f) => f.relativa) || anteriores.slice(0, 20).some((f) => f.relativa);
   if (relativas !== hayRelativas) setHayRelativas(relativas);
 
@@ -335,6 +356,17 @@ export function PanelSesiones({
         <h2>Sesiones</h2>
         <button type="button" className={styles.nueva} title={ventanaPropia ? "Nueva sesión: desde la ventana de Mycelium" : "Nueva sesión (Ctrl+N)"} aria-label="Nueva sesión" disabled={ventanaPropia} onClick={nueva} onAuxClick={nueva}>
           <Plus size={15} aria-hidden />
+        </button>
+        <button
+          type="button"
+          className={`${styles.icbtn} ${recargando ? styles.recargando : ""}`}
+          title={recargando ? "Leyendo la lista de sesiones…" : "Recargar la lista de sesiones del vault"}
+          aria-label={recargando ? "Leyendo la lista de sesiones" : "Recargar la lista de sesiones"}
+          aria-busy={recargando}
+          disabled={recargando}
+          onClick={recargar}
+        >
+          <RefreshCw size={14} aria-hidden />
         </button>
         <button
           type="button"

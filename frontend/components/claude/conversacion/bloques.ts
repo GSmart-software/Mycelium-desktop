@@ -39,7 +39,7 @@ const armados = new WeakMap<Elemento, Bloque>();
 export function enBloques(elementos: readonly Elemento[], pasos: VistaSesion["pasos"]): Bloque[] {
   const bloques: Bloque[] = [];
   for (const el of elementos) {
-    const deTurno = el.tipo === "ia" || el.tipo === "pasos" || el.tipo === "permiso";
+    const deTurno = el.tipo === "ia" || el.tipo === "pasos" || el.tipo === "permiso" || el.tipo === "pregunta";
     if (!deTurno) {
       bloques.push({ tipo: "suelto", el });
       continue;
@@ -123,6 +123,10 @@ export function turnoIgual(a: PropsTurnoComparables, b: PropsTurnoComparables): 
       }
     } else if (el.tipo === "permiso" && el.estado === "pendiente") {
       if (va.permisosPendientes !== vb.permisosPendientes) return false;
+      if (el.agente && va.agentes[el.agente] !== vb.agentes[el.agente]) return false;
+    } else if (el.tipo === "pregunta" && el.estado === "pendiente") {
+      // «1 de 2» y si se puede responder: cambian con las demás pendientes y la capacidad.
+      if (va.preguntasPendientes !== vb.preguntasPendientes) return false;
       if (el.agente && va.agentes[el.agente] !== vb.agentes[el.agente]) return false;
     }
   }

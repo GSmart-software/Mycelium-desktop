@@ -38,6 +38,71 @@ export const HERRAMIENTAS_EDICION = new Set(["Edit", "MultiEdit", "Write"]);
  */
 export const HERRAMIENTAS_DE_LA_PERSONA = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
+/** Tope de cada texto de una pregunta (la pregunta, una opción, su vista previa). */
+const TOPE_TEXTO_PREGUNTA = 8 * 1024;
+const textoPregunta = (v) => (typeof v === "string" ? recortarTexto(v, TOPE_TEXTO_PREGUNTA) : undefined);
+
+/**
+ * Las preguntas de una llamada a AskUserQuestion, en la forma del protocolo
+ * (`DEF-229`): `{ pregunta, encabezado?, opciones: [{ etiqueta, descripcion?,
+ * vista_previa? }], multiple, forma? }`. `forma` es la de las preguntas de
+ * texto o de número que traen algunas versiones (`kind`); sin ella, se elige.
+ * `null` si la entrada no tiene una pregunta que se pueda mostrar.
+ */
+export function preguntasDeEntrada(args) {
+  const lista = Array.isArray(args?.questions) ? args.questions : null;
+  if (!lista || lista.length === 0) return null;
+  const preguntas = [];
+  for (const q of lista.slice(0, 8)) {
+    if (!q || typeof q.question !== "string" || !q.question.trim()) return null;
+    const forma = q.kind === "text" ? "texto" : q.kind === "number" ? "numero" : undefined;
+    const opciones = (Array.isArray(q.options) ? q.options : [])
+      .filter((o) => o && typeof o.label === "string" && o.label !== "")
+      .slice(0, 12)
+      .map((o) => ({
+        etiqueta: o.label,
+        ...(typeof o.description === "string" && o.description ? { descripcion: textoPregunta(o.description) } : {}),
+        ...(typeof o.preview === "string" && o.preview ? { vista_previa: textoPregunta(o.preview) } : {}),
+      }));
+    if (!forma && opciones.length === 0) return null;
+    const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    preguntas.push({
+      pregunta: q.question,
+      ...(typeof q.header === "string" && q.header ? { encabezado: q.header } : {}),
+      ...(typeof q.description === "string" && q.description ? { ayuda: textoPregunta(q.description) } : {}),
+      opciones,
+      multiple: q.multiSelect === true,
+      ...(forma ? { forma } : {}),
+      ...(forma === "numero"
+        ? Object.fromEntries(
+            [["min", num(q.min)], ["max", num(q.max)], ["incremento", num(q.step)], ["unidad", typeof q.unit === "string" ? q.unit : undefined]].filter(
+              ([, v]) => v !== undefined,
+            ),
+          )
+        : {}),
+    });
+  }
+  return preguntas;
+}
+
+/**
+ * Las respuestas que manda la pestaña, revisadas contra las preguntas: una por
+ * pregunta, texto no vacío, con la pregunta como clave (es lo que espera
+ * AskUserQuestion en `answers`; varias elegidas van unidas por «, », como las
+ * une Claude Code). Devuelve `{ respuestas }` o `{ error }`.
+ */
+export function revisarRespuestas(preguntas, respuestas) {
+  if (!respuestas || typeof respuestas !== "object" || Array.isArray(respuestas)) return { error: "Faltan las respuestas." };
+  const salida = {};
+  for (const p of preguntas) {
+    const r = respuestas[p.pregunta];
+    const texto = Array.isArray(r) ? r.filter((x) => typeof x === "string" && x.trim()).join(", ") : typeof r === "string" ? r.trim() : "";
+    if (!texto) return { error: `Falta la respuesta de «${p.encabezado ?? p.pregunta}».` };
+    salida[p.pregunta] = texto;
+  }
+  return { respuestas: salida };
+}
+
 export function clasePaso(herramienta) {
   if (herramienta.startsWith("mcp__")) return "mcp";
   return deLaTabla(herramienta)?.clase ?? "otro";
@@ -184,6 +249,84 @@ export function salidaRecortada(r) {
   if (texto === undefined || texto === "") return undefined;
   if (texto.length <= TOPE_SALIDA) return texto;
   return `${texto.slice(0, TOPE_SALIDA)}\n… [${texto.length - TOPE_SALIDA} caracteres más]`;
+}
+
+/**
+ * Las herramientas de la lista de tareas de Claude Code que la cambian o la
+ * muestran entera (`DEF-234`): TaskCreate y TaskUpdate la cambian; TaskList y
+ * TaskGet traen lo que el motor tiene, y sirven para ponerse al día.
+ */
+export const HERRAMIENTAS_TAREAS = new Set(["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]);
+
+/**
+ * Aplica a `mapa` (id → `{ content, status, activeForm }`, la forma de un
+ * elemento de TodoWrite) una llamada de tareas que salió bien, con su entrada
+ * (`args`) y su resultado estructurado (`res`, el `result` del motor). Devuelve
+ * si la lista cambió.
+ *
+ * - TaskCreate: el id lo da el resultado (`task.id`); si no viene, el siguiente.
+ * - TaskUpdate: si el motor dice que no se pudo (`success: false`), nada. Una
+ *   tarea que este proceso no vio crear (una sesión retomada, una llamada que
+ *   no pasó por el hook) entra si la llamada trae el título; si no, espera a
+ *   que un TaskList o un TaskGet la traiga.
+ * - TaskList: reemplaza la lista por la del motor (conserva la forma activa).
+ * - TaskGet: actualiza esa tarea.
+ */
+export function aplicarTarea(mapa, herramienta, args, res) {
+  const a = args && typeof args === "object" ? args : {};
+  const r = res && typeof res === "object" ? res : {};
+  const texto = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+  if (herramienta === "TaskCreate") {
+    const titulo = texto(r.task?.subject) ?? texto(a.subject);
+    if (!titulo) return false;
+    const id = String(r.task?.id ?? r.id ?? r.taskId ?? siguienteIdTarea(mapa));
+    mapa.set(id, { content: titulo, status: "pending", ...(texto(a.activeForm) ? { activeForm: a.activeForm } : {}) });
+    return true;
+  }
+  if (herramienta === "TaskUpdate") {
+    if (r.success === false) return false;
+    const id = String(a.taskId ?? a.id ?? r.taskId ?? "");
+    if (!id) return false;
+    if (a.status === "deleted") return mapa.delete(id);
+    let t = mapa.get(id);
+    if (!t) {
+      if (!texto(a.subject)) return false;
+      t = { content: a.subject, status: "pending" };
+      mapa.set(id, t);
+    }
+    if (typeof a.status === "string") t.status = a.status;
+    if (texto(a.subject)) t.content = a.subject;
+    if (texto(a.activeForm)) t.activeForm = a.activeForm;
+    return true;
+  }
+  if (herramienta === "TaskList") {
+    if (!Array.isArray(r.tasks)) return false;
+    const antes = new Map(mapa);
+    mapa.clear();
+    for (const t of r.tasks) {
+      if (!t || t.id === undefined || !texto(t.subject)) continue;
+      const id = String(t.id);
+      const forma = antes.get(id)?.activeForm;
+      mapa.set(id, { content: t.subject, status: t.status ?? "pending", ...(forma ? { activeForm: forma } : {}) });
+    }
+    return true;
+  }
+  if (herramienta === "TaskGet") {
+    const t = r.task;
+    if (!t || t.id === undefined || !texto(t.subject)) return false;
+    const id = String(t.id);
+    const forma = mapa.get(id)?.activeForm;
+    mapa.set(id, { content: t.subject, status: t.status ?? "pending", ...(forma ? { activeForm: forma } : {}) });
+    return true;
+  }
+  return false;
+}
+
+/** El id que el motor le daría a la próxima tarea (numera 1, 2, 3…). */
+function siguienteIdTarea(mapa) {
+  let max = 0;
+  for (const id of mapa.keys()) if (/^\d+$/.test(id)) max = Math.max(max, Number(id));
+  return max + 1;
 }
 
 /** El plan de TodoWrite, en la forma del protocolo. */

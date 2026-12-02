@@ -25,12 +25,13 @@ import {
 } from "lucide-react";
 import type { Diferencia } from "@/lib/ia/sesion/protocolo";
 import { pasoDe, type Elemento, type Paso, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { duracion, esNotaDelVault, gerundio, horaLarga, participio } from "@/lib/ia/sesion/formato";
+import { cuantoLleva, duracion, esNotaDelVault, gerundio, horaCorta, horaLarga, participio } from "@/lib/ia/sesion/formato";
 import { nodoDePaso } from "@/lib/ia/sesion/reductor";
 import { useSyncStore } from "@/stores/syncStore";
 import { Objeto, SIN_GUARDAR, type AbrirNota } from "./util";
 import { FijarNota } from "./Fijar";
 import { PreviasDePasos } from "./VistasPrevias";
+import { useMinuto } from "../useMinuto";
 import s from "./Conversacion.module.css";
 
 const ICONO = {
@@ -151,6 +152,13 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
   const { vista, abrir } = ctx;
   const esEdicion = (p.clase === "editar" || p.clase === "escribir") && !!p.diferencia;
   const [abierto, setAbierto] = useState(() => esEdicion && ctx.primerasEdiciones.has(p.id));
+  // Lo que lleva un paso en curso, con el reloj por minuto compartido: solo
+  // mientras está en curso (`FUN-M-64`). Un paso terminado no se suscribe.
+  const ahora = useMinuto(pasos.some((x) => x.estado === "en_curso") && p.especial !== "reintento" && p.especial !== "aviso");
+  const desdeYLleva = (inicio: number) => {
+    const lleva = cuantoLleva(inicio, ahora);
+    return lleva ? `${lleva} · desde ${horaCorta(inicio)}` : `desde ${horaLarga(inicio)}`;
+  };
   const nodo = nodoDePaso(p);
   if (p.especial === "agente_fin") return <FinDeAgente p={p} nodo={nodo} onAbrirAgente={ctx.onAbrirAgente} />;
   const Icono =
@@ -176,7 +184,7 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
   if (p.especial === "pensar") {
     verbo = enCurso ? "Pensando…" : "Pensó";
     objeto = null;
-    meta = enCurso ? `desde ${horaLarga(p.inicio)}` : duracion((p.fin ?? p.inicio) - p.inicio);
+    meta = enCurso ? desdeYLleva(p.inicio) : duracion((p.fin ?? p.inicio) - p.inicio);
     metaDur = !enCurso;
   } else if (p.especial === "reintento") {
     verbo = p.texto ?? "La API no respondió.";
@@ -199,7 +207,8 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
       );
   } else if (/mycelium_tablero$/.test(p.herramienta) && p.estado !== "error" && !enCurso) {
     // `mycelium_tablero` (spec § 5): qué dejó en el tablero, en palabras.
-    const e = (p.entrada ?? {}) as { accion?: string; pregunta?: string; texto?: string; ruta?: string };
+    const e = (p.entrada ?? {}) as { accion?: string; pregunta?: string; texto?: string; ruta?: string; titulo?: string; pasos?: unknown };
+    const nPasos = Array.isArray(e.pasos) ? e.pasos.length : 0;
     const textos: Record<string, [string, string | undefined]> = {
       preguntar: ["Dejó una decisión para ti", e.pregunta],
       decidir: ["Anotó una decisión en el tablero", e.texto],
@@ -208,6 +217,9 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
       pendiente: ["Dejó un pendiente", e.texto],
       proponer: ["Propuso llevar algo al vault", e.texto],
       resolver: ["Cerró una decisión pendiente", undefined],
+      comprobar: [nPasos === 1 ? "Dejó un paso para que compruebes" : `Dejó ${nPasos} pasos para que compruebes`, e.titulo],
+      retirar: ["Quitó algo de «Para comprobar»", undefined],
+      en_curso: ["Actualizó «En curso» en el tablero", e.texto],
       leer: ["Leyó el tablero", undefined],
     };
     const t = textos[e.accion ?? ""];
@@ -232,10 +244,10 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
     objeto = n > 1 ? "en paralelo" : (ids[0] && vista.agentes[ids[0]]?.tipoAgente) || null;
     const inicio = Math.min(...pasos.map((x) => x.inicio));
     const fin = Math.max(...pasos.map((x) => x.fin ?? x.inicio));
-    meta = curso ? `desde ${horaLarga(inicio)}` : p.resumen ?? `${n === 1 ? "terminó" : "terminaron"} en ${duracion(fin - inicio)}`;
+    meta = curso ? desdeYLleva(inicio) : p.resumen ?? `${n === 1 ? "terminó" : "terminaron"} en ${duracion(fin - inicio)}`;
     extra = ids.length ? <Ramas ids={ids} ctx={ctx} /> : null;
   } else if (enCurso) {
-    meta = `desde ${horaLarga(p.inicio)}`;
+    meta = desdeYLleva(p.inicio);
   } else {
     const ms = (p.fin ?? p.inicio) - p.inicio;
     meta = p.resumen ? (codigo ? `${p.resumen} · ${duracion(ms)}` : p.resumen) : duracion(ms);
@@ -419,7 +431,7 @@ function Ramas({ ids, ctx }: { ids: string[]; ctx: ContextoRastro }) {
       {ids.map((id) => {
         const a = ctx.vista.agentes[id];
         if (!a) return null;
-        const trabaja = a.estado === "trabajando" || a.estado === "esperando_permiso";
+        const trabaja = a.estado === "trabajando" || a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
         const act = a.actividad;
         return (
           <button
@@ -432,7 +444,7 @@ function Ramas({ ids, ctx }: { ids: string[]; ctx: ContextoRastro }) {
             {" · "}
             {trabaja ? (
               <span className={s.ah}>
-                {a.estado === "esperando_permiso" ? "Espera tu permiso" : act ? `${act.verbo}${act.objeto ? ` ${act.objeto.split("/").pop()?.replace(/\.md$/i, "")}` : ""}` : "Trabajando"}
+                {a.estado === "esperando_permiso" ? "Espera tu permiso" : a.estado === "esperando_respuesta" ? "Te hace una pregunta" : act ? `${act.verbo}${act.objeto ? ` ${act.objeto.split("/").pop()?.replace(/\.md$/i, "")}` : ""}` : "Trabajando"}
               </span>
             ) : (
               `${a.pasos} pasos`

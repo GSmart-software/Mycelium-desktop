@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa, adjuntar, adjuntos, pegar imagen, captura de pantalla, ctrl+v]
+sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, complemento desconectado, se desconectó, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa, adjuntar, adjuntos, pegar imagen, captura de pantalla, ctrl+v]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -25,21 +25,30 @@ dice, qué lee, qué cambia y cuánto consume. Cada nota que toca es un enlace.
   mensaje sale en cuanto está lista.
 
 Cada pestaña muestra **una** sesión, con el nombre «Claude · <título>» y un punto de estado
-delante: con anillo si trabaja, ámbar si espera tu permiso, rojo si falló. Se mueve, se
+delante: con anillo si trabaja, ámbar si espera tu permiso o tu respuesta, rojo si falló. Se mueve, se
 divide y se cierra como cualquier pestaña. **Cerrarla no termina la sesión**, igual que una
 consola. Al reiniciar Mycelium la pestaña vuelve, pero el proceso no: la verás **Terminada**,
 con **Retomar**.
 
-Si alguna sesión espera tu permiso, el botón del rail lleva un punto ámbar, y la barra de
+Si alguna sesión espera tu permiso o tu respuesta, el botón del rail lleva un punto ámbar, y la barra de
 estado de abajo resume todas: «Claude · 2 trabajan · Spec del calendario espera tu permiso».
 
 ## Sesiones
 
 El panel de la izquierda muestra las **sesiones** del vault, como nodos de una red que nace de
-él, con una línea que dice qué hace cada una («Esperando a 2 agentes»). Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
+él, con una línea que dice qué hace o qué espera cada una, y desde cuándo: «Ejecutando `npm test` ·
+4 min», «Esperando tu permiso para `git commit` · 2 min», «Esperando a 2 agentes · 12 min»,
+«Lista · 1 comando en segundo plano · hace 5 min». Es el mismo texto de su línea de actividad. Un
+número cuenta sus permisos pendientes. Debajo, **Anteriores**,
 con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
 conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
 sesión, con lo anterior a la vista.
+
+La lista no se actualiza sola: se lee al abrir el panel y cuando creas, retomas o renombras una
+sesión. Si empezaste una en la terminal de Claude Code (en la carpeta del vault), pulsa
+**Recargar** (↻, arriba del panel) para que aparezca; aparece después de su primer mensaje.
+Mientras lee, el botón da una vuelta y queda deshabilitado; al terminar, un aviso dice cuántas
+sesiones hay («Lista actualizada: 5 sesiones») o por qué no se pudo leer la lista.
 
 - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
   nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.
@@ -56,7 +65,16 @@ El botón **◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo p
 En el centro, tus mensajes y los de Claude van en globos; lo que Claude **hace** —leer, buscar,
 editar, ejecutar— va como pasos sobre una línea, entre los globos. Una edición se despliega para
 ver la diferencia. Encima del campo de escribir, la **línea de actividad** dice qué está haciendo
-ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
+ahora, y su chip abre **Tareas**: el plan de Claude (su lista de tareas, que avanza sola mientras
+trabaja) y tus pendientes.
+
+- **Cuánto lleva y qué espera**: un paso en curso dice cuánto lleva, en minutos («Ejecutando
+  `npm test` · 4 min · desde 14:22»), en la conversación, en la línea de actividad y en la fila de
+  cada subagente. La línea de actividad dice en palabras lo que la sesión espera: tu permiso, tu
+  respuesta, a sus subagentes, un comando que sigue corriendo, un reintento de la API o el límite
+  de uso. Si algo trabaja y no llega ninguna novedad en 3 minutos, lo dice sin alarma: «sin
+  novedades hace 6 min». Un comando que corre no cuenta: no avisa nada hasta terminar. Los
+  tiempos cambian una vez por minuto, no cuentan segundos.
 
 - **Permisos**: cuando Claude pide permiso, aparece una compuerta ámbar con **Permitir** y
   **Negar**. Nada se aprueba solo. La compuerta muestra entero lo que apruebas: la **ruta** del
@@ -71,12 +89,39 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
     Lo demás —lo de fuera del vault, las herramientas MCP— se pregunta cada vez.
   - **Alt+P** permite y **Alt+N** niega la compuerta que tiene el foco o que está a la vista. Si
     no se ve ninguna, la primera tecla te lleva a ella sin responder.
+- **Preguntas de Claude**: cuando Claude te pregunta algo con opciones, la pregunta aparece en la
+  conversación, en una tarjeta ámbar como la de un permiso, y la sesión **espera tu respuesta**
+  (en el estado, en el rail y en la barra de estado). Cada pregunta lleva su rótulo y sus
+  opciones con su explicación: se elige **una** (botones de radio) o **varias** (casillas), según
+  la pregunta. Siempre está **Otro**, con un campo para escribir tu propia respuesta; escribir en
+  él lo marca. Si una opción trae una vista previa (un fragmento de código, un boceto), se ve
+  debajo al elegirla. Si Claude te hace varias preguntas a la vez, van todas en la misma tarjeta,
+  y **Responder** se habilita cuando todas tienen respuesta.
+  - Con el teclado: **Enter** sobre la tarjeta entra a la primera opción; **↑** y **↓** pasan
+    de una opción a otra (y de una pregunta a la siguiente), **Espacio** marca y **Enter**
+    responde.
+  - Una vez respondida, queda en la conversación como «Respondiste: …». Si la contestas en la
+    terminal cruda, la tarjeta se cierra sola.
+  - Si la pregunta la hace un subagente, la tarjeta va igual en la conversación de la sesión,
+    con el nombre del subagente, y el bloque **Subagentes** dice que te hace una pregunta.
+- **Aprobar un plan**: cuando Claude trabaja en modo plan y termina de planificar, la misma
+  tarjeta muestra el plan con **Aprobar el plan** y **Seguir planificando**. Si sigues
+  planificando, puedes escribir qué cambiar: Claude lo lee y sigue en modo plan. Al aprobarlo,
+  la sesión vuelve al modo en que estaba antes de planificar.
 - **Subagentes**: mientras Claude tiene agentes trabajando, al **final** de la conversación hay
   un bloque **Subagentes** con uno por fila: su tipo, su tarea y qué hace ahora. Lo nuevo de la
   sesión aparece arriba y el bloque se queda abajo. Cuando un agente termina, sale del bloque y
-  queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Un clic (en la
+  queda en la conversación, donde terminó: «Terminó Explore: … · 4 pasos · 9 s». Si Claude le
+  pide que siga con algo más, el agente vuelve al bloque mientras trabaja y, al terminar otra vez,
+  deja un segundo «Terminó …» con los pasos y el tiempo de ese tramo; el primero no cambia. Un clic (en la
   fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
-  resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
+  resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo. Un agente que
+  lanzó algo en segundo plano y lo espera **sigue en el bloque**, con «Espera en segundo plano» y
+  «Esperando: `npm test` · 6 min»: no terminó, y vuelve a trabajar cuando eso termina.
+- **En segundo plano**: los comandos que Claude (o un subagente) dejó corriendo en segundo plano y
+  los monitores aparecen al final de la conversación, en el bloque **En segundo plano**, con su
+  comando y desde cuándo corren. Salen de ahí cuando terminan. Con la sesión quieta, su línea dice
+  «Lista · 1 comando en segundo plano».
 - **Una conversación larga** muestra sus últimos 20 turnos; lo anterior se carga al subir: al
   acercarte al principio, con **Cargar lo anterior**, con **↑** desde lo primero que se ve o con
   **Inicio** (que carga todo). Ir a un paso desde la línea de actividad, o a un mensaje desde
@@ -115,9 +160,26 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   **Cargar**: mientras tanto se ve «Imagen externa · dominio» (lo mismo un vídeo). Un enlace a la
   web muestra su destino al pasar el puntero.
 
-Arriba, la cabecera muestra el título y el estado, el **modelo**, **Cambios** (las notas que
-modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
+Arriba, la cabecera muestra el título y el estado, el **modelo**, el **modo de permisos**,
+**Cambios** (las notas que modificó la sesión) y **⋯**: renombrar la sesión, **ver la terminal cruda**, exportar la sesión a
 una nota, copiar su id, mostrar u ocultar las vistas previas, terminarla y borrarla.
+
+**El modo de permisos** está siempre a la vista junto al modelo (el modo **Plan** se ve
+resaltado), y con un clic lo cambias, como con **Shift+Tab** en la terminal:
+
+| Modo | Qué hace |
+|---|---|
+| **Normal** | Claude pide permiso para editar y para correr comandos. |
+| **Aceptar ediciones** | Edita archivos sin preguntar; los comandos siguen pidiendo permiso. |
+| **Plan** | Investiga y te propone un plan, sin editar ni correr nada. Al aprobarlo, sale solo del modo plan. |
+| **Auto** | Un clasificador decide cada permiso. Solo si tu cuenta y tu configuración de Claude Code lo tienen: si no, te avisa y el modo queda como estaba. |
+
+Por dentro, el panel pulsa Shift+Tab en la terminal oculta hasta llegar al modo elegido, así que
+puede pasar un instante por los intermedios. Se puede cambiar con Claude trabajando, pero no
+mientras espera un permiso o una respuesta tuya. Si cambias el modo en la terminal cruda, o
+Claude sale del plan, la cabecera lo muestra y la conversación deja una marca («Modo de
+permisos: Plan»). **Omitir permisos** no se ofrece: Claude Code solo lo permite si se lanza con
+`--dangerously-skip-permissions`, y Mycelium no lo lanza así.
 
 **Borrar sesión** (en **⋯** o con el clic derecho en el panel de sesiones) pide confirmación y
 borra la conversación, su tablero y su registro en Mycelium, y la sesión de Claude Code: ya no
@@ -137,7 +199,17 @@ angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl
 Cada sección se pliega y despliega con un clic en su cabecera (o **Enter** con el foco en ella):
 plegada sigue mostrando su número y lo nuevo, y Mycelium recuerda cuáles dejaste plegadas.
 
-**Por decidir**, arriba de todo y en ámbar, junta las decisiones que Claude dejó para ti: las
+Claude sabe que tiene el tablero: al empezar, retomar o compactar una sesión del panel, Mycelium
+se lo dice, con cuándo conviene anotar algo (para eso, el control de la IA tiene que estar
+encendido en el vault, en **Configuración → Vault**).
+
+**En curso**, arriba de todo, dice en qué está Claude: lo que hace, lo que quedó abierto y qué
+espera de ti, en pocas líneas: un resumen, no la lista de pasos (esa está en **Tareas**). Es una sola entrada que Claude reemplaza cuando cambia el rumbo
+del trabajo; tú la lees, no la editas. Si es larga, **Ver más** la muestra entera. Cuando la
+sesión se compacta o la retomas, Mycelium le devuelve a Claude el tablero entero (con esto
+primero, y lo que dejaste en las demás secciones), para que sepa en qué estaba.
+
+**Por decidir**, debajo y en ámbar, junta las decisiones que Claude dejó para ti: las
 preguntas de sus respuestas que no detienen la sesión («¿uso X o Y?», «¿lo publico ya?») y que
 si no quedarían perdidas en la conversación. Cada una trae su contexto y, si Claude las
 propuso, las opciones como botones (la que recomienda dice «recomendada por Claude»). Elige una
@@ -146,6 +218,14 @@ Claude como mensaje (si está trabajando, va a la cola). **Descartar** la quita 
 **Ver en la conversación** te lleva al mensaje donde la planteó. Las cerradas quedan tenues al
 final. Cuántas esperan se ve en el botón **Tablero** y en la línea de la sesión, a la
 izquierda («2 por decidir»).
+
+**Para comprobar**, debajo, junta lo que Claude dejó para que lo pruebes tú, lo que solo tú
+puedes verificar en la app: qué mirar y qué debería pasar, agrupado bajo un título si Claude lo
+dio («Barra de consumo»). Marca cada paso con **Funciona** o **No funciona**; este último te pide
+antes un comentario opcional («¿Qué pasó?»: **Enter** lo anota, **Esc** cancela). **Solo queda
+anotado**: no se le manda ningún mensaje a Claude ni lo interrumpe, y lo ve cuando lee el tablero.
+Las que ya comprobaste se pliegan en «3 comprobadas»; ahí puedes **Comentar** o **Reabrir**
+una. La **×** (o **Supr** con el foco en el paso) descarta uno que ya no hace falta.
 
 **El panel derecho se ensancha** (el tablero y la vista Mods): arrastra su borde izquierdo.
 Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho
@@ -242,8 +322,16 @@ ventana propia, **Volver a Mycelium** —o cerrarla— la devuelve.
 
 **⋯ → Ver la terminal cruda** abre, como una consola más, el proceso de Claude Code que corre
 detrás de la pestaña. Es la salida de emergencia: si Claude espera algo que la pestaña no sabe
-mostrar (aceptar la carpeta, una pregunta con opciones), lo respondes ahí. Lo que escribas
+mostrar (aceptar la carpeta, por ejemplo), lo respondes ahí. Las preguntas con opciones y los
+planes se responden en la conversación, pero también puedes contestarlos aquí. Lo que escribas
 llega a la sesión. Si la sesión no arranca («El complemento no respondió»), también se ofrece.
+
+> [!warning] «El complemento se desconectó»
+> Si el complemento que conecta la sesión con el panel deja de responder, la pestaña lo dice
+> en la conversación y en su línea de estado: desde ahí el panel ya no recibe lo que pasa ni le
+> llegan tus mensajes. La sesión sigue viva en la terminal cruda. Para reconectarla, **termina
+> la sesión y retómala** (**Retomar**): continúa la misma conversación. Si el complemento
+> vuelve solo, la pestaña avisa «El complemento volvió a conectarse» y sigue como siempre.
 
 ## Atajos
 

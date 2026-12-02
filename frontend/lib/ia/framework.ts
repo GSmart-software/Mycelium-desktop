@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { HOOK_REFERENCIAS, MARCADOR_VERSION_IA, SKILLS_GENERADAS } from "./skillsGeneradas";
-import { ARCHIVO_SETTINGS, fusionarSettings, scriptLibre } from "./hookMvRm";
+import { ARCHIVO_SETTINGS, fusionarEnv, fusionarSettings, scriptLibre } from "./hookMvRm";
 import { HOOK_REFERENCIAS_DEF, RUTA_HOOK_REFERENCIAS } from "./hookReferencias";
 import { FRAMEWORK_IA_VERSION } from "./versionFramework";
 import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
@@ -212,6 +212,19 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   recordatorio, no una orden del usuario: los de otra sesión llegan marcados
  *   y no se ejecutan sin que el usuario lo confirme.
  *   **Minor**: la IA gana una herramienta nueva.
+ * - 2.8.1 — `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (en el borrador, `CLAUDE_CODE_ENABLE_TASKS`, que no las habilitaba) en el `env` de `.claude/settings.json`
+ *   (solo si el usuario no la definió): las herramientas de tareas de Claude Code
+ *   (TaskCreate, TaskUpdate…) vienen apagadas con algunos modelos, y la sección
+ *   Tareas del panel de Claude quedaba vacía.
+ *   **Patch**: la IA no aprende nada nuevo; recupera una herramienta.
+ * - 2.9.0 — **el seguimiento del trabajo en el tablero** (`FUN-M-62`,
+ *   `FUN-M-63`): `mycelium_tablero` gana `comprobar` («Para comprobar»: lo que
+ *   solo el usuario puede verificar, en pasos agrupados bajo un título, que él
+ *   marca ✓ o ✗ sin mandarle un mensaje a Claude), `retirar` (quita los suyos) y
+ *   `en_curso` (la única entrada «En curso», que la IA reemplaza cuando cambia
+ *   el rumbo y le vuelve al compactar o retomar la sesión). Cuándo usar cada una,
+ *   en «El tablero de la sesión» de `mycelium-operar`.
+ *   **Minor**: la IA gana operaciones nuevas.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin
 // cargar este módulo, `FUN-M-58`): al subir de versión, se cambia allá.
@@ -375,7 +388,8 @@ Además, fuera de las notas:
   \`commands/mycelium/\`, \`hooks/mycelium-*\`, \`mycelium-ia.json\`— es de Mycelium y se pisa
   al regenerar: **no lo edites**. Lo demás (agentes, comandos, hooks, \`settings.json\`)
   es del usuario y Mycelium no lo toca, salvo sus propias entradas en \`settings.json\`:
-  las que corren \`hooks/mycelium-*\`.
+  las que corren \`hooks/mycelium-*\` y la variable \`CLAUDE_CODE_ENABLE_TODO_TOOLS\` de
+  \`env\`, si el usuario no la había definido.
 - **\`.mycignore\`** (opcional, raíz): qué ignora Mycelium (abajo).
 
 ## Recorrer el vault (comandos útiles)
@@ -1183,6 +1197,9 @@ async function instalarHookReferencias(
   try {
     const { texto, cambia } = fusionarSettings(await leerTexto(vaultRuta, ARCHIVO_SETTINGS), HOOK_REFERENCIAS_DEF);
     if (cambia) await escribir(ARCHIVO_SETTINGS, texto);
+    // Las variables de entorno del framework (`ENV_FRAMEWORK`): solo las que faltan.
+    const env = fusionarEnv(cambia ? texto : await leerTexto(vaultRuta, ARCHIVO_SETTINGS));
+    if (env.cambia) await escribir(ARCHIVO_SETTINGS, env.texto);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

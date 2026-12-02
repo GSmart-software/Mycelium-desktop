@@ -232,6 +232,14 @@
  *
  *   **Patch**: corrige y optimiza lo que existe. Ver `docs/estado/Version 2.10.2.md`.
  *
+ * - `2.11.0` — **seguir el trabajo con IA** en el panel de Claude: «Para comprobar» y «En
+ *   curso» en el tablero, con el tablero de vuelta al compactar (`FUN-M-62`, `FUN-M-63`); qué
+ *   espera cada sesión y las tareas en segundo plano (`FUN-M-64`); el modo de permisos desde la
+ *   cabecera (`FUN-S-52`); las preguntas y los planes en el panel (`DEF-229`); el complemento por
+ *   versión y la reconexión al recargarlo (`DEF-232`, `DEF-233`); y `DEF-228` a `DEF-236`.
+ *
+ *   **Minor**: capacidades nuevas. Ver `docs/estado/Version 2.11.0.md`.
+ *
  * OJO: `FRAMEWORK_IA_VERSION` (`lib/ia/versionFramework.ts`) versiona las instrucciones
  * que se generan en el vault y es INDEPENDIENTE de esta versión. La deuda que
  * anotaba esta nota desde la 1.6.0 —la IA no conocía los `.base` ni los
@@ -240,4 +248,4 @@
  * no se edita a mano. Con la `2.3.0` va por **1.7.0**: una skill por
  * herramienta y el MCP de control.
  */
-export const APP_VERSION = "2.10.2";
+export const APP_VERSION = "2.11.0";

@@ -36,10 +36,10 @@
  * registro de Rust; al redibujar desde él se pierden y está bien: son ayudas
  * para leer el turno en curso.
  */
-import type { ClasePaso, EventoSesion, IdAgente, IdPaso, IdPermiso, IdTurno, ItemPlan } from "./protocolo";
+import type { ClasePaso, DecisionPlan, EventoSesion, IdAgente, IdPaso, IdPermiso, IdPregunta, IdTurno, ItemPlan } from "./protocolo";
 import type { Actividad, Elemento, FilaMod, MapaPasos, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
 import { cubetaDe, cubetaNueva, modsVacios, pasoDe, todosLosPasos, vistaVacia } from "./modelo";
-import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
+import { duracion, fechaLocal, gerundio, minutoArriba, nombreModoPermisos, nombreVentana, textoTareasFondo } from "./formato";
 
 /** Eventos que no vienen del adaptador sino de la propia pestaña. */
 export type EventoLocal =
@@ -57,7 +57,18 @@ export type EventoLocal =
    * `enviar_ahora`, `comando`): un mensaje del sistema con el motivo. Si la orden
    * es la de un comando que ya se ve en la conversación, su error ya está ahí.
    */
-  | { tipo: "local_orden_fallida"; sesion: string; ts: number; orden: string; error?: string };
+  | { tipo: "local_orden_fallida"; sesion: string; ts: number; orden: string; error?: string }
+  /**
+   * Lo manda Mycelium (Rust), no el adaptador (`DEF-233`): el complemento de la
+   * sesión dejó de llamar al canal (`conectado: false`; Claude Code lo recargó y
+   * no pudo volver a conectarse, o se colgó) o volvió a hacerlo (`true`).
+   */
+  | { tipo: "local_canal"; sesion: string; ts: number; conectado: boolean };
+
+/** Lo que dice la conversación cuando el complemento se desconecta (`DEF-233`). */
+export const TEXTO_DESCONECTADA =
+  "El complemento se desconectó: el panel ya no recibe lo que pasa en la sesión ni le llegan tus mensajes. " +
+  "Termina la sesión y retómala para reconectarla; mientras tanto, sigue funcionando en «Ver la terminal cruda».";
 
 export type EventoReductor = EventoSesion | EventoLocal;
 
@@ -90,6 +101,8 @@ type Indice = {
   abiertos: Set<number>;
   /** Id del permiso → la posición de su compuerta. */
   compuertas: Map<IdPermiso, number>;
+  /** Id de la pregunta de Claude → la posición de su tarjeta (`DEF-229`). */
+  tarjetas: Map<IdPregunta, number>;
   /** Id del comando → la posición de su elemento. */
   comandos: Map<string, number>;
   /** Las órdenes cuyo comando ya está en la conversación. */
@@ -134,6 +147,7 @@ function indiceDe(v: VistaSesion): Indice {
     globos: new Map(),
     abiertos: new Set(),
     compuertas: new Map(),
+    tarjetas: new Map(),
     comandos: new Map(),
     ordenesComando: new Set(),
     rastroDePaso: new Map(),
@@ -168,6 +182,8 @@ function indexarElemento(idx: Indice, i: number, e: Elemento) {
     else idx.abiertos.add(i);
   } else if (e.tipo === "permiso" && !idx.compuertas.has(e.id)) {
     idx.compuertas.set(e.id, i);
+  } else if (e.tipo === "pregunta" && !idx.tarjetas.has(e.id)) {
+    idx.tarjetas.set(e.id, i);
   } else if (e.tipo === "comando") {
     idx.comandos.set(e.id, i);
     if (e.orden) idx.ordenesComando.add(e.orden);
@@ -262,15 +278,16 @@ function pendientesPropios(b: Borrador, c: Ctx): IdPermiso[] {
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
-const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida"]);
+const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "modo_permisos", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida", "tareas_fondo", "local_canal"]);
 
 /** Los eventos que este reductor sabe aplicar; los demás (de un adaptador más nuevo) solo mueven `actualizada`. */
 const CONOCIDOS = new Set([
-  "hola", "titulo", "modelo", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
+  "hola", "titulo", "modelo", "modo_permisos", "comandos", "mensaje_usuario", "turno_inicio", "pensando", "texto",
   "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
+  "pregunta", "pregunta_resuelta",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
-  "aviso_visto", "chau", "comando_inicio", "comando_fin",
-  "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida",
+  "aviso_visto", "chau", "comando_inicio", "comando_fin", "tareas_fondo", "agente_espera",
+  "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida", "local_canal",
 ]);
 
 /** Aplica un evento a la vista. Es `reducirTodos` con un solo evento. */
@@ -319,7 +336,9 @@ export function reducirTodos(vista: VistaSesion, eventos: readonly EventoReducto
  */
 function esVacio(v: VistaSesion, evento: EventoReductor): boolean {
   if (evento.tipo !== "pensando" || !evento.agente) return false;
-  return v.agentes[evento.agente]?.actividad?.clase === "pensando";
+  const a = v.agentes[evento.agente];
+  // Uno que terminó y vuelve a pensar no es vacío: lo retomaron (`DEF-228`).
+  return !!a && trabaja(a) && a.actividad?.clase === "pensando";
 }
 
 function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
@@ -327,6 +346,8 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
   // Un evento que esta pestaña no conoce (un adaptador más nuevo): se ignora.
   if (!CONOCIDOS.has(evento.tipo)) return;
   const agente = "agente" in evento ? (evento.agente ?? undefined) : undefined;
+  // Algo pasó (`FUN-M-64`): no lo que solo informa ni lo que hizo la propia pestaña.
+  if (!INFORMATIVOS.has(evento.tipo) && !evento.tipo.startsWith("local_")) b.ultimaNovedad = evento.ts;
 
   // La espera en la terminal termina en cuanto la sesión hace otra cosa.
   if (b.esperaTerminal && !INFORMATIVOS.has(evento.tipo) && evento.tipo !== "espera_terminal" && !agente) {
@@ -343,6 +364,8 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       if (evento.titulo) b.titulo = evento.titulo;
       b.conectada = true;
       b.terminada = undefined;
+      // Un adaptador que saluda está conectado (el de una recarga, `DEF-233`).
+      b.desconectada = undefined;
       if (!b.ultimoAvance) b.ultimoAvance = evento.ts;
       break;
 
@@ -362,6 +385,22 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           texto: `Modelo cambiado a ${nombre} · /model`,
           ts: evento.ts,
           clase: "modelo",
+        });
+      }
+      break;
+    }
+
+    case "modo_permisos": {
+      const antes = b.modoPermisos;
+      b.modoPermisos = evento.modo;
+      // El primero (al conectar) no es un cambio.
+      if (antes && antes !== evento.modo) {
+        agregarElemento(b, c, {
+          tipo: "marca",
+          id: `modo:${evento.ts}:${b.elementos.length}`,
+          texto: `Modo de permisos: ${nombreModoPermisos(evento.modo)}`,
+          ts: evento.ts,
+          clase: "modo",
         });
       }
       break;
@@ -443,7 +482,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
 
     case "turno_inicio":
       if (agente) {
-        tocarAgente(b, c, agente, evento.ts);
+        retomar(b, tocarAgente(b, c, agente, evento.ts), evento.ts);
         break;
       }
       b.turnoActual = evento.turno;
@@ -458,6 +497,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     case "pensando": {
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
         a.actividad = { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos };
         break;
       }
@@ -483,7 +523,10 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     case "texto": {
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        // Solo un texto con algo retoma: el cierre vacío de un globo no es trabajo nuevo.
+        if (evento.delta) retomar(b, a, evento.ts);
         a.elementos = escribirTextoEn(a.elementos ?? [], evento.turno, evento.bloque, evento.delta, evento.fin, evento.ts, agente, `${agente}:`);
+        if (!trabaja(a)) break;
         a.actividad = evento.fin
           ? { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos }
           : a.actividad?.clase === "escribiendo"
@@ -513,6 +556,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       };
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
         ponerPaso(b, c, paso);
         a.pasos += 1;
         a.elementos = agregarPasoEn((a.elementos ?? []).slice(), evento.turno, paso.id);
@@ -550,10 +594,16 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         salida: evento.salida ?? previo.salida,
         diferencia: evento.diferencia ?? previo.diferencia,
       });
+      // La pregunta de ese paso ya no espera: se contestó en la terminal cruda.
+      for (const id of pendientesDePregunta(b)) {
+        const i = c.idx.tarjetas.get(id);
+        const e = i === undefined ? undefined : b.elementos[i];
+        if (e?.tipo === "pregunta" && e.paso === evento.paso) resolverPregunta(b, c, id, "terminal", undefined, evento.ts);
+      }
       const ag = agente ?? previo.agente;
       if (ag) {
         const a = tocarAgente(b, c, ag, evento.ts);
-        if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
+        if (trabaja(a)) {
           a.actividad = { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: a.pasos };
         }
         break;
@@ -610,6 +660,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       }
       if (agente) {
         const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
         a.estado = "esperando_permiso";
       }
       break;
@@ -648,7 +699,46 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
     }
 
+    case "pregunta": {
+      asegurarTurno(b, evento.turno, evento.ts);
+      cerrarPensar(b, c, evento.ts);
+      cerrarTextosAbiertos(b, c);
+      // La pregunta se responde aquí: lo que avisaba que esperaba en la terminal ya no vale.
+      if (b.esperaTerminal) {
+        b.esperaTerminal = undefined;
+        resolverSistemas(b, c, "terminal");
+      }
+      const pendientes = pendientesDePregunta(b);
+      if (!pendientes.includes(evento.pregunta)) b.preguntasPendientes = [...pendientes, evento.pregunta];
+      if (!c.idx.tarjetas.has(evento.pregunta)) {
+        agregarElemento(b, c, {
+          tipo: "pregunta",
+          id: evento.pregunta,
+          turno: evento.turno,
+          preguntas: evento.preguntas,
+          ...(evento.clase === "plan" ? { clase: "plan" as const, ...(evento.plan ? { plan: evento.plan } : {}) } : {}),
+          estado: "pendiente",
+          ts: evento.ts,
+          ...(evento.paso ? { paso: evento.paso } : {}),
+          ...(agente ? { agente } : {}),
+        });
+      }
+      if (agente) {
+        const a = tocarAgente(b, c, agente, evento.ts);
+        retomar(b, a, evento.ts);
+        a.estado = "esperando_respuesta";
+      }
+      break;
+    }
+
+    case "pregunta_resuelta":
+      resolverPregunta(b, c, evento.pregunta, evento.por, evento.respuestas, evento.ts, evento.plan, evento.motivo);
+      b.ultimoAvance = evento.ts;
+      break;
+
     case "espera_terminal":
+      // Con una pregunta en la pestaña, el aviso del motor es el de ese mismo diálogo.
+      if (pendientesDePregunta(b).length > 0) break;
       b.esperaTerminal = { desde: evento.ts, detalle: evento.detalle };
       cerrarTextosAbiertos(b, c);
       agregarElemento(b, c, {
@@ -669,15 +759,17 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       const a: VistaAgente = {
         ...(previo ?? { id: evento.agente, pasos: 0 }),
         id: evento.agente,
-        tipoAgente: evento.tipo_agente,
-        tarea: evento.tarea,
-        estado: "trabajando",
+        tipoAgente: evento.tipo_agente || previo?.tipoAgente || "Subagente",
+        tarea: evento.tarea || previo?.tarea || "",
+        estado: previo?.estado ?? "trabajando",
         inicio: previo?.inicio ?? evento.ts,
-        padrePaso: evento.padre_paso,
+        // Anunciado otra vez (retomado, `DEF-228`): conserva de dónde salió.
+        padrePaso: evento.padre_paso ?? previo?.padrePaso,
         transcripcion: evento.transcripcion ?? previo?.transcripcion,
         turno: previo?.turno ?? b.turnoActual,
         actividad: previo?.actividad ?? { verbo: "Pensando", desde: evento.ts, tono: "normal", clase: "pensando", pasos: 0 },
       };
+      if (previo) retomar(b, a, evento.ts);
       b.agentes[evento.agente] = a;
       if (!b.ordenAgentes.includes(evento.agente)) b.ordenAgentes.push(evento.agente);
       const padre = evento.padre_paso ? pasoDe(b.pasos, evento.padre_paso) : undefined;
@@ -690,11 +782,17 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     }
 
     case "agente_fin": {
+      // El mismo fin repetido no cambia nada (ni deja otro «Terminó …»).
+      const antes = b.agentes[evento.agente];
+      if (antes && !trabaja(antes) && antes.fin === evento.ts) break;
       const a = tocarAgente(b, c, evento.agente, evento.ts);
       a.estado = evento.ok ? "terminado" : "error";
       a.fin = evento.ts;
       a.pasos = evento.pasos ?? a.pasos;
-      a.duracionMs = evento.duracion_ms ?? evento.ts - a.inicio;
+      // Un agente retomado (`DEF-228`) cuenta su tramo: desde que volvió a trabajar
+      // y los pasos de ahí en adelante. El primer «Terminó …» queda como estaba.
+      a.duracionMs = evento.duracion_ms ?? evento.ts - (a.tramo ?? a.inicio);
+      const pasosTramo = Math.max(0, a.pasos - (a.pasosAntes ?? 0));
       a.actividad = {
         verbo: evento.ok ? "Terminó" : "Falló",
         detalle: evento.ok ? "su resultado volvió a la sesión" : undefined,
@@ -703,12 +801,14 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         clase: "terminado",
         pasos: a.pasos,
       };
+      const devolvio = `devolvio:${evento.agente}`;
       a.elementos = [
         ...(a.elementos ?? []),
         {
           tipo: "marca",
-          id: `devolvio:${evento.agente}`,
-          texto: `Devolvió el resultado a la sesión · ${a.pasos} pasos · ${duracion(a.duracionMs)}`,
+          // La primera vez, el id de siempre; las siguientes (retomado), con su hora.
+          id: a.elementos?.some((e) => e.id === devolvio) ? `${devolvio}:${evento.ts}` : devolvio,
+          texto: `Devolvió el resultado a la sesión · ${pasosTramo} pasos · ${duracion(a.duracionMs)}`,
           ts: evento.ts,
           clase: "devolvio",
         },
@@ -732,7 +832,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           agentes: [evento.agente],
           texto: a.tipoAgente,
           objeto: a.tarea || undefined,
-          resumen: `${a.pasos === 1 ? "1 paso" : `${a.pasos} pasos`} · ${duracion(a.duracionMs)}`,
+          resumen: `${pasosTramo === 1 ? "1 paso" : `${pasosTramo} pasos`} · ${duracion(a.duracionMs)}`,
         });
         agregarPaso(b, c, turno, id);
       }
@@ -809,6 +909,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
           ponerPaso(b, c, { ...p, estado: "error", fin: evento.ts, cortado: true, paraEnviar: interrumpido && b.paraEnviar });
       }
       cerrarTextosAbiertos(b, c);
+      for (const id of pendientesDePregunta(b)) resolverPregunta(b, c, id, "terminal", undefined, evento.ts);
       if (evento.motivo === "terminado") {
         agregarElemento(b, c, { tipo: "marca", id: `fin:${evento.turno}`, texto: `Turno terminado · ${duracion(ms)}`, ts: evento.ts, clase: "fin" });
       } else if (interrumpido) {
@@ -831,6 +932,37 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
     }
 
+    case "tareas_fondo": {
+      const antes = b.tareasFondo ?? [];
+      const nuevas = evento.tareas ?? [];
+      const iguales =
+        antes.length === nuevas.length &&
+        antes.every((t, i) => t.id === nuevas[i].id && t.desde === nuevas[i].desde && t.comando === nuevas[i].comando && t.descripcion === nuevas[i].descripcion);
+      if (!iguales) {
+        b.tareasFondo = nuevas.length ? nuevas : undefined;
+        // Lo que espera un subagente (`DEF-231`) dice la tarea que queda.
+        for (const id of b.ordenAgentes) {
+          const a = b.agentes[id];
+          if (a.actividad?.clase === "fondo") {
+            const act = actividadDeEspera(b, id, a.actividad.desde, a.pasos);
+            if (act.objeto !== a.actividad.objeto || act.verbo !== a.actividad.verbo) tocarAgente(b, c, id, evento.ts).actividad = act;
+          }
+        }
+      }
+      break;
+    }
+
+    case "agente_espera": {
+      // Su turno terminó, pero el agente sigue: espera algo suyo en segundo
+      // plano (`DEF-231`). No sale del bloque «Subagentes»: dice qué espera.
+      const a = tocarAgente(b, c, evento.agente, evento.ts);
+      if (!trabaja(a)) retomar(b, a, evento.ts);
+      const tareas = (b.tareasFondo ?? []).filter((t) => t.agente === evento.agente);
+      const desde = tareas.length ? Math.min(...tareas.map((t) => t.desde)) : evento.ts;
+      a.actividad = actividadDeEspera(b, evento.agente, desde, a.pasos);
+      break;
+    }
+
     case "aviso_visto": {
       const id = c.idx.avisos.get(evento.aviso);
       const p = id === undefined ? undefined : pasoDe(b.pasos, id);
@@ -847,7 +979,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       }
       for (const id of b.ordenAgentes) {
         const a = b.agentes[id];
-        if (a.estado === "trabajando" || a.estado === "esperando_permiso") {
+        if (trabaja(a)) {
           agentesPropios(b, c, id);
           b.agentes[id] = { ...a, estado: "error", fin: evento.ts };
         }
@@ -858,6 +990,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         const e = b.elementos[i];
         if (e.tipo === "permiso" && e.estado === "pendiente") cambiarElemento(b, c, i, { ...e, estado: "negado", resuelto: evento.ts });
       }
+      for (const id of pendientesDePregunta(b)) resolverPregunta(b, c, id, "terminal", undefined, evento.ts);
       // Un comando que no terminó (esperaba en la terminal) se queda sin salida.
       for (const i of c.idx.comandos.values()) {
         const e = b.elementos[i];
@@ -866,6 +999,8 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       b.turnoActual = undefined;
       b.esperaTerminal = undefined;
       b.reintento = undefined;
+      // Sin proceso no queda nada en segundo plano.
+      b.tareasFondo = undefined;
       agregarElemento(b, c, {
         tipo: "sistema",
         id: `chau:${evento.ts}`,
@@ -898,14 +1033,81 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       b.paraEnviar = true;
       break;
 
+    case "local_canal":
+      if (!evento.conectado) {
+        // Una sola vez, y no si la sesión ya terminó.
+        if (b.desconectada !== undefined || b.terminada !== undefined) break;
+        b.desconectada = evento.ts;
+        agregarElemento(b, c, {
+          tipo: "sistema",
+          id: `canal:${evento.ts}:${b.elementos.length}`,
+          nivel: "error",
+          clase: "error",
+          texto: TEXTO_DESCONECTADA,
+          ts: evento.ts,
+        });
+      } else if (b.desconectada !== undefined) {
+        b.desconectada = undefined;
+        agregarElemento(b, c, {
+          tipo: "sistema",
+          id: `canal:${evento.ts}:${b.elementos.length}`,
+          nivel: "info",
+          clase: "info",
+          texto: "El complemento volvió a conectarse.",
+          ts: evento.ts,
+        });
+      }
+      break;
+
     case "local_relanzada":
       b.terminada = undefined;
+      b.desconectada = undefined;
       b.conectada = false;
       b.actividad = { verbo: "Conectando", desde: evento.ts, tono: "quieta", clase: "conectando" };
       break;
   }
 
+  // La novedad de un subagente que trabaja (`FUN-M-64`): casi todos sus eventos
+  // le dan una actividad nueva (con `desde` ahora); el texto que llega no.
+  if (agente && !INFORMATIVOS.has(evento.tipo)) {
+    const a = b.agentes[agente];
+    if (a && trabaja(a) && a.actividad) {
+      const act = conNovedad(a.actividad, evento.ts);
+      if (act !== a.actividad) tocarAgente(b, c, agente, evento.ts).actividad = act;
+    }
+  }
+
   recalcular(b, c);
+}
+
+/**
+ * La actividad de un subagente que espera algo suyo en segundo plano
+ * (`DEF-231`): «Esperando: npm test», o cuántas son, o sin saber cuál.
+ */
+function actividadDeEspera(b: Borrador, agente: IdAgente, desde: number, pasos: number): Actividad {
+  const tareas = (b.tareasFondo ?? []).filter((t) => t.agente === agente);
+  const una = tareas.length === 1 ? (tareas[0].comando ?? tareas[0].descripcion) : undefined;
+  return {
+    verbo: tareas.length ? "Esperando" : "Esperando sus tareas en segundo plano",
+    objeto: una ?? (tareas.length > 1 ? textoTareasFondo(tareas) : undefined),
+    clasePaso: una && tareas[0].comando ? "ejecutar" : undefined,
+    desde,
+    tono: "normal",
+    clase: "fondo",
+    pasos,
+  };
+}
+
+/** Las actividades de alguien que trabaja: llevan `novedad` (`FUN-M-64`). */
+const CLASES_TRABAJA = new Set(["pensando", "escribiendo", "paso", "agentes"]);
+
+/**
+ * La actividad con su `novedad` al día: el minuto (hacia arriba) del último
+ * evento, si llegó después de que empezó. La misma actividad si no cambia.
+ */
+function conNovedad(a: Actividad, ultima: number | undefined): Actividad {
+  const novedad = a.clase && CLASES_TRABAJA.has(a.clase) && ultima !== undefined && ultima > a.desde ? minutoArriba(ultima) : undefined;
+  return novedad === a.novedad ? a : { ...a, novedad };
 }
 
 /**
@@ -981,6 +1183,71 @@ function asegurarTurno(b: Borrador, turno: IdTurno, ts: number) {
   b.ultimoAvance ??= ts;
   b.turnos = [...(b.turnos ?? []).filter((t) => t !== turno), turno];
   b.interrumpido = undefined;
+}
+
+/** Si el agente está trabajando (o esperando un permiso suyo). */
+function trabaja(a: VistaAgente): boolean {
+  return a.estado === "trabajando" || a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
+}
+
+/** Las preguntas sin responder (una vista guardada antes de `DEF-229` no trae la lista). */
+const pendientesDePregunta = (v: VistaSesion): IdPregunta[] => v.preguntasPendientes ?? [];
+
+/**
+ * La pregunta deja de esperar (`DEF-229`): respondida si se sabe qué se
+ * respondió; si no (cortada, o en la terminal sin saber qué), cerrada. Su
+ * subagente, si era el que preguntaba, vuelve a trabajar.
+ */
+function resolverPregunta(
+  b: Borrador,
+  c: Ctx,
+  id: IdPregunta,
+  por: "usuario" | "terminal",
+  respuestas: Record<string, string> | undefined,
+  ts: number,
+  decision?: DecisionPlan,
+  motivo?: string,
+) {
+  const pendientes = pendientesDePregunta(b);
+  if (pendientes.includes(id)) b.preguntasPendientes = pendientes.filter((p) => p !== id);
+  const i = c.idx.tarjetas.get(id);
+  const e = i === undefined ? undefined : b.elementos[i];
+  if (i === undefined || e?.tipo !== "pregunta" || e.estado !== "pendiente") return;
+  cambiarElemento(b, c, i, {
+    ...e,
+    estado: respuestas || decision ? "respondida" : "cerrada",
+    por,
+    resuelto: ts,
+    ...(respuestas ? { respuestas } : {}),
+    ...(decision ? { decision } : {}),
+    ...(motivo ? { motivo } : {}),
+  });
+  const ag = e.agente ? b.agentes[e.agente] : undefined;
+  if (ag?.estado === "esperando_respuesta") {
+    const otra = b.preguntasPendientes.some((p) => {
+      const j = c.idx.tarjetas.get(p);
+      const x = j === undefined ? undefined : b.elementos[j];
+      return x?.tipo === "pregunta" && x.agente === e.agente;
+    });
+    if (!otra) tocarAgente(b, c, e.agente!, ts).estado = "trabajando";
+  }
+}
+
+/**
+ * Un agente que terminó (o falló) y vuelve a hacer algo: Claude lo retomó con
+ * `SendMessage` en lugar de lanzar otro (`DEF-228`). Vuelve a trabajar, con un
+ * tramo nuevo que empieza ahora; conserva sus pasos y su conversación. Antes
+ * seguía «terminado» y no volvía al bloque «Subagentes» mientras trabajaba.
+ */
+function retomar(b: Borrador, a: VistaAgente, ts: number) {
+  if (trabaja(a)) return;
+  a.estado = "trabajando";
+  a.tramo = ts;
+  a.pasosAntes = a.pasos;
+  a.fin = undefined;
+  a.duracionMs = undefined;
+  a.turno = b.turnoActual ?? a.turno;
+  a.actividad = { verbo: "Pensando", desde: ts, tono: "normal", clase: "pensando", pasos: a.pasos };
 }
 
 /** El agente, copiado para modificarlo (lo crea si llegó un evento suyo antes de su inicio). */
@@ -1128,8 +1395,9 @@ const msDe = (iso: string | undefined): number | undefined => {
  * pasando, y al final la quietud.
  */
 function recalcular(b: Borrador, c: Ctx) {
-  const fijar = (estado: VistaSesion["estado"], a: Actividad) => {
+  const fijar = (estado: VistaSesion["estado"], nueva: Actividad) => {
     b.estado = estado;
+    const a = conNovedad(nueva, b.ultimaNovedad);
     // La misma actividad conserva su identidad (no hace falta redibujar la línea).
     const v = b.actividad;
     const igual =
@@ -1140,6 +1408,7 @@ function recalcular(b: Borrador, c: Ctx) {
       v.tono === a.tono &&
       v.clase === a.clase &&
       v.hora === a.hora &&
+      v.novedad === a.novedad &&
       v.agente?.tipo === a.agente?.tipo &&
       v.agente?.verbo === a.agente?.verbo &&
       v.agente?.objeto === a.agente?.objeto &&
@@ -1150,6 +1419,16 @@ function recalcular(b: Borrador, c: Ctx) {
 
   if (b.terminada !== undefined) {
     fijar("terminada", { verbo: "Terminada", desde: b.terminada, tono: "quieta", clase: "terminada" });
+    return;
+  }
+  if (b.desconectada !== undefined) {
+    fijar("error", {
+      verbo: "El complemento se desconectó",
+      detalle: "Termina la sesión y retómala para reconectarla",
+      desde: b.desconectada,
+      tono: "error",
+      clase: "error",
+    });
     return;
   }
   if (!b.conectada) {
@@ -1179,6 +1458,23 @@ function recalcular(b: Borrador, c: Ctx) {
         clase: "permiso",
         clasePaso: el.pedido.clase,
         destino: { tipo: "permiso", id: el.id },
+      });
+      return;
+    }
+  }
+  const pregunta = pendientesDePregunta(b)[0];
+  if (pregunta) {
+    const i = c.idx.tarjetas.get(pregunta);
+    const el = i === undefined ? undefined : b.elementos[i];
+    if (el && el.tipo === "pregunta") {
+      const primera = el.preguntas[0];
+      fijar("esperando_respuesta", {
+        verbo: el.clase === "plan" ? "Claude pide aprobar el plan" : el.preguntas.length > 1 ? `Claude te hace ${el.preguntas.length} preguntas` : "Claude te hace una pregunta",
+        objeto: primera ? (primera.encabezado ?? primera.pregunta) : undefined,
+        desde: el.ts,
+        tono: "aviso",
+        clase: "pregunta",
+        destino: { tipo: "pregunta", id: el.id },
       });
       return;
     }
@@ -1216,18 +1512,18 @@ function recalcular(b: Borrador, c: Ctx) {
   }
   const trabajando = b.ordenAgentes
     .map((id) => b.agentes[id])
-    .filter((a) => a.estado === "trabajando" || a.estado === "esperando_permiso");
+    .filter(trabaja);
   if (trabajando.length && b.turnoActual) {
     // El que se movió último es el que se cuenta en la línea.
     const ultimo = trabajando.reduce((x, y) => ((y.actividad?.desde ?? y.inicio) >= (x.actividad?.desde ?? x.inicio) ? y : x));
     const act = ultimo.actividad;
     fijar("esperando_agentes", {
       verbo: `Esperando a ${trabajando.length} ${trabajando.length === 1 ? "agente" : "agentes"}`,
-      desde: Math.min(...trabajando.map((a) => a.inicio)),
+      desde: Math.min(...trabajando.map((a) => a.tramo ?? a.inicio)),
       tono: "normal",
       clase: "agentes",
       destino: { tipo: "agentes" },
-      agente: act && act.clase === "paso" ? { tipo: ultimo.tipoAgente, verbo: act.verbo, objeto: act.objeto, clasePaso: act.clasePaso } : act ? { tipo: ultimo.tipoAgente, verbo: act.verbo === "Escribiendo la respuesta" ? "escribiendo" : act.verbo } : undefined,
+      agente: act && (act.clase === "paso" || act.clase === "fondo") ? { tipo: ultimo.tipoAgente, verbo: act.verbo, objeto: act.objeto, clasePaso: act.clasePaso } : act ? { tipo: ultimo.tipoAgente, verbo: act.verbo === "Escribiendo la respuesta" ? "escribiendo" : act.verbo } : undefined,
     });
     return;
   }
@@ -1263,13 +1559,78 @@ function recalcular(b: Borrador, c: Ctx) {
     fijar("quieta", { verbo: "Interrumpido por ti", desde: b.interrumpido, tono: "quieta", clase: "interrumpido" });
     return;
   }
+  // Quieta, pero con algo en segundo plano (`FUN-M-64`): es lo que espera.
+  const fondo = textoTareasFondo(b.tareasFondo);
+  const tardo = b.ultimoTurnoMs !== undefined ? `el último turno tardó ${duracion(b.ultimoTurnoMs)}` : undefined;
   fijar("quieta", {
     verbo: "Lista",
-    detalle: b.ultimoTurnoMs !== undefined ? `el último turno tardó ${duracion(b.ultimoTurnoMs)}` : undefined,
+    detalle: fondo && tardo ? `${fondo} · ${tardo}` : (fondo ?? tardo),
     desde: b.ultimoTurnoFin ?? b.ultimoAvance ?? b.creada,
     tono: "quieta",
     clase: "quieta",
   });
+}
+
+// ── Rehacer una vista desde su registro ──────────────────────────────────────
+
+/** Si Rust guarda el evento en el registro de la sesión (`se_registra`, `bash_teclas` y `modo_teclas` en `panel_claude`). */
+function seRegistra(e: { tipo: string }): boolean {
+  return e.tipo !== "ui_mod" && !e.tipo.startsWith("mods_pulsar_") && e.tipo !== "bash_teclas" && e.tipo !== "modo_teclas";
+}
+
+/** El evento como texto, con las claves ordenadas: el mismo evento da el mismo texto venga de donde venga. */
+function claveDeEvento(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(claveDeEvento).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${claveDeEvento(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/**
+ * El registro de una sesión más lo que llegó en vivo mientras se leía (`DEF-228`).
+ * Rehacer la vista (al abrir una ventana propia, al volver de ella, al abrir una
+ * sesión viva sin vista) pide el registro y espera; mientras tanto la sesión
+ * sigue y sus eventos llegan en vivo. Rust escribe cada lote en el registro
+ * antes de emitirlo, así que los primeros vivos pueden estar ya al final del
+ * registro: esos se quitan (sin duplicar un texto) y los demás van después.
+ * Antes se perdían: la vista quedaba con el registro solo, o con los vivos solos
+ * (sin la conversación ni los subagentes anunciados antes).
+ *
+ * Al final del registro Rust agrega el nombre de la sesión (`titulo`), que no
+ * es del registro: la coincidencia se busca con él y sin él.
+ */
+export function unirRegistroYVivos<E extends { tipo: string }>(registro: readonly E[], vivos: readonly E[]): E[] {
+  if (vivos.length === 0) return registro.slice();
+  const vivosRegistrables = vivos.filter(seRegistra).map(claveDeEvento);
+  const cola = registro.slice(-(vivosRegistrables.length + 1)).map(claveDeEvento);
+  const finales = [cola.length];
+  if (registro.at(-1)?.tipo === "titulo") finales.push(cola.length - 1);
+  let repetidos = 0;
+  for (const fin of finales) {
+    for (let n = Math.min(vivosRegistrables.length, fin); n > repetidos; n--) {
+      let igual = true;
+      for (let i = 0; i < n && igual; i++) igual = cola[fin - n + i] === vivosRegistrables[i];
+      if (igual) {
+        repetidos = n;
+        break;
+      }
+    }
+  }
+  let quitar = repetidos;
+  const nuevos = vivos.filter((e) => {
+    if (quitar > 0 && seRegistra(e)) {
+      quitar--;
+      return false;
+    }
+    return true;
+  });
+  return [...registro, ...nuevos];
 }
 
 // ── Lo que se deriva de una vista (para la interfaz) ─────────────────────────

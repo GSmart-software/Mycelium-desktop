@@ -16,11 +16,12 @@ import { todosLosPasos, type VistaSesion } from "@/lib/ia/sesion/modelo";
 import { esBorrador, esTabClaude, nuevoBorrador, sesionDeTab, tabIdDeSesion } from "@/lib/claude/pestana";
 import { estaViva, nombreDePestana } from "@/lib/claude/estado";
 import { tituloElegido } from "@/lib/claude/titulo";
+import { mensajeDeError } from "@/lib/mensajeError";
 import { avisar, avisarFallo } from "@/stores/avisosStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useClaudeUi } from "@/stores/claudeUiStore";
 import { useGraphStore } from "@/stores/graphStore";
-import { usePanelClaude } from "@/stores/panelClaudeStore";
+import { rehacerDesdeRegistro, usePanelClaude } from "@/stores/panelClaudeStore";
 import { useTablero } from "@/stores/tableroStore";
 import { allLeaves, useTabsStore } from "@/stores/tabsStore";
 import { useVaultSessionStore } from "@/stores/vaultSessionStore";
@@ -66,15 +67,30 @@ export async function detectarClaude(forzar = false): Promise<void> {
   }
 }
 
-/** Vuelve a pedir la lista de sesiones del vault. */
-export async function refrescarSesiones(): Promise<void> {
+/** Lo que dio pedir la lista: cuántas sesiones, o por qué no se pudo. */
+export type ResultadoLista = { ok: true; sesiones: number } | { ok: false; error: string };
+
+/**
+ * Vuelve a pedir la lista de sesiones del vault. Devuelve el resultado para
+ * que el botón Recargar lo cuente (`DEF-235`); los demás llamadores lo ignoran.
+ */
+export async function refrescarSesiones(): Promise<ResultadoLista> {
   const vault = vaultActual();
-  if (!vault) return;
+  if (!vault) return { ok: false, error: "no hay un vault abierto" };
   try {
-    useClaudeUi.getState().setResumenes(await panelClaude.listar(vault));
+    const lista = await panelClaude.listar(vault);
+    useClaudeUi.getState().setResumenes(lista);
+    return { ok: true, sesiones: lista.length };
   } catch (e) {
     console.error("[Mycelium] no se pudo listar las sesiones de Claude:", e);
+    return { ok: false, error: mensajeDeError(e) };
   }
+}
+
+/** El aviso del botón Recargar (`DEF-235`). */
+export function textoListaRecargada(r: ResultadoLista): string {
+  if (!r.ok) return `No se pudo leer la lista: ${r.error}`;
+  return `Lista actualizada: ${r.sesiones === 1 ? "1 sesión" : `${r.sesiones} sesiones`}`;
 }
 
 /** ¿La sesión tiene proceso en esta app (según la última lista)? Ver `estaViva` de `estado.ts`. */
@@ -104,14 +120,10 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
   const panel = usePanelClaude.getState();
   if (panel.sesiones[sesion] || rehidratadas.has(sesion)) return;
   rehidratadas.add(sesion);
-  try {
-    const eventos = await panelClaude.registro(sesion);
-    if (!usePanelClaude.getState().sesiones[sesion]) usePanelClaude.getState().aplicar(sesion, eventos);
-  } catch {
-    // Rust trae la conversación de una anterior de Claude Code desde su
-    // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía.
-    usePanelClaude.getState().aplicar(sesion, []);
-  }
+  // Rust trae la conversación de una anterior de Claude Code desde su
+  // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía. Lo que
+  // llega en vivo mientras tanto va después del registro (`DEF-228`).
+  await rehacerDesdeRegistro(sesion, "si_falta");
   await marcarSiTermino(sesion, !useClaudeUi.getState().resumenes.length);
 }
 

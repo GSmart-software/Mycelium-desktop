@@ -131,6 +131,95 @@
   --sec-tx: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--sec) var(--tb-tinta), var(--mic-text-primary)));
 }
 
+/* «En curso» (`FUN-M-63`): una sola entrada, arriba y breve. Sin caja de
+   sección: una franja con el glow de Claude, que la reemplaza cuando cambia el rumbo. */
+.enCurso {
+  --sec: var(--mic-glow);
+  --sec-tx: var(--tb-ia);
+  padding: 6px 10px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--mic-glow) 28%, var(--mic-border));
+  background: color-mix(in srgb, var(--mic-glow) 5%, var(--mic-bg-surface));
+}
+
+.enCurso:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--mic-focus);
+}
+
+.enCurso.nuevo {
+  box-shadow: inset 2px 0 0 var(--sec-tx);
+}
+
+.enCursoCab {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--tb-ia);
+}
+
+.enCursoCab svg {
+  align-self: center;
+  flex: none;
+}
+
+.enCursoCab .por {
+  margin: 0 0 0 auto;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.enCursoTx {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* «Para comprobar» (`FUN-M-62`): el color de consejo, mezclado con la tinta.
+   ✓ y ✗ llevan el verde de éxito y el rojo de error, también con la tinta. */
+.secPc {
+  --sec: var(--mic-callout-tip-border);
+  --pc-ok: color-mix(in srgb, var(--mic-callout-success-border) var(--tb-tinta), var(--mic-text-primary));
+  --pc-falla: color-mix(in srgb, var(--mic-callout-error-border) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.pcGrupo + .pcGrupo {
+  margin-top: 4px;
+}
+
+.pcOk {
+  color: var(--pc-ok);
+  border-color: color-mix(in srgb, var(--mic-callout-success-border) 45%, transparent);
+}
+
+.pcFalla {
+  color: var(--pc-falla);
+  border-color: color-mix(in srgb, var(--mic-callout-error-border) 45%, transparent);
+}
+
+.it > svg.pcIconoOk,
+.pcTxOk {
+  color: var(--pc-ok);
+}
+
+.it > svg.pcIconoFalla,
+.pcTxFalla {
+  color: var(--pc-falla);
+}
+
+.pcTxOk,
+.pcTxFalla {
+  font-weight: 600;
+}
+
 .pregunta {
   display: block;
   font-weight: 600;
@@ -139,26 +228,31 @@
 .opciones {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin-top: 6px;
 }
 
-.opcion {
+/* Cada opción es una tarjeta: borde, fondo y relleno propios, para que no se
+   peguen a la vecina (DEF-236). `.tablero .opcion` (y no solo `.opcion`) para
+   ganarle a `.cc button { border: 0; background: none; padding: 0 }` de
+   PestanaClaude.module.css, como `.sec .secBtn` (DEF-216). */
+.tablero .opcion {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
-  padding: 4px 8px;
+  padding: 6px 10px;
   border-radius: 8px;
   text-align: left;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--mic-text-primary);
-  border: 1px solid color-mix(in srgb, var(--sec) 35%, var(--mic-border));
-  background: var(--mic-bg-surface);
+  border: 1px solid color-mix(in srgb, var(--sec) 40%, var(--mic-border));
+  background: color-mix(in srgb, var(--sec) 5%, var(--mic-bg-canvas));
 }
 
-.opcion:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sec) 10%, var(--mic-bg-surface));
+.tablero .opcion:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sec) 14%, var(--mic-bg-surface));
 }
 
 .opcion:disabled {
@@ -172,7 +266,7 @@
   color: var(--sec-tx);
 }
 
-.recomendada {
+.tablero .recomendada {
   border-color: var(--sec-tx);
   box-shadow: inset 2px 0 0 var(--sec-tx);
 }
@@ -202,7 +296,8 @@
   color: var(--tb-tenue);
 }
 
-.verCerradas {
+/* `.tablero .verCerradas`: por la misma razón que `.tablero .opcion`. */
+.tablero .verCerradas {
   margin-top: 6px;
   font-size: 11px;
   color: var(--tb-tenue);
@@ -216,6 +311,26 @@
 /* Las cerradas, tenues: ya no esperan a nadie. */
 .cerradas {
   opacity: 0.75;
+}
+
+/* Las comprobadas (DEF-236): una raya fina entre una y otra, del color de la
+   sección, y un poco de aire, para que cada resultado se lea aparte. */
+.pcHechas {
+  margin-top: 4px;
+}
+
+.pcHechas > .it + .it {
+  margin-top: 5px;
+}
+
+.pcHechas > .it + .it::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+  background: color-mix(in srgb, var(--sec) 30%, var(--mic-border));
 }
 
 .sec h3 {
@@ -470,6 +585,22 @@
 
 .enlace:hover {
   text-decoration: underline;
+}
+
+/* «Ver más» / «Ver menos» (DEF-236): un control, no texto. El color de enlace,
+   subrayado y en negrita; `.tablero .verMas` para ganarle a `.cc button { color: inherit }`. */
+.tablero .verMas {
+  display: inline;
+  color: var(--tb-tu);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--tb-tu) 55%, transparent);
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.tablero .verMas:hover {
+  text-decoration-color: currentColor;
 }
 
 /* Lo durable: un nodo lleno, el de la raíz. */
@@ -823,6 +954,14 @@
 
 .tiraFij {
   color: color-mix(in srgb, var(--mic-accent) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraEc {
+  color: var(--tb-ia);
+}
+
+.tiraPc {
+  color: color-mix(in srgb, var(--mic-callout-tip-border) var(--tb-tinta), var(--mic-text-primary));
 }
 
 .tiraPd {

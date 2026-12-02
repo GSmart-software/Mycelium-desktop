@@ -342,7 +342,7 @@ mod tests {
         // El aviso de una tarea en segundo plano de un registro viejo no titula (`DEF-223`).
         let aviso = msg("<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>");
         assert_eq!(titulo_del_lote(&[aviso.clone()], None), None);
-        assert_eq!(titulo_del_lote(&[aviso, msg("Lo que escribí")], None).as_deref(), Some("Lo que escribí"));
+        assert_eq!(titulo_del_lote(&[aviso, msg("Lo que escribo")], None).as_deref(), Some("Lo que escribo"));
         // El encargo de un subagente no titula la sesión.
         assert_eq!(titulo_del_lote(&[json!({"tipo":"mensaje_usuario","texto":"enc","agente":"a"})], None), None);
         let largo = "a".repeat(100);

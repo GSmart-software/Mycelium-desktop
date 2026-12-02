@@ -21,7 +21,10 @@
 //! ([`migrar`]) pasa lo que haya ahí a la carpeta nueva y lo borra del vault.
 //!
 //! El contenido es **opaco para Rust** (el esquema lo decide el frontend,
-//! `stores/tableroStore.ts`) y la escritura es atómica. El nombre del archivo
+//! `stores/tableroStore.ts`) y la escritura es atómica. La única excepción es
+//! `contexto` (`FUN-M-63`): el tablero entero en texto, que la app escribe al
+//! guardar y Rust le da al complemento cuando Claude compacta o retoma la
+//! sesión ([`contexto_en`], ruta `GET /tablero` del canal). El nombre del archivo
 //! depende de la sesión: se valida que el id sea un identificador simple (sin
 //! `/`, `\`, `..` ni nada fuera de `[A-Za-z0-9_-]`), para que no se pueda
 //! escribir fuera de la carpeta.
@@ -154,6 +157,33 @@ pub(crate) fn leer_en(datos: &Path, vault: &str, sesion: Option<&str>) -> Result
     }
 }
 
+/// Tope del contexto que se le devuelve a Claude (bytes). La app ya lo recorta
+/// (`TOPE_CONTEXTO` de `tableroLogica.ts`); esto es el techo por si no.
+pub(crate) const TOPE_CONTEXTO: usize = 8 * 1024;
+
+/// El `contexto` guardado con el tablero de `sesion` (`FUN-M-63`), si hay:
+/// solo lee, no migra ni aparta nada. Recortado a [`TOPE_CONTEXTO`].
+pub(crate) fn contexto_en(datos: &Path, vault: &str, sesion: &str) -> Option<String> {
+    let ruta = ruta_en(&dir_del_vault(datos, vault), Some(sesion)).ok()?;
+    if !es_archivo(&ruta) {
+        return None;
+    }
+    let texto = std::fs::read_to_string(&ruta).ok()?;
+    let v = serde_json::from_str::<serde_json::Value>(&texto).ok()?;
+    let c = v.get("contexto")?.as_str()?.trim();
+    if c.is_empty() {
+        return None;
+    }
+    if c.len() <= TOPE_CONTEXTO {
+        return Some(c.to_string());
+    }
+    let mut corte = TOPE_CONTEXTO;
+    while !c.is_char_boundary(corte) {
+        corte -= 1;
+    }
+    Some(format!("{}…", &c[..corte]))
+}
+
 pub(crate) fn escribir_en(datos: &Path, vault: &str, sesion: Option<&str>, contenido: &str) -> Result<(), String> {
     let base = dir_del_vault(datos, vault);
     let destino = ruta_en(&base, sesion)?;
@@ -179,13 +209,14 @@ pub(crate) fn borrar_tablero_en(datos: &Path, vault: &str, sesion: &str) -> Resu
     Ok(())
 }
 
-/// `<datos de la app>/panel-claude`.
+/// `<datos de la app>/panel-claude` (en desarrollo, `panel-claude-dev`: ver
+/// `panel_claude::CARPETA_DATOS`, `DEF-232`).
 pub(crate) fn dir_datos<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .app_data_dir()
         .map_err(|e| format!("No se pudo resolver la carpeta de datos: {e}"))?
-        .join("panel-claude"))
+        .join(crate::panel_claude::CARPETA_DATOS))
 }
 
 /// Lee el tablero de `sesion`, o los pendientes si `sesion` es `None`.
@@ -302,6 +333,25 @@ mod tests {
         leer_en(&d, &v, None).unwrap();
         assert!(!viejo.join("tableros").exists());
         assert!(viejo.join("otro.txt").exists());
+    }
+
+    #[test]
+    fn da_el_contexto_guardado_y_lo_recorta() {
+        let (d, v) = temporal("contexto");
+        assert_eq!(contexto_en(&d, &v, "s1"), None, "sin archivo");
+        escribir_en(&d, &v, Some("s1"), "{\"version\":1,\"datos\":{}}").unwrap();
+        assert_eq!(contexto_en(&d, &v, "s1"), None, "sin contexto");
+        escribir_en(&d, &v, Some("s1"), "{\"version\":1,\"datos\":{},\"contexto\":\"  En curso: X  \"}").unwrap();
+        assert_eq!(contexto_en(&d, &v, "s1").as_deref(), Some("En curso: X"));
+        escribir_en(&d, &v, Some("s1"), "{\"version\":1,\"datos\":{},\"contexto\":null}").unwrap();
+        assert_eq!(contexto_en(&d, &v, "s1"), None);
+        let largo = "ñ".repeat(TOPE_CONTEXTO);
+        escribir_en(&d, &v, Some("s1"), &serde_json::json!({"datos": {}, "contexto": largo}).to_string()).unwrap();
+        let c = contexto_en(&d, &v, "s1").unwrap();
+        assert!(c.len() <= TOPE_CONTEXTO + "…".len() && c.ends_with('…'));
+        escribir_en(&d, &v, Some("s1"), "no es json").unwrap();
+        assert_eq!(contexto_en(&d, &v, "s1"), None);
+        assert_eq!(contexto_en(&d, &v, "../x"), None);
     }
 
     #[test]

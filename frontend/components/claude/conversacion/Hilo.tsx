@@ -12,13 +12,14 @@
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChevronsUp, CircleStop, FileText, GitFork, Check, ShieldAlert, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
+import { ChevronsUp, CircleStop, FileText, GitFork, Check, ShieldAlert, ShieldCheck, SquareTerminal, TriangleAlert, X, Sprout, CircleCheck } from "lucide-react";
 import type { Elemento, VistaSesion } from "@/lib/ia/sesion/modelo";
-import type { PedidoPermiso } from "@/lib/ia/sesion/protocolo";
+import type { PedidoPermiso, RespuestaATarjeta } from "@/lib/ia/sesion/protocolo";
 import { diaEnPalabras, horaCorta, horaEnPalabras, horaLarga, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { PasoPermiso, HojaDiferencias, Rastro, type ContextoRastro } from "./Rastro";
 import { Markdown, Objeto, type AbrirNota } from "./util";
 import { PreviasDeTexto } from "./VistasPrevias";
+import { PasoPregunta, TarjetaPregunta } from "./Pregunta";
 import { alternarMensaje, FijarMensaje } from "./Fijar";
 import { enBloques, claveDe, clavesDeEdiciones, turnoIgual, type Bloque, type CacheEdiciones } from "./bloques";
 import { bloqueDe, EVENTO_CARGAR, inicioDeVentana, TURNOS_MONTADOS, TURNOS_POR_CARGA, type DestinoHilo } from "./ventanaHilo";
@@ -28,6 +29,8 @@ export type AccionesHilo = {
   abrir: AbrirNota;
   onAbrirAgente?: (agente: string) => void;
   onResponderPermiso?: (permiso: string, decision: "permitir" | "negar", opciones?: { siempre?: boolean; motivo?: string }) => void;
+  /** Responde una pregunta de Claude o un plan (`DEF-229`); la promesa dice si el servicio la aceptó. */
+  onResponderPregunta?: (pregunta: string, respuesta: RespuestaATarjeta) => Promise<boolean> | void;
   onTerminalCruda?: () => void;
   onReintentar?: () => void;
   onNuevaSesion?: () => void;
@@ -345,6 +348,23 @@ const Turno = memo(function Turno({
             />
           );
         }
+        if (el.tipo === "pregunta") {
+          if (el.estado !== "pendiente") return <PasoPregunta key={el.id} el={el} abrir={acciones.abrir} />;
+          if (sub) return null;
+          const preguntas = vista.preguntasPendientes ?? [];
+          return (
+            <TarjetaPregunta
+              key={el.id}
+              el={el}
+              orden={preguntas.indexOf(el.id) + 1}
+              total={preguntas.length}
+              agente={el.agente ? vista.agentes[el.agente]?.tipoAgente : undefined}
+              puede={vista.capacidades.includes("preguntas") && !!acciones.onResponderPregunta}
+              responder={acciones.onResponderPregunta}
+              abrir={acciones.abrir}
+            />
+          );
+        }
         return null;
       })}
     </div>
@@ -468,6 +488,9 @@ function Marca({ el, clase }: { el: Extract<Elemento, { tipo: "marca" }>; clase:
       break;
     case "modelo":
       Icono = Sprout;
+      break;
+    case "modo":
+      Icono = ShieldCheck;
       break;
     default:
       break;

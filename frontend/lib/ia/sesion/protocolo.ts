@@ -37,6 +37,7 @@ export type Capacidad =
   | "interrumpir" // cortar el turno
   | "avisar" // inyectar un aviso en el turno sin cortarlo (a confirmar)
   | "modelo" // ver y cambiar el modelo
+  | "modo_permisos" // ver y cambiar el modo de permisos (normal, aceptar ediciones, plan, auto)
   | "comandos" // listar y correr comandos `/`
   | "tareas" // el plan nativo (TodoWrite)
   | "agentes" // subagentes
@@ -44,7 +45,8 @@ export type Capacidad =
   | "avisos" // reintentos, errores, límites
   | "mods" // la interfaz de los otros mods del servicio (franja y paneles), en `ui_mod`; se pide con `mods_suscribir`
   | "mods_pulsar" // pulsar los botones de esos mods desde la pestaña (`mods_pulsar`); sin ella, se dibujan deshabilitados
-  | "bash"; // el modo `!` de la consola desde el compositor (orden `bash`)
+  | "bash" // el modo `!` de la consola desde el compositor (orden `bash`)
+  | "preguntas"; // las preguntas de Claude (AskUserQuestion) se responden en la pestaña (`pregunta`, `responder_pregunta`)
 
 /** Identificadores. */
 export type IdSesion = string;
@@ -52,6 +54,7 @@ export type IdTurno = string;
 export type IdPaso = string; // una herramienta (tool_use id)
 export type IdAgente = string;
 export type IdPermiso = string;
+export type IdPregunta = string;
 
 /** Qué clase de herramienta es un paso: decide el nodo y el verbo (spec § 4.2). */
 export type ClasePaso =
@@ -109,6 +112,12 @@ export type ComandoDisponible = {
 
 export type ModeloDisponible = { id: string; nombre: string; descripcion?: string };
 
+/**
+ * El modo de permisos de Claude Code, como lo escriben sus ajustes. La pestaña
+ * ofrece cambiar a los cuatro primeros; los otros solo se muestran.
+ */
+export type ModoPermisos = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions" | "dontAsk";
+
 /** Lo que pide un permiso, para mostrarlo en la compuerta (spec § 4.5). */
 export type PedidoPermiso = {
   herramienta: string;
@@ -130,6 +139,55 @@ export type PedidoPermiso = {
    */
   siempre?: { etiqueta: string };
   entrada?: unknown;
+};
+
+/**
+ * Una pregunta que Claude le hace a la persona (AskUserQuestion, `DEF-229`):
+ * se elige una opción (o varias, con `multiple`), o se escribe otra respuesta
+ * («Otro», siempre). `forma`: una pregunta de solo texto o de un número (las
+ * traen algunas versiones del servicio); sin ella, se elige.
+ */
+export type PreguntaClaude = {
+  /** La pregunta entera: es también la clave de su respuesta. */
+  pregunta: string;
+  /** Un rótulo corto («Biblioteca»). */
+  encabezado?: string;
+  /** Una línea de ayuda bajo la pregunta. */
+  ayuda?: string;
+  opciones: { etiqueta: string; descripcion?: string; vista_previa?: string }[];
+  multiple: boolean;
+  forma?: "texto" | "numero";
+  min?: number;
+  max?: number;
+  incremento?: number;
+  unidad?: string;
+};
+
+/** Las respuestas: pregunta → respuesta (varias elegidas, unidas por «, »). */
+export type RespuestasPregunta = Record<string, string>;
+
+/** Lo que se decide de un plan (ExitPlanMode): aprobarlo, o que Claude siga planificando. */
+export type DecisionPlan = "aprobar" | "seguir";
+
+/** Lo que manda la pestaña al responder una tarjeta: las respuestas de las preguntas, o la decisión del plan. */
+export type RespuestaATarjeta = { respuestas: RespuestasPregunta } | { plan: DecisionPlan; motivo?: string };
+
+/**
+ * Una tarea en segundo plano (`FUN-M-64`): un comando lanzado con
+ * `run_in_background` (o pasado al fondo con Ctrl+B), un monitor u otra que el
+ * motor informe. Los subagentes en segundo plano no: van como agentes.
+ */
+export type TareaFondo = {
+  id: string;
+  clase: "comando" | "monitor" | "otra";
+  /** El comando (o la dirección que vigila un monitor), recortado. */
+  comando?: string;
+  /** Lo que dijo Claude que hace («Levantar el servidor»). */
+  descripcion?: string;
+  /** Desde cuándo corre (ms): el inicio de su paso, o cuando se vio por primera vez. */
+  desde: number;
+  /** El subagente que la lanzó. */
+  agente?: IdAgente;
 };
 
 // ── Adaptador → Mycelium ─────────────────────────────────────────────────────
@@ -165,6 +223,12 @@ export type EventoSesion =
     })
   | (Base & { tipo: "titulo"; titulo: string })
   | (Base & { tipo: "modelo"; modelo: string; disponibles?: ModeloDisponible[] })
+  /**
+   * El modo de permisos de la sesión (`FUN-S-52`): al conectar y en cada cambio
+   * (la orden `modo_permisos`, Shift+Tab en la terminal cruda, Claude que sale
+   * del plan). Un modo que esta versión no conoce llega tal cual.
+   */
+  | (Base & { tipo: "modo_permisos"; modo: ModoPermisos | (string & {}) })
   | (Base & { tipo: "comandos"; comandos: ComandoDisponible[] })
   /** El usuario (o la pestaña) mandó un mensaje; abre un turno. */
   | (Base & { tipo: "mensaje_usuario"; turno: IdTurno; texto: string; adjuntos?: string[] })
@@ -223,6 +287,39 @@ export type EventoSesion =
   | (Base & { tipo: "plan"; turno: IdTurno; items: ItemPlan[] })
   | (Base & { tipo: "permiso_pedido"; turno: IdTurno; permiso: IdPermiso; paso?: IdPaso; pedido: PedidoPermiso; agente?: IdAgente })
   | (Base & { tipo: "permiso_resuelto"; permiso: IdPermiso; decision: "permitir" | "negar"; por: "usuario" | "regla" | "terminal" })
+  /**
+   * Claude le pregunta algo a la persona (capacidad `preguntas`): se responde en
+   * la pestaña con `responder_pregunta`. Mientras espera, la sesión espera a la
+   * persona, como con un permiso. `paso` es la llamada a la herramienta.
+   *
+   * Con `clase: "plan"` es un plan para aprobar (ExitPlanMode): `preguntas`
+   * va vacía y `plan` trae el plan en Markdown (si se pudo leer). Se responde
+   * con `plan: "aprobar"` o `"seguir"` (seguir planificando).
+   */
+  | (Base & {
+      tipo: "pregunta";
+      turno: IdTurno;
+      pregunta: IdPregunta;
+      paso?: IdPaso;
+      preguntas: PreguntaClaude[];
+      clase?: "plan";
+      plan?: string;
+      agente?: IdAgente;
+    })
+  /**
+   * La pregunta dejó de esperar. `usuario`: la respondió en la pestaña (o cortó
+   * el turno, sin `respuestas`); `terminal`: la contestó en la terminal cruda,
+   * o se pasó a la terminal (sin canal, sin respuesta a tiempo).
+   */
+  | (Base & {
+      tipo: "pregunta_resuelta";
+      pregunta: IdPregunta;
+      por: "usuario" | "terminal";
+      respuestas?: RespuestasPregunta;
+      /** Un plan: si se aprobó o se pidió seguir planificando, y lo que se le dijo a Claude. */
+      plan?: DecisionPlan;
+      motivo?: string;
+    })
   /** Claude espera algo que no pasa por los hooks: se responde en la terminal cruda. */
   | (Base & { tipo: "espera_terminal"; detalle?: string })
   | (Base & {
@@ -244,11 +341,22 @@ export type EventoSesion =
       /** La transcripción del subagente, como la informa el motor al terminar (`agent-*.jsonl`). */
       transcripcion?: string;
     })
+  /**
+   * El turno del subagente terminó, pero el agente no: espera algo suyo en
+   * segundo plano (un comando con `run_in_background`, `DEF-231`). Sigue
+   * trabajando; su `agente_fin` llega cuando de verdad termina.
+   */
+  | (Base & { tipo: "agente_espera"; agente: IdAgente })
   | (Base & { tipo: "reintento"; intento: number; maximo?: number; a_las?: number; motivo?: string })
   | (Base & { tipo: "error"; mensaje: string; codigo?: string })
   | (Base & { tipo: "limite_alcanzado"; ventana: string; vuelve?: string })
   | (Base & { tipo: "consumo"; consumo: Consumo })
   | (Base & { tipo: "turno_fin"; turno: IdTurno; motivo: "terminado" | "interrumpido" | "error"; duracion_ms?: number })
+  /**
+   * Las tareas en segundo plano de la sesión, enteras (`FUN-M-64`): cada cambio
+   * manda la lista nueva (vacía: no queda ninguna). Ver `mod-claude/hooks/fondo.js`.
+   */
+  | (Base & { tipo: "tareas_fondo"; tareas: TareaFondo[] })
   | (Base & { tipo: "aviso_visto"; aviso: string })
   /**
    * Lo que dibujan los otros mods del servicio, como árbol de datos (capacidad
@@ -313,6 +421,13 @@ export type EventoSesion =
    * (`panel_claude/bash.rs`). La pestaña lo ignora.
    */
   | (Base & { tipo: "bash_teclas"; bash: string; paso: "salir" | "modo" | "texto" | "enter" | "fin" })
+  /**
+   * La orden `modo_permisos` con id `orden`: el adaptador pide a **Rust** una
+   * pulsación de la acción `chat:cycleMode` (Shift+Tab) en la terminal oculta.
+   * Rust la escribe solo mientras esa orden siga en curso y hasta un tope
+   * (`panel_claude/modo.rs`). La pestaña lo ignora.
+   */
+  | (Base & { tipo: "modo_teclas"; orden: string })
   | (Base & { tipo: "chau"; motivo?: string });
 
 export type TipoEvento = EventoSesion["tipo"];
@@ -327,6 +442,13 @@ export type OrdenSesion =
   | { orden: "avisar"; id: string; aviso: string; texto: string }
   | { orden: "responder_permiso"; id: string; permiso: IdPermiso; decision: "permitir" | "negar"; siempre?: boolean; motivo?: string }
   /**
+   * Responder una pregunta de Claude: una respuesta por pregunta, con la
+   * pregunta entera como clave. La respuesta dice si se aceptó (`ok: false` con
+   * el motivo: falta una respuesta, ya no estaba pendiente). Un plan se
+   * responde con `plan` (y, al pedir seguir planificando, un `motivo` opcional).
+   */
+  | { orden: "responder_pregunta"; id: string; pregunta: IdPregunta; respuestas?: RespuestasPregunta; plan?: DecisionPlan; motivo?: string }
+  /**
    * Correr un comando `/`. Con `silencioso` no se muestra en la conversación
    * (volver a abrir el panel de un mod). Un `enviar` cuyo texto empieza con un
    * comando (`/context`, `/progreso tablero`) también lo corre así.
@@ -340,6 +462,17 @@ export type OrdenSesion =
    */
   | { orden: "modelo"; id: string; modelo: string }
   | { orden: "pedir_comandos"; id: string }
+  /**
+   * Cambiar el modo de permisos de esta sesión (`FUN-S-52`). Solo con la
+   * capacidad `modo_permisos`. La API de hooks no tiene con qué cambiarlo: el
+   * adaptador pulsa Shift+Tab (por Rust, `modo_teclas`) hasta llegar. La
+   * respuesta dice si llegó o por qué no (el modo no está en esta sesión, un
+   * diálogo abierto); el modo en que quedó llega en `modo_permisos`. Omitir
+   * permisos no se acepta: Claude Code lo exige al lanzarse.
+   */
+  | { orden: "modo_permisos"; id: string; modo: "default" | "acceptEdits" | "plan" | "auto" }
+  /** La manda **Rust**: no tiene un atajo de `chat:cycleMode` que pueda escribir (`modo_orden`). */
+  | { orden: "modo_sin_atajo"; id: string; modo_orden: string }
   /**
    * Que el adaptador mande (o deje de mandar) `ui_mod`. La pestaña lo pide
    * mientras la franja de los mods o la vista «Mods» están a la vista; con

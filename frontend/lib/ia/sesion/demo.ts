@@ -12,8 +12,9 @@ export function sesionDemo(sesion = "demo", t0 = Date.UTC(2026, 10, 28, 17, 20, 
   const turno = "t1";
   return [
     { tipo: "hola", sesion, ts: s(0), protocolo: "1.0.0", servicio: "claude-code", version_servicio: "2.1.x", version_adaptador: "1.0.0",
-      capacidades: ["conversacion", "herramientas", "cambios", "estado", "consumo", "permisos", "escribir", "interrumpir", "modelo", "comandos", "tareas", "agentes", "avisos"],
+      capacidades: ["conversacion", "herramientas", "cambios", "estado", "consumo", "permisos", "escribir", "interrumpir", "modelo", "modo_permisos", "comandos", "tareas", "agentes", "avisos"],
       modelo: "Opus 4.5", titulo: "Procesar la bandeja" },
+    { tipo: "modo_permisos", sesion, ts: s(0), modo: "default" },
     { tipo: "mensaje_usuario", sesion, ts: s(1000), turno, texto: "Revisa la bandeja y pasa los defectos al catálogo." },
     { tipo: "turno_inicio", sesion, ts: s(100), turno },
     { tipo: "pensando", sesion, ts: s(200), turno },
