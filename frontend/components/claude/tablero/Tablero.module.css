@@ -228,26 +228,31 @@
 .opciones {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin-top: 6px;
 }
 
-.opcion {
+/* Cada opción es una tarjeta: borde, fondo y relleno propios, para que no se
+   peguen a la vecina (DEF-236). `.tablero .opcion` (y no solo `.opcion`) para
+   ganarle a `.cc button { border: 0; background: none; padding: 0 }` de
+   PestanaClaude.module.css, como `.sec .secBtn` (DEF-216). */
+.tablero .opcion {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
-  padding: 4px 8px;
+  padding: 6px 10px;
   border-radius: 8px;
   text-align: left;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--mic-text-primary);
-  border: 1px solid color-mix(in srgb, var(--sec) 35%, var(--mic-border));
-  background: var(--mic-bg-surface);
+  border: 1px solid color-mix(in srgb, var(--sec) 40%, var(--mic-border));
+  background: color-mix(in srgb, var(--sec) 5%, var(--mic-bg-canvas));
 }
 
-.opcion:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sec) 10%, var(--mic-bg-surface));
+.tablero .opcion:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sec) 14%, var(--mic-bg-surface));
 }
 
 .opcion:disabled {
@@ -261,7 +266,7 @@
   color: var(--sec-tx);
 }
 
-.recomendada {
+.tablero .recomendada {
   border-color: var(--sec-tx);
   box-shadow: inset 2px 0 0 var(--sec-tx);
 }
@@ -291,7 +296,8 @@
   color: var(--tb-tenue);
 }
 
-.verCerradas {
+/* `.tablero .verCerradas`: por la misma razón que `.tablero .opcion`. */
+.tablero .verCerradas {
   margin-top: 6px;
   font-size: 11px;
   color: var(--tb-tenue);
@@ -305,6 +311,26 @@
 /* Las cerradas, tenues: ya no esperan a nadie. */
 .cerradas {
   opacity: 0.75;
+}
+
+/* Las comprobadas (DEF-236): una raya fina entre una y otra, del color de la
+   sección, y un poco de aire, para que cada resultado se lea aparte. */
+.pcHechas {
+  margin-top: 4px;
+}
+
+.pcHechas > .it + .it {
+  margin-top: 5px;
+}
+
+.pcHechas > .it + .it::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+  background: color-mix(in srgb, var(--sec) 30%, var(--mic-border));
 }
 
 .sec h3 {
@@ -559,6 +585,22 @@
 
 .enlace:hover {
   text-decoration: underline;
+}
+
+/* «Ver más» / «Ver menos» (DEF-236): un control, no texto. El color de enlace,
+   subrayado y en negrita; `.tablero .verMas` para ganarle a `.cc button { color: inherit }`. */
+.tablero .verMas {
+  display: inline;
+  color: var(--tb-tu);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--tb-tu) 55%, transparent);
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.tablero .verMas:hover {
+  text-decoration-color: currentColor;
 }
 
 /* Lo durable: un nodo lleno, el de la raíz. */
