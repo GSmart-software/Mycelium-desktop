@@ -131,6 +131,58 @@
   --sec-tx: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--sec) var(--tb-tinta), var(--mic-text-primary)));
 }
 
+/* «En curso» (`FUN-M-63`): una sola entrada, arriba y breve. Sin caja de
+   sección: una franja con el glow de Claude, que la reemplaza cuando cambia el rumbo. */
+.enCurso {
+  --sec: var(--mic-glow);
+  --sec-tx: var(--tb-ia);
+  padding: 6px 10px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--mic-glow) 28%, var(--mic-border));
+  background: color-mix(in srgb, var(--mic-glow) 5%, var(--mic-bg-surface));
+}
+
+.enCurso:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--mic-focus);
+}
+
+.enCurso.nuevo {
+  box-shadow: inset 2px 0 0 var(--sec-tx);
+}
+
+.enCursoCab {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--tb-ia);
+}
+
+.enCursoCab svg {
+  align-self: center;
+  flex: none;
+}
+
+.enCursoCab .por {
+  margin: 0 0 0 auto;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.enCursoTx {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* «Para comprobar» (`FUN-M-62`): el color de consejo, mezclado con la tinta.
    ✓ y ✗ llevan el verde de éxito y el rojo de error, también con la tinta. */
 .secPc {
@@ -860,6 +912,10 @@
 
 .tiraFij {
   color: color-mix(in srgb, var(--mic-accent) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraEc {
+  color: var(--tb-ia);
 }
 
 .tiraPc {

@@ -62,6 +62,14 @@ import {
   salidaRecortada,
 } from "./pasos.js";
 
+/**
+ * Al compactar o retomar, cuánto se espera el tablero en texto (`GET /tablero`,
+ * `FUN-M-63`): un archivo chico que Rust lee del disco.
+ */
+const ESPERA_TABLERO_MS = 2_000;
+/** Los orígenes de `SessionStart` que traen el tablero entero (no al empezar). */
+const ORIGENES_CON_TABLERO = new Set(["compact", "resume"]);
+
 /** Lo que se le dice a Claude al empezar una sesión del panel (ver `classic.SessionStart`). */
 export const AVISO_TABLERO = [
   "Esta sesión corre en el panel de Claude de Mycelium. El usuario ve, junto a la conversación, un tablero de la sesión, y tienes la herramienta mycelium_tablero para escribir en él (si no la tienes, el control de la IA de Mycelium está apagado en este vault: no la busques).",
@@ -69,6 +77,8 @@ export const AVISO_TABLERO = [
   "- preguntar: cuando dejas abierta una decisión real del usuario que no detiene la sesión (va a «Por decidir»; si no, queda perdida en el historial).",
   "- pendiente deja algo para después y lo ven todas las sesiones del vault; un pendiente es un recordatorio, no una orden del usuario.",
   "- No es la memoria del vault: lo que deba durar va a una nota (desde el tablero, con proponer). No anotes cada paso ni lo que ya está en la conversación.",
+  "- comprobar: lo que solo el usuario puede verificar (probarlo en la app, mirarlo), en pasos con un titulo que los agrupe; los marca ✓ o ✗ sin mandarte un mensaje: míralo con leer.",
+  "- en_curso: reemplaza la única entrada «En curso» (en qué estás, qué quedó abierto, qué esperas del usuario); mantenla al día cuando cambia el rumbo del trabajo, no en cada paso. Te vuelve al compactar o retomar.",
   "- Al retomar una sesión, o si el usuario dice que te dejó algo en el tablero, léelo con leer.",
   "El detalle está en la skill mycelium-operar.",
 ].join("\n");
@@ -671,10 +681,24 @@ export const register = (on) => {
   // si Claude las busca, y el bloque del CLAUDE.md no lo nombra; sin esto, las
   // sesiones no usaban `mycelium_tablero`. Solo en el panel (`st.activo`): una
   // consola normal no lo recibe.
+  //
+  // Al compactar o retomar (`FUN-M-63`) va además el tablero entero en texto
+  // (En curso, Por decidir, Para comprobar…), que Rust guarda con él: así Claude
+  // sabe en qué estaba. Solo en este evento, una vez, nunca por turno: lo que
+  // se agrega en cada turno rompe el caché de prompts.
   on("classic.SessionStart", async ($, e, next) => {
     const r = await next(e);
     if (!st.activo) return r;
-    return { ...r, additionalContext: [...(r?.additionalContext ?? []), AVISO_TABLERO] };
+    const extra = [AVISO_TABLERO];
+    try {
+      if (ORIGENES_CON_TABLERO.has(e?.source) && st.canal) {
+        const tablero = await st.canal.tablero(ESPERA_TABLERO_MS);
+        if (tablero) extra.push(tablero);
+      }
+    } catch {
+      // Sin el tablero, Claude puede leerlo con `leer`.
+    }
+    return { ...r, additionalContext: [...(r?.additionalContext ?? []), ...extra] };
   });
 
   on("classic.Elicitation", async ($, e, next) => {

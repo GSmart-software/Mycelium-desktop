@@ -219,6 +219,7 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
       resolver: ["Cerró una decisión pendiente", undefined],
       comprobar: [nPasos === 1 ? "Dejó un paso para que compruebes" : `Dejó ${nPasos} pasos para que compruebes`, e.titulo],
       retirar: ["Quitó algo de «Para comprobar»", undefined],
+      en_curso: ["Actualizó «En curso» en el tablero", e.texto],
       leer: ["Leyó el tablero", undefined],
     };
     const t = textos[e.accion ?? ""];

@@ -1,6 +1,6 @@
 ---
 name: mycelium-operar
-description: Operar la app Mycelium con las herramientas mycelium_* del MCP de control — qué va por los archivos y qué por la app, consultar su índice (buscar en las notas indexadas, enlaces y backlinks de una nota, filas de una tabla .base, salud del vault y validar una nota al cerrarla), mirar qué tiene abierto el usuario antes de escribir, mostrar algo en un panel elegido o dividir la pantalla, leer y vaciar las bandejas (la del vault y la personal), anotar en el tablero de la sesión del panel de Claude (decisiones, anotaciones, fijados «para mirar», pendientes, propuestas de llevar algo al vault y decisiones que dejas para el usuario), coordinarse con otras sesiones de IA del mismo vault (declarar la tarea, reservar notas o carpetas), renombrar/mover/borrar sin romper enlaces, qué hacer con RECHAZADO y los demás errores, el diccionario del vault, y cómo trabajar sin el MCP (mv, rm y los enlaces a mano). Usar al empezar a trabajar en el vault, antes de mostrarle algo al usuario, renombrar, mover o borrar notas o carpetas, tocar el calendario o el diccionario, revisar o procesar la bandeja, trabajar desde el panel de Claude de Mycelium, o cuando las herramientas mycelium_* no respondan.
+description: Operar la app Mycelium con las herramientas mycelium_* del MCP de control — qué va por los archivos y qué por la app, consultar su índice (buscar en las notas indexadas, enlaces y backlinks de una nota, filas de una tabla .base, salud del vault y validar una nota al cerrarla), mirar qué tiene abierto el usuario antes de escribir, mostrar algo en un panel elegido o dividir la pantalla, leer y vaciar las bandejas (la del vault y la personal), anotar en el tablero de la sesión del panel de Claude (decisiones, anotaciones, fijados «para mirar», pendientes, propuestas de llevar algo al vault, decisiones que dejas para el usuario, lo que él tiene que comprobar y «En curso», el estado del trabajo que te vuelve al compactar o retomar), coordinarse con otras sesiones de IA del mismo vault (declarar la tarea, reservar notas o carpetas), renombrar/mover/borrar sin romper enlaces, qué hacer con RECHAZADO y los demás errores, el diccionario del vault, y cómo trabajar sin el MCP (mv, rm y los enlaces a mano). Usar al empezar a trabajar en el vault, antes de mostrarle algo al usuario, renombrar, mover o borrar notas o carpetas, tocar el calendario o el diccionario, revisar o procesar la bandeja, trabajar desde el panel de Claude de Mycelium, o cuando las herramientas mycelium_* no respondan.
 ---
 <!-- mycelium-ia v{{VERSION_IA}} -->
 # Operar Mycelium (herramientas `mycelium_*`)
@@ -174,6 +174,37 @@ usuario y la herramienta `mycelium_tablero` para escribir en él. Fuera del pane
 - `leer` devuelve el tablero y los pendientes abiertos, con los ids, y marca **NUEVO** lo que
   escribió el usuario desde tu última lectura: léelo al retomar una sesión o cuando el usuario
   diga que te dejó algo ahí.
+
+### En curso: en qué estás
+
+**«En curso»** es **una sola entrada**, arriba del tablero: en qué estás, qué hilos quedaron
+abiertos, los próximos pasos y qué esperas del usuario, en pocas líneas. `en_curso` (con `texto`)
+la **reemplaza** entera; no es una lista que crece.
+
+- **Mantenla al día cuando cambia el rumbo** del trabajo (empiezas otra parte, terminas una,
+  quedas esperando algo del usuario), **no en cada paso**: el rastro de la conversación ya
+  cuenta los pasos.
+- **Te vuelve sola**: al compactar o retomar la sesión, Mycelium te pasa el tablero entero en
+  texto, con «En curso» primero. Es lo que te dice en qué estabas cuando la conversación ya no
+  lo tiene: escríbela para tu yo de después de compactar.
+
+### Para comprobar: lo que solo el usuario puede verificar
+
+Cuando terminas algo que hay que **probar en la app o mirar** —y eso solo lo puede hacer el
+usuario—, no lo dejes como «para comprobar: 1, 2, 3» en tu respuesta: el resultado vuelve como
+un «parece que funciona» en el chat y se pierde. Para eso está `comprobar`.
+
+- `pasos` es la lista: cada uno dice **qué mirar y qué debería pasar** («Abre el panel de
+  Claude: la barra de consumo se ve arriba»). `titulo` (opcional) los agrupa bajo lo que se
+  comprueba («Barra de consumo»). Una llamada deja varios; devuelve el id del grupo.
+- El usuario marca cada paso **✓ funciona** o **✗ no funciona**, con un comentario si quiere.
+  **No te llega ningún mensaje** ni se interrumpe la sesión: lo ves con `leer` (lo marcado desde
+  tu última lectura llega NUEVO) y al compactar o retomar.
+- Un ✗ es trabajo para ti: léelo, arréglalo y, si hace falta, deja los pasos de nuevo.
+- `retirar` (con el `id` de un paso o del grupo) quita los tuyos que ya no hagan falta; un
+  resultado que el usuario marcó y todavía no leíste no se quita (`SIN_LEER`): léelo primero.
+- **No lo uses** para lo que puedes comprobar tú (correr los tests, leer un archivo) ni para
+  decisiones: esas van con `preguntar`.
 
 ### Por decidir: lo que dejas para que el usuario decida
 

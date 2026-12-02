@@ -217,6 +217,14 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   (TaskCreate, TaskUpdate…) vienen apagadas con algunos modelos, y la sección
  *   Tareas del panel de Claude quedaba vacía.
  *   **Patch**: la IA no aprende nada nuevo; recupera una herramienta.
+ * - 2.9.0 — **el seguimiento del trabajo en el tablero** (`FUN-M-62`,
+ *   `FUN-M-63`): `mycelium_tablero` gana `comprobar` («Para comprobar»: lo que
+ *   solo el usuario puede verificar, en pasos agrupados bajo un título, que él
+ *   marca ✓ o ✗ sin mandarle un mensaje a Claude), `retirar` (quita los suyos) y
+ *   `en_curso` (la única entrada «En curso», que la IA reemplaza cuando cambia
+ *   el rumbo y le vuelve al compactar o retomar la sesión). Cuándo usar cada una,
+ *   en «El tablero de la sesión» de `mycelium-operar`.
+ *   **Minor**: la IA gana operaciones nuevas.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin
 // cargar este módulo, `FUN-M-58`): al subir de versión, se cambia allá.

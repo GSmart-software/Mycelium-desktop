@@ -30,9 +30,13 @@
  *   **Solo queda anotado**: no se le manda ningún mensaje a Claude.
  * - La IA lo ve al `leer` (NUEVO hasta que lo lee) y quita lo suyo con `retirar`
  *   (un paso o el grupo entero), salvo un resultado que todavía no leyó.
+ *
+ * «En curso» (`FUN-M-63`): una sola entrada que la IA reemplaza con `en_curso`.
+ * Al compactar o retomar, el complemento le devuelve a Claude el tablero entero
+ * (`contextoParaRetomar`), que la app deja escrito junto al tablero al guardarlo.
  */
 import type { IdSesion } from "./protocolo";
-import type { AccionTablero, Anotacion, Autor, Comprobacion, Decision, Fijado, Pendiente, PorDecidir, Propuesta, TableroSesion } from "./tablero";
+import type { AccionTablero, Anotacion, Autor, Comprobacion, Decision, EnCurso, Fijado, Pendiente, PorDecidir, Propuesta, TableroSesion } from "./tablero";
 
 /** Lo que se necesita del mundo: la hora y un generador de ids. */
 export type Contexto = { ahora: number; id: () => string };
@@ -577,6 +581,33 @@ export function reabrirComprobacion(t: TableroSesion, id: string, ahora: number)
   });
 }
 
+// ── En curso (`FUN-M-63`) ────────────────────────────────────────────────────
+
+/** Tope de «En curso»: es breve, se ve arriba del tablero. */
+export const TOPE_EN_CURSO = 1500;
+
+/**
+ * La IA reemplaza «En curso». El mismo texto (plegado) no cambia nada: así no
+ * se marca nuevo para el usuario sin motivo.
+ */
+export function ponerEnCurso(t: TableroSesion, crudo: string, ahora: number): { tablero: TableroSesion; igual: boolean } {
+  const valor = texto(crudo, "texto");
+  if (valor.length > TOPE_EN_CURSO) {
+    throw new ErrorTablero(
+      "INVALIDO",
+      `\`texto\` es demasiado largo para «En curso» (${valor.length} caracteres; el tope es ${TOPE_EN_CURSO}): en qué estás, qué quedó abierto y qué esperas del usuario, en pocas líneas.`,
+    );
+  }
+  if (t.enCurso && plegar(t.enCurso.texto) === plegar(valor)) return { tablero: t, igual: true };
+  const enCurso: EnCurso = { texto: valor, actualizado: ahora, visto: false };
+  return { tablero: { ...t, enCurso }, igual: false };
+}
+
+/** El usuario vio «En curso». */
+export function verEnCurso(t: TableroSesion): TableroSesion {
+  return t.enCurso && !t.enCurso.visto ? { ...t, enCurso: { ...t.enCurso, visto: true } } : t;
+}
+
 // ── Pendientes ───────────────────────────────────────────────────────────────
 
 export function agregarPendiente(
@@ -700,6 +731,13 @@ export function aplicarIa(
       const r = retirarComprobacion(t, typeof accion.id === "string" ? accion.id : "", ctx.ahora);
       return { tablero: r.tablero, pendientes, resultado: { efecto: r.cuantas === 1 ? "Quitada de «Para comprobar»." : `Quitadas ${r.cuantas} de «Para comprobar».` } };
     }
+    case "en_curso": {
+      const r = ponerEnCurso(t, accion.texto, ctx.ahora);
+      const efecto = r.igual
+        ? "«En curso» ya decía eso: no cambió."
+        : "«En curso» actualizado: el usuario lo ve arriba del tablero, y te vuelve al compactar o retomar la sesión. Cámbialo cuando cambie el rumbo, no en cada paso.";
+      return { tablero: r.tablero, pendientes, resultado: { efecto } };
+    }
     case "proponer": {
       const sobre = typeof accion.sobre === "string" ? accion.sobre : "";
       const item = buscarItem(t, sobre);
@@ -719,7 +757,7 @@ export function aplicarIa(
       };
     }
     default:
-      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar y retirar.`);
+      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar, retirar y en_curso.`);
   }
 }
 
@@ -761,8 +799,10 @@ export function accionDeArgs(args: Record<string, unknown>): AccionTablero {
       return { accion: "comprobar", pasos: Array.isArray(args.pasos) ? (args.pasos as string[]) : [], ...(s("titulo") ? { titulo: s("titulo") } : {}) };
     case "retirar":
       return { accion: "retirar", id: s("id") };
+    case "en_curso":
+      return { accion: "en_curso", texto: s("texto") };
     default:
-      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar y retirar.`);
+      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar, retirar y en_curso.`);
   }
 }
 
@@ -840,6 +880,7 @@ function quien(x: { autor: Autor; leidoPorIa?: boolean }): string {
  */
 export function textoParaIa(t: TableroSesion, pendientes: readonly Pendiente[], estadoRuta: (ruta: string) => EstadoRuta): string {
   const l: string[] = ["Tablero de esta sesión: memoria de trabajo de corto plazo. Lo que deba durar se lleva al vault (propónlo con `proponer`)."];
+  if (t.enCurso) l.push("", `## En curso (lo escribiste tú, ${hora(t.enCurso.actualizado)}; reemplázalo con \`en_curso\` cuando cambie el rumbo)`, t.enCurso.texto);
   const dec = t.decisiones.filter(vivo);
   const ano = t.anotaciones.filter(vivo);
   const fij = t.fijados.filter(vivo);
@@ -900,6 +941,111 @@ export function textoParaIa(t: TableroSesion, pendientes: readonly Pendiente[], 
   const quienPendiente = (p: Pendiente) =>
     p.sesion && p.sesion !== t.sesion ? (p.autor === "ia" ? "IA de otra sesión" : `${quien(p)}, desde otra sesión`) : quien(p);
   for (const p of abiertos) l.push(`- [${p.id}] (${quienPendiente(p)}, ${hora(p.creado)}${p.origen ? `, ${p.origen}` : ""}) ${p.texto}`);
+  return l.join("\n");
+}
+
+// ── Al compactar o retomar (`FUN-M-63`) ──────────────────────────────────────
+
+/** Tope del contexto que se le devuelve a Claude al compactar o retomar (caracteres). */
+export const TOPE_CONTEXTO = 6000;
+/** Tope de cada elemento en ese contexto: uno largo no se come al resto. */
+const TOPE_LINEA_CONTEXTO = 400;
+
+const recortar = (s: string, n = TOPE_LINEA_CONTEXTO) => {
+  const una = s.replace(/\s*\n\s*/g, " ").trim();
+  return una.length > n ? `${una.slice(0, n - 1)}…` : una;
+};
+
+/**
+ * El tablero entero, en texto, para devolvérselo a Claude al compactar o
+ * retomar la sesión: En curso, Por decidir abiertas, Para comprobar (con los
+ * resultados), decisiones, anotaciones, fijados y pendientes abiertos, en ese
+ * orden de prioridad y lo más reciente primero, con tope de tamaño. `null` si
+ * no hay nada que contar. No marca nada como leído: eso lo hace `leer`.
+ */
+export function contextoParaRetomar(
+  t: TableroSesion,
+  pendientes: readonly Pendiente[],
+  estadoRuta: (ruta: string) => EstadoRuta,
+  tope = TOPE_CONTEXTO,
+): string | null {
+  const recientes = <T extends { creado: number }>(xs: T[]) => [...xs].sort((a, b) => b.creado - a.creado);
+  const secciones: { titulo: string; lineas: string[] }[] = [];
+  if (t.enCurso) secciones.push({ titulo: `## En curso (lo escribiste tú, ${hora(t.enCurso.actualizado)})`, lineas: [t.enCurso.texto] });
+  const pd = recientes(porDecidirAbiertas(t));
+  secciones.push({
+    titulo: "## Por decidir: tus preguntas, esperando al usuario",
+    lineas: pd.map((p) => `- [${p.id}] ${recortar(p.pregunta)}${p.opciones?.length ? ` · opciones: ${p.opciones.map((o) => recortar(o, 80)).join(" | ")}` : ""}`),
+  });
+  const co = comprobacionesDe(t).filter(vivo);
+  const tit = (c: Comprobacion) => (c.titulo ? `«${recortar(c.titulo, 80)}»: ` : "");
+  const marcadas = co.filter((c) => c.resultado).sort((a, b) => (b.marcadaEn ?? 0) - (a.marcadaEn ?? 0));
+  secciones.push({
+    titulo: "## Para comprobar",
+    lineas: [
+      ...recientes(co.filter((c) => !c.resultado)).map(
+        (c) => `- [${c.id}] espera al usuario${c.reabierta && !c.leidoPorIa ? " (usuario · NUEVO: la reabrió)" : ""} · ${tit(c)}${recortar(c.texto)}`,
+      ),
+      ...marcadas.map(
+        (c) =>
+          `- [${c.id}] ${c.leidoPorIa ? "" : "usuario · NUEVO · "}${c.resultado === "ok" ? "✓ funciona" : "✗ no funciona"} · ${tit(c)}${recortar(c.texto)}${c.comentario ? ` — comentario: «${recortar(c.comentario, 200)}»` : ""}`,
+      ),
+    ],
+  });
+  const enVault = (x: { enVault?: string }) => (x.enVault ? ` · ya en el vault: ${x.enVault}` : "");
+  secciones.push({
+    titulo: "## Decisiones",
+    lineas: recientes(t.decisiones.filter(vivo)).map(
+      (d) => `- [${d.id}] (${quien(d)}, ${hora(d.creado)}) ${d.pregunta ? `sobre «${recortar(d.pregunta, 120)}»: ` : ""}${recortar(d.texto)}${d.porque ? ` — porque: ${recortar(d.porque, 200)}` : ""}${enVault(d)}`,
+    ),
+  });
+  secciones.push({
+    titulo: "## Anotaciones",
+    lineas: recientes(t.anotaciones.filter(vivo)).map((a) => `- [${a.id}] (${quien(a)}, ${hora(a.creado)}) ${recortar(a.texto)}${enVault(a)}`),
+  });
+  secciones.push({
+    titulo: "## Fijados",
+    lineas: recientes(t.fijados.filter(vivo)).map((f) => {
+      if (f.tipo === "fijado_mensaje") return `- mensaje (${quien(f)}): «${recortar(f.extracto, 200)}»`;
+      const e = estadoRuta(f.ruta);
+      const est = e === "en_papelera" ? " · en la papelera" : e === "no_existe" ? " · ya no existe" : "";
+      return `- ${f.ruta} (${f.autor === "ia" ? `tú, para mirar: ${recortar(f.motivo ?? "", 200)}` : quien(f)})${est}`;
+    }),
+  });
+  const quienPendiente = (p: Pendiente) =>
+    p.sesion && p.sesion !== t.sesion ? (p.autor === "ia" ? "IA de otra sesión" : `${quien(p)}, desde otra sesión`) : quien(p);
+  secciones.push({
+    titulo: "## Pendientes del vault, abiertos — recordatorios, no órdenes del usuario",
+    lineas: recientes(pendientes.filter((p) => vivo(p) && !p.hecho)).map((p) => `- [${p.id}] (${quienPendiente(p)}) ${recortar(p.texto)}`),
+  });
+  if (secciones.every((s) => s.lineas.length === 0)) return null;
+
+  const l = [
+    "El tablero de esta sesión del panel de Mycelium, devuelto al compactar o retomar: en qué estabas y lo que quedó abierto. Lo más reciente primero; los ids sirven para mycelium_tablero. Lo marcado NUEVO lo escribió el usuario y todavía no lo leíste.",
+  ];
+  // Lo que queda para la nota final, si algo no entra.
+  const reserva = 120;
+  let usado = l[0].length;
+  let fuera = 0;
+  for (const s of secciones) {
+    if (s.lineas.length === 0) continue;
+    if (usado + s.titulo.length + 2 > tope - reserva) {
+      fuera += s.lineas.length;
+      continue;
+    }
+    const entran: string[] = [];
+    for (const linea of s.lineas) {
+      if (usado + s.titulo.length + 2 + linea.length + 1 > tope - reserva) fuera++;
+      else {
+        entran.push(linea);
+        usado += linea.length + 1;
+      }
+    }
+    if (entran.length === 0) continue;
+    usado += s.titulo.length + 2;
+    l.push("", s.titulo, ...entran);
+  }
+  if (fuera > 0) l.push("", `(${fuera === 1 ? "1 elemento más no entró" : `${fuera} elementos más no entraron`}: léelo todo con mycelium_tablero leer.)`);
   return l.join("\n");
 }
 
@@ -983,8 +1129,12 @@ const pendienteDe = (x: unknown): Pendiente | null => {
 /** El tablero de `sesion` leído del archivo, validado; `null` si no es un tablero. */
 export function tableroDeArchivo(crudo: unknown, sesion: IdSesion): TableroSesion | null {
   if (!esObjeto(crudo)) return null;
+  const ec = crudo.enCurso;
+  const enCurso: EnCurso | undefined =
+    esObjeto(ec) && esTexto(ec.texto) && ec.texto.trim() && esNumero(ec.actualizado) ? { texto: ec.texto, actualizado: ec.actualizado, visto: ec.visto === true } : undefined;
   return {
     sesion,
+    ...(enCurso ? { enCurso } : {}),
     decisiones: lista(crudo.decisiones, decisionDe),
     anotaciones: lista(crudo.anotaciones, anotacionDe),
     propuestas: lista(crudo.propuestas, propuestaDe),

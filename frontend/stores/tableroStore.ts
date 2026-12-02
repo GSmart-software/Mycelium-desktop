@@ -7,6 +7,7 @@ import {
   aplicarIa as aplicarIaL,
   comprobacionesDe,
   completarPendiente,
+  contextoParaRetomar,
   descartar as descartarL,
   descartarPorDecidir as descartarPorDecidirL,
   desfijarNota,
@@ -27,6 +28,7 @@ import {
   seguirRuta,
   tableroDeArchivo,
   tableroVacio,
+  verEnCurso as verEnCursoL,
   type Contexto,
   type EstadoRuta,
 } from "@/lib/ia/sesion/tableroLogica";
@@ -47,6 +49,11 @@ import { useVaultStore } from "@/stores/vaultStore";
  *   `pendientes.json` en la carpeta de ese vault. Un tablero se carga al
  *   pedirlo (`cargar`), se valida (`tableroDeArchivo`) y se guarda diferido
  *   después de cada cambio.
+ * - **El contexto para retomar** (`FUN-M-63`): cada tablero se guarda con
+ *   `contexto`, el tablero entero en texto (`contextoParaRetomar`, con los
+ *   pendientes abiertos). Rust se lo da al complemento cuando Claude compacta o
+ *   retoma la sesión (`GET /tablero` del canal); por eso, cuando cambian los
+ *   pendientes, se vuelven a guardar los tableros cargados.
  * - **Las rutas fijadas siguen a su nota** cuando se renombra o se mueve
  *   (`lib/seguirRutas.ts`), en los tableros que esta ventana tiene cargados.
  * - **La sesión de Claude «actual»** para el menú del explorador: la pestaña de
@@ -106,6 +113,8 @@ type Estado = {
   marcarComprobacion: (sesion: IdSesion, id: string, resultado: "ok" | "falla", comentario?: string) => void;
   /** La vuelve a dejar esperando. */
   reabrirComprobacion: (sesion: IdSesion, id: string) => void;
+  /** El usuario vio «En curso» (`FUN-M-63`). */
+  verEnCurso: (sesion: IdSesion) => void;
   /** Una acción de la IA (`mycelium_tablero`). Lanza `ErrorTablero`. */
   aplicarIa: (sesion: IdSesion, accion: AccionTablero, tituloSesion?: string) => Promise<unknown>;
   /**
@@ -169,11 +178,18 @@ function guardar(clave: IdSesion | null): void {
       if (!vault) return;
       const contenido = clave === null ? pendientes : tableros[clave];
       if (contenido === undefined) return;
+      // El tablero va con su contexto para retomar (lo lee Rust, no la app).
+      const archivo =
+        clave === null
+          ? { version: 1, datos: contenido }
+          : { version: 1, datos: contenido, contexto: contextoParaRetomar(contenido as TableroSesion, pendientes, estadoDeRuta) };
       void invocar("tablero_claude_escribir", {
         ruta: vault,
         sesion: clave,
-        contenido: JSON.stringify({ version: 1, datos: contenido }, null, 1),
+        contenido: JSON.stringify(archivo, null, 1),
       }).catch((e) => console.warn("[tablero] no se pudo guardar", clave ?? "pendientes", e));
+      // Los pendientes están en el contexto de cada tablero: se rehace el de los cargados.
+      if (clave === null) for (const s of Object.keys(tableros)) if (cargados.has(s)) guardar(s);
     }, ESPERA_GUARDADO_MS),
   );
 }
@@ -235,9 +251,11 @@ export const useTablero = create<Estado>()((set, get) => {
     nuevos: (sesion) => {
       const t = get().tableros[sesion];
       if (!t) return 0;
-      return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t), ...comprobacionesDe(t)].filter(
-        (x) => !x.visto && x.descartado === undefined,
-      ).length;
+      return (
+        [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t), ...comprobacionesDe(t)].filter(
+          (x) => !x.visto && x.descartado === undefined,
+        ).length + (t.enCurso && !t.enCurso.visto ? 1 : 0)
+      );
     },
     porDecidir: (sesion) => porDecidirAbiertas(get().tableros[sesion]).length,
 
@@ -257,6 +275,12 @@ export const useTablero = create<Estado>()((set, get) => {
           const unido: TableroSesion = memoria
             ? {
                 sesion,
+                // «En curso» es uno solo: manda el más reciente.
+                ...((memoria.enCurso?.actualizado ?? -1) >= (base.enCurso?.actualizado ?? -1)
+                  ? memoria.enCurso
+                    ? { enCurso: memoria.enCurso }
+                    : {}
+                  : { enCurso: base.enCurso }),
                 decisiones: unir(base.decisiones, memoria.decisiones),
                 anotaciones: unir(base.anotaciones, memoria.anotaciones),
                 propuestas: unir(base.propuestas, memoria.propuestas),
@@ -325,6 +349,7 @@ export const useTablero = create<Estado>()((set, get) => {
     marcarComprobacion: (sesion, id, resultado, comentario) =>
       conTablero(sesion, (t) => marcarComprobacionL(t, id, resultado, comentario, Date.now())),
     reabrirComprobacion: (sesion, id) => conTablero(sesion, (t) => reabrirComprobacionL(t, id, Date.now())),
+    verEnCurso: (sesion) => conTablero(sesion, verEnCursoL),
 
     aplicarIa: async (sesion, accion, tituloSesion) => {
       await get().cargar(sesion);
