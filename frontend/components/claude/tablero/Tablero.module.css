@@ -131,6 +131,43 @@
   --sec-tx: var(--mic-claude-aviso-texto, color-mix(in srgb, var(--sec) var(--tb-tinta), var(--mic-text-primary)));
 }
 
+/* «Para comprobar» (`FUN-M-62`): el color de consejo, mezclado con la tinta.
+   ✓ y ✗ llevan el verde de éxito y el rojo de error, también con la tinta. */
+.secPc {
+  --sec: var(--mic-callout-tip-border);
+  --pc-ok: color-mix(in srgb, var(--mic-callout-success-border) var(--tb-tinta), var(--mic-text-primary));
+  --pc-falla: color-mix(in srgb, var(--mic-callout-error-border) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.pcGrupo + .pcGrupo {
+  margin-top: 4px;
+}
+
+.pcOk {
+  color: var(--pc-ok);
+  border-color: color-mix(in srgb, var(--mic-callout-success-border) 45%, transparent);
+}
+
+.pcFalla {
+  color: var(--pc-falla);
+  border-color: color-mix(in srgb, var(--mic-callout-error-border) 45%, transparent);
+}
+
+.it > svg.pcIconoOk,
+.pcTxOk {
+  color: var(--pc-ok);
+}
+
+.it > svg.pcIconoFalla,
+.pcTxFalla {
+  color: var(--pc-falla);
+}
+
+.pcTxOk,
+.pcTxFalla {
+  font-weight: 600;
+}
+
 .pregunta {
   display: block;
   font-weight: 600;
@@ -823,6 +860,10 @@
 
 .tiraFij {
   color: color-mix(in srgb, var(--mic-accent) var(--tb-tinta), var(--mic-text-primary));
+}
+
+.tiraPc {
+  color: color-mix(in srgb, var(--mic-callout-tip-border) var(--tb-tinta), var(--mic-text-primary));
 }
 
 .tiraPd {

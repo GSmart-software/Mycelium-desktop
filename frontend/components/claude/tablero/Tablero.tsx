@@ -2,7 +2,8 @@
 /**
  * El tablero de la sesión (`FUN-XL-06`, spec § 5): la memoria de trabajo de
  * corto plazo. Una línea fija, «Por decidir» (lo que Claude deja para que el
- * usuario decida, `PorDecidir.tsx`) y tres secciones en sus cajas (Decisiones,
+ * usuario decida, `PorDecidir.tsx`), «Para comprobar» (lo que deja para que el
+ * usuario pruebe, `ParaComprobar.tsx`, `FUN-M-62`) y tres secciones en sus cajas (Decisiones,
  * Anotaciones, Fijados), lo nuevo marcado hasta que se ve, el campo del pie para
  * que el usuario escriba, Exportar a una nota y «Llevar al vault».
  *
@@ -15,7 +16,7 @@
  * novedades; en cajón (< 900px) lleva su ×. El estado vive en
  * `stores/tableroStore.ts`; el cascarón lo monta con `PropsTablero`.
  */
-import { ChevronDown, FileOutput, Flag, Leaf, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
+import { ChevronDown, ClipboardCheck, FileOutput, Flag, Leaf, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Pin, Sprout, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { abrirNota } from "@/lib/comandos/navegar";
@@ -33,6 +34,7 @@ import { useVaultStore } from "@/stores/vaultStore";
 import { useVistoAlVer } from "./comun";
 import { horaConDia } from "@/lib/ia/sesion/formato";
 import LlevarAlVault, { type InicialLlevar } from "./LlevarAlVault";
+import { SeccionParaComprobar } from "./ParaComprobar";
 import { SeccionPorDecidir } from "./PorDecidir";
 import styles from "./Tablero.module.css";
 
@@ -73,12 +75,15 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
   const pd = useMemo(() => tablero?.porDecidir ?? [], [tablero]);
   const pdAbiertas = pd.filter((p) => p.estado === "abierta").length;
   const nPd = pd.filter((p) => !p.visto && p.estado !== "descartada").length;
+  const pc = useMemo(() => (tablero?.comprobaciones ?? []).filter(vivo), [tablero]);
+  const pcAbiertas = pc.filter((c) => !c.resultado);
+  const nPc = pcAbiertas.filter((c) => !c.visto).length;
   const nuevosDe = (xs: { visto: boolean }[]) => xs.filter((x) => !x.visto).length;
   const propuestasNuevas = nuevosDe(pro);
   const nDec = nuevosDe(dec);
   const nAno = nuevosDe(ano);
   const nFij = nuevosDe(fij);
-  const nuevos = nDec + nAno + nFij + propuestasNuevas + nPd;
+  const nuevos = nDec + nAno + nFij + propuestasNuevas + nPd + nPc;
 
   const enviar = () => {
     const t = borrador.trim();
@@ -125,6 +130,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
         </div>
         <div className={styles.tira}>
           {pd.length > 0 && boton(styles.tiraPd, MessageCircleQuestion, pdAbiertas, "Por decidir")}
+          {pc.length > 0 && boton(styles.tiraPc, ClipboardCheck, nPc, "Para comprobar")}
           {boton(styles.tiraDec, Flag, nDec + propuestasNuevas, "Decisiones")}
           {boton(styles.tiraAno, Leaf, nAno, "Anotaciones")}
           {boton(styles.tiraFij, Pin, nFij, "Fijados")}
@@ -142,7 +148,7 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
           type="button"
           className={cx(styles.icbtn, styles.empuja)}
           onClick={() => void exportar()}
-          disabled={exportando || !tablero || dec.length + ano.length + fij.length === 0}
+          disabled={exportando || !tablero || dec.length + ano.length + fij.length + pc.length === 0}
           title="Exportar a una nota del vault"
           aria-label="Exportar a una nota del vault"
         >
@@ -175,6 +181,22 @@ export default function Tablero({ sesion, plegado, onPlegar, cajon, onCerrar, se
               plegada={plegada}
               cabecera={(titulo, numero, nv) => (
                 <CabeceraSeccion id={`tb-pd-${sesion}`} seccion="por_decidir" plegada={plegada} numero={numero} nuevos={nv}>
+                  {titulo}
+                </CabeceraSeccion>
+              )}
+            />
+          );
+        })()}
+        {(() => {
+          // Como «Por decidir»: con pasos nuevos sin ver, se muestra aunque esté plegada.
+          const plegada = plegadas.includes("para_comprobar") && nPc === 0;
+          return (
+            <SeccionParaComprobar
+              sesion={sesion}
+              items={pc}
+              plegada={plegada}
+              cabecera={(titulo, numero, nv) => (
+                <CabeceraSeccion id={`tb-pc-${sesion}`} seccion="para_comprobar" plegada={plegada} numero={numero} nuevos={nv}>
                   {titulo}
                 </CabeceraSeccion>
               )}

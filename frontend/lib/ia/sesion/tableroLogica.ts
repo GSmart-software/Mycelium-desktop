@@ -22,9 +22,17 @@
  *   `resuelta` por la IA. Responder (y descartar) es del usuario, desde el tablero.
  * - Lo que el usuario respondió o descartó le llega a la IA como NUEVO en `leer`
  *   hasta que lo lee.
+ *
+ * Reglas de «Para comprobar» (`FUN-M-62`, lo que solo el usuario puede verificar):
+ * - `comprobar` deja uno o varios pasos de una vez, agrupados bajo un `titulo`
+ *   opcional. Un paso igual a otro que sigue esperando no se duplica.
+ * - El usuario marca ✓ o ✗, con un comentario opcional, y puede reabrirla.
+ *   **Solo queda anotado**: no se le manda ningún mensaje a Claude.
+ * - La IA lo ve al `leer` (NUEVO hasta que lo lee) y quita lo suyo con `retirar`
+ *   (un paso o el grupo entero), salvo un resultado que todavía no leyó.
  */
 import type { IdSesion } from "./protocolo";
-import type { AccionTablero, Anotacion, Autor, Decision, Fijado, Pendiente, PorDecidir, Propuesta, TableroSesion } from "./tablero";
+import type { AccionTablero, Anotacion, Autor, Comprobacion, Decision, Fijado, Pendiente, PorDecidir, Propuesta, TableroSesion } from "./tablero";
 
 /** Lo que se necesita del mundo: la hora y un generador de ids. */
 export type Contexto = { ahora: number; id: () => string };
@@ -50,11 +58,14 @@ export type FijadoMensaje = Extract<Fijado, { tipo: "fijado_mensaje" }>;
 export type EstadoRuta = "ok" | "en_papelera" | "no_existe";
 
 export function tableroVacio(sesion: IdSesion): TableroSesion {
-  return { sesion, decisiones: [], anotaciones: [], propuestas: [], fijados: [], porDecidir: [] };
+  return { sesion, decisiones: [], anotaciones: [], propuestas: [], fijados: [], porDecidir: [], comprobaciones: [] };
 }
 
 /** Las decisiones pendientes de un tablero (los guardados antes de «Por decidir» no las tienen). */
 export const porDecidirDe = (t: TableroSesion): PorDecidir[] => t.porDecidir ?? [];
+
+/** Las comprobaciones de un tablero (los guardados antes de «Para comprobar» no las tienen). */
+export const comprobacionesDe = (t: TableroSesion): Comprobacion[] => t.comprobaciones ?? [];
 
 /** Una ruta del vault con `/`, sin `./` delante ni `/` al final. */
 export function normalizarRuta(ruta: string): string {
@@ -96,11 +107,11 @@ export function agregarNota(
   return { tablero: { ...t, anotaciones: [...t.anotaciones, item] }, item };
 }
 
-type Item = Decision | Anotacion | Propuesta | Fijado | PorDecidir;
+type Item = Decision | Anotacion | Propuesta | Fijado | PorDecidir | Comprobacion;
 
 /** Busca un elemento por id en cualquier sección. */
 export function buscarItem(t: TableroSesion, id: string): Item | undefined {
-  return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t)].find((x) => x.id === id);
+  return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t), ...comprobacionesDe(t)].find((x) => x.id === id);
 }
 
 /** Aplica `f` al elemento `id` en la sección que lo tenga. */
@@ -108,6 +119,8 @@ export function cambiarItem(t: TableroSesion, id: string, f: <T extends Item>(x:
   const en = <T extends { id: string }>(lista: T[]) => (lista.some((x) => x.id === id) ? lista.map((x) => (x.id === id ? (f(x as never) as T) : x)) : lista);
   const pd = porDecidirDe(t);
   const porDecidir = en(pd);
+  const co = comprobacionesDe(t);
+  const comprobaciones = en(co);
   return {
     ...t,
     decisiones: en(t.decisiones),
@@ -115,6 +128,7 @@ export function cambiarItem(t: TableroSesion, id: string, f: <T extends Item>(x:
     propuestas: en(t.propuestas),
     fijados: en(t.fijados),
     ...(porDecidir !== pd ? { porDecidir } : {}),
+    ...(comprobaciones !== co ? { comprobaciones } : {}),
   };
 }
 
@@ -422,6 +436,147 @@ export function resolverPorDecidir(
   return { tablero, efecto: "Resuelta: sale de «Por decidir» del usuario." };
 }
 
+// ── Para comprobar (`FUN-M-62`) ──────────────────────────────────────────────
+
+/** Cuántos pasos por llamada y cuántos esperando al usuario por sesión. */
+export const TOPE_PASOS = 20;
+export const TOPE_COMPROBAR_ABIERTAS = 50;
+/** Tope de cada paso y del título del grupo: son frases. */
+export const TOPE_PASO = 500;
+export const TOPE_TITULO_COMPROBAR = 120;
+/** Tope del comentario del usuario. */
+export const TOPE_COMENTARIO = 1000;
+/** Cuántas comprobadas (ya leídas por la IA) se le recuerdan en `leer`. */
+const COMPROBADAS_EN_LEER = 10;
+
+/** Las que esperan al usuario (sin resultado), en orden de creación. */
+export function comprobacionesAbiertas(t: TableroSesion | undefined): Comprobacion[] {
+  return t ? comprobacionesDe(t).filter((c) => vivo(c) && !c.resultado) : [];
+}
+
+/**
+ * La IA deja pasos para que el usuario compruebe. Todos los de una llamada
+ * comparten `grupo` (su id) y `titulo`. Un paso igual (texto plegado, mismo
+ * título) a otro que sigue esperando no se duplica.
+ */
+export function comprobar(
+  t: TableroSesion,
+  accion: Extract<AccionTablero, { accion: "comprobar" }>,
+  ctx: Contexto,
+): { tablero: TableroSesion; grupo: string; ids: string[]; repetidos: number } {
+  const crudos: unknown[] = Array.isArray(accion.pasos) ? accion.pasos : [];
+  const pasos = crudos.map((p) => (typeof p === "string" ? p.trim() : "")).filter((p) => p.length > 0);
+  if (crudos.length === 0) throw new ErrorTablero("INVALIDO", "Falta `pasos`: la lista de lo que el usuario tiene que comprobar (qué mirar y qué debería pasar).");
+  if (pasos.length !== crudos.length) throw new ErrorTablero("INVALIDO", "Cada paso de `pasos` es un texto no vacío.");
+  if (pasos.length > TOPE_PASOS) throw new ErrorTablero("INVALIDO", `Demasiados pasos (${pasos.length}; el tope es ${TOPE_PASOS} por llamada).`);
+  if (pasos.some((p) => p.length > TOPE_PASO)) {
+    throw new ErrorTablero("INVALIDO", `Cada paso va en una o dos frases (hasta ${TOPE_PASO} caracteres): qué mirar y qué debería pasar.`);
+  }
+  const titulo = typeof accion.titulo === "string" && accion.titulo.trim() ? accion.titulo.trim() : undefined;
+  if (titulo && titulo.length > TOPE_TITULO_COMPROBAR) {
+    throw new ErrorTablero("INVALIDO", `\`titulo\` es demasiado largo (hasta ${TOPE_TITULO_COMPROBAR} caracteres): es el nombre corto de lo que se comprueba.`);
+  }
+  const abiertas = comprobacionesAbiertas(t);
+  const clave = (texto: string, tit?: string) => `${plegar(tit ?? "")}|${plegar(texto)}`;
+  const yaEstan = new Set(abiertas.map((c) => clave(c.texto, c.titulo)));
+  const nuevos: string[] = [];
+  for (const p of pasos) {
+    const k = clave(p, titulo);
+    if (yaEstan.has(k)) continue;
+    yaEstan.add(k);
+    nuevos.push(p);
+  }
+  if (abiertas.length + nuevos.length > TOPE_COMPROBAR_ABIERTAS) {
+    throw new ErrorTablero(
+      "DEMASIADAS_ABIERTAS",
+      `Ya hay ${abiertas.length} comprobaciones esperando al usuario en esta sesión (el tope es ${TOPE_COMPROBAR_ABIERTAS}). Quita con \`retirar\` las que ya no hagan falta.`,
+    );
+  }
+  const grupo = ctx.id();
+  const items: Comprobacion[] = nuevos.map((texto) => ({
+    id: ctx.id(),
+    tipo: "comprobacion",
+    autor: "ia",
+    creado: ctx.ahora,
+    sesion: t.sesion,
+    visto: false,
+    texto,
+    grupo,
+    ...(titulo ? { titulo } : {}),
+  }));
+  const tablero = items.length > 0 ? { ...t, comprobaciones: [...comprobacionesDe(t), ...items] } : t;
+  return { tablero, grupo, ids: items.map((c) => c.id), repetidos: pasos.length - nuevos.length };
+}
+
+/**
+ * La IA quita una comprobación suya, o el grupo entero si `id` es el de un
+ * grupo. Queda en el historial (descartada). Un resultado del usuario que la IA
+ * todavía no leyó no se quita: primero se lee.
+ */
+export function retirarComprobacion(t: TableroSesion, id: string, ahora: number): { tablero: TableroSesion; cuantas: number } {
+  const blanco = id ? comprobacionesDe(t).filter((c) => vivo(c) && (c.id === id || c.grupo === id)) : [];
+  if (blanco.length === 0) {
+    throw new ErrorTablero("NO_ENCONTRADO", `No hay ninguna comprobación (ni grupo) con id «${id}» en este tablero. Léelo con \`leer\` para ver los ids.`);
+  }
+  if (blanco.some((c) => c.autor !== "ia")) throw new ErrorTablero("INVALIDO", "Solo quitas las comprobaciones que dejaste tú.");
+  if (blanco.some((c) => c.marcadaEn !== undefined && !c.leidoPorIa)) {
+    throw new ErrorTablero(
+      "SIN_LEER",
+      "El usuario ya marcó (o reabrió) una de esas y todavía no lo leíste: léelo con `leer` antes de quitarla.",
+    );
+  }
+  const ids = new Set(blanco.map((c) => c.id));
+  return {
+    tablero: { ...t, comprobaciones: comprobacionesDe(t).map((c) => (ids.has(c.id) ? { ...c, descartado: ahora, visto: true } : c)) },
+    cuantas: ids.size,
+  };
+}
+
+function comprobacionPorId(t: TableroSesion, id: string): Comprobacion {
+  const c = comprobacionesDe(t).find((x) => x.id === id && vivo(x));
+  if (!c) throw new ErrorTablero("NO_ENCONTRADO", `No hay ninguna comprobación con id «${id}».`);
+  return c;
+}
+
+/**
+ * El usuario marca ✓ (`ok`) o ✗ (`falla`), con un comentario opcional. Solo
+ * queda anotado: la IA lo ve como NUEVO en su próximo `leer`. Marcar otra vez
+ * cambia el resultado o el comentario.
+ */
+export function marcarComprobacion(
+  t: TableroSesion,
+  id: string,
+  resultado: "ok" | "falla",
+  comentarioCrudo: string | undefined,
+  ahora: number,
+): TableroSesion {
+  comprobacionPorId(t, id);
+  if (resultado !== "ok" && resultado !== "falla") throw new ErrorTablero("INVALIDO", "El resultado es `ok` o `falla`.");
+  const comentario = typeof comentarioCrudo === "string" ? comentarioCrudo.trim() : "";
+  if (comentario.length > TOPE_COMENTARIO) {
+    throw new ErrorTablero("INVALIDO", `El comentario es demasiado largo (${comentario.length} caracteres; el tope es ${TOPE_COMENTARIO}).`);
+  }
+  return cambiarItem(t, id, (x) => {
+    const { comentario: _c, reabierta: _r, ...resto } = x as unknown as Comprobacion;
+    return { ...resto, resultado, ...(comentario ? { comentario } : {}), marcadaEn: ahora, visto: true, leidoPorIa: false } as unknown as typeof x;
+  });
+}
+
+/**
+ * El usuario la reabre: vuelve a esperar. Si la IA ya había leído su resultado,
+ * queda marcada «reabierta» para que lo sepa en su próximo `leer`; si no, es
+ * como si no la hubiera marcado.
+ */
+export function reabrirComprobacion(t: TableroSesion, id: string, ahora: number): TableroSesion {
+  const c = comprobacionPorId(t, id);
+  if (!c.resultado) return t;
+  const avisar = c.leidoPorIa === true;
+  return cambiarItem(t, id, (x) => {
+    const { resultado: _r, comentario: _c, reabierta: _a, marcadaEn: _m, leidoPorIa: _l, ...resto } = x as unknown as Comprobacion;
+    return (avisar ? { ...resto, reabierta: true, marcadaEn: ahora, leidoPorIa: false } : resto) as unknown as typeof x;
+  });
+}
+
 // ── Pendientes ───────────────────────────────────────────────────────────────
 
 export function agregarPendiente(
@@ -533,6 +688,18 @@ export function aplicarIa(
       const r = resolverPorDecidir(t, id, accion.respuesta, ctx.ahora);
       return { tablero: r.tablero, pendientes, resultado: { efecto: r.efecto } };
     }
+    case "comprobar": {
+      const r = comprobar(t, accion, ctx);
+      const n = r.ids.length;
+      if (n === 0) return { tablero: t, pendientes, resultado: { efecto: "Esos pasos ya estaban esperando al usuario en «Para comprobar»: no se duplicaron." } };
+      const repetidos = r.repetidos ? ` (${r.repetidos === 1 ? "1 ya estaba y no se duplicó" : `${r.repetidos} ya estaban y no se duplicaron`})` : "";
+      const efecto = `${n === 1 ? "Queda 1 paso" : `Quedan ${n} pasos`} en «Para comprobar»${repetidos}. El usuario los marca ✓ o ✗ cuando pruebe; no te llega ningún mensaje: míralo con \`leer\`. El id es el del grupo: \`retirar\` con él lo quita entero.`;
+      return { tablero: r.tablero, pendientes, resultado: { id: r.grupo, efecto } };
+    }
+    case "retirar": {
+      const r = retirarComprobacion(t, typeof accion.id === "string" ? accion.id : "", ctx.ahora);
+      return { tablero: r.tablero, pendientes, resultado: { efecto: r.cuantas === 1 ? "Quitada de «Para comprobar»." : `Quitadas ${r.cuantas} de «Para comprobar».` } };
+    }
     case "proponer": {
       const sobre = typeof accion.sobre === "string" ? accion.sobre : "";
       const item = buscarItem(t, sobre);
@@ -552,7 +719,7 @@ export function aplicarIa(
       };
     }
     default:
-      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar y resolver.`);
+      throw new ErrorTablero("INVALIDO", `Acción desconocida: ${String((accion as { accion?: unknown }).accion)}. Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar y retirar.`);
   }
 }
 
@@ -590,9 +757,48 @@ export function accionDeArgs(args: Record<string, unknown>): AccionTablero {
     }
     case "resolver":
       return { accion: "resolver", id: s("id"), ...(s("respuesta") ? { respuesta: s("respuesta") } : {}) };
+    case "comprobar":
+      return { accion: "comprobar", pasos: Array.isArray(args.pasos) ? (args.pasos as string[]) : [], ...(s("titulo") ? { titulo: s("titulo") } : {}) };
+    case "retirar":
+      return { accion: "retirar", id: s("id") };
     default:
-      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar y resolver.`);
+      throw new ErrorTablero("INVALIDO", `Falta \`accion\` o no se conoce («${a}»). Las acciones son leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar y retirar.`);
   }
+}
+
+/**
+ * «Para comprobar» en el texto de `leer`: las que esperan, agrupadas por su
+ * grupo, y los resultados del usuario (los no leídos, NUEVO; de los leídos, los
+ * últimos). Sin ninguna, nada.
+ */
+export function lineasComprobar(t: TableroSesion): string[] {
+  const vivas = comprobacionesDe(t).filter(vivo);
+  if (vivas.length === 0) return [];
+  const l: string[] = [];
+  const abiertas = vivas.filter((c) => !c.resultado);
+  if (abiertas.length > 0) {
+    l.push("", `## Para comprobar: tus pasos, esperando al usuario (${abiertas.length})`);
+    let grupo = "";
+    for (const c of abiertas) {
+      if (c.grupo !== grupo) {
+        grupo = c.grupo;
+        l.push(`- ${c.titulo ? `«${c.titulo}» ` : ""}[grupo ${c.grupo}]:`);
+      }
+      const reab = c.reabierta && !c.leidoPorIa ? ` (usuario · NUEVO: la reabrió, ${hora(c.marcadaEn ?? c.creado)})` : "";
+      l.push(`  - [${c.id}]${reab} ${c.texto}`);
+    }
+  }
+  const marcadas = vivas.filter((c) => c.resultado).sort((a, b) => (a.marcadaEn ?? 0) - (b.marcadaEn ?? 0));
+  const sinLeer = marcadas.filter((c) => !c.leidoPorIa);
+  const leidas = marcadas.filter((c) => c.leidoPorIa).slice(-COMPROBADAS_EN_LEER);
+  if (sinLeer.length + leidas.length > 0) {
+    l.push("", "## Para comprobar: lo que comprobó el usuario");
+    const linea = (c: Comprobacion, nuevo: boolean) =>
+      `- [${c.id}] (${nuevo ? "usuario · NUEVO, " : ""}${hora(c.marcadaEn ?? c.creado)}) ${c.titulo ? `«${c.titulo}»: ` : ""}${c.texto} → ${c.resultado === "ok" ? "✓ funciona" : "✗ no funciona"}${c.comentario ? ` — comentario: «${c.comentario}»` : ""}`;
+    for (const c of sinLeer) l.push(linea(c, true));
+    for (const c of leidas) l.push(linea(c, false));
+  }
+  return l;
 }
 
 /** Lo del usuario queda leído por la IA (para no marcarlo «nuevo» otra vez). */
@@ -601,6 +807,9 @@ function marcarLeidoPorIa(t: TableroSesion, pendientes: Pendiente[]): { tablero:
   // Las de «Por decidir» son de la IA, pero lo que hizo el usuario con ellas es lo nuevo.
   const pd = porDecidirDe(t);
   const porDecidir = pd.map((p) => (p.resueltaPor === "usuario" && !p.leidoPorIa ? { ...p, leidoPorIa: true } : p));
+  // Las comprobaciones también son de la IA: lo nuevo es lo que marcó (o reabrió) el usuario.
+  const co = comprobacionesDe(t);
+  const comprobaciones = co.map((c) => (c.marcadaEn !== undefined && !c.leidoPorIa ? { ...c, leidoPorIa: true } : c));
   return {
     tablero: {
       ...t,
@@ -608,6 +817,7 @@ function marcarLeidoPorIa(t: TableroSesion, pendientes: Pendiente[]): { tablero:
       anotaciones: t.anotaciones.map(leer),
       fijados: t.fijados.map(leer),
       ...(pd.some((p, i) => p !== porDecidir[i]) ? { porDecidir } : {}),
+      ...(co.some((c, i) => c !== comprobaciones[i]) ? { comprobaciones } : {}),
     },
     pendientes: pendientes.map(leer),
   };
@@ -660,6 +870,7 @@ export function textoParaIa(t: TableroSesion, pendientes: readonly Pendiente[], 
     for (const p of sinLeer) l.push(linea(p, true));
     for (const p of leidas) l.push(linea(p, false));
   }
+  l.push(...lineasComprobar(t));
   l.push("", `## Decisiones (${dec.length})`);
   for (const d of dec) {
     l.push(`- [${d.id}] (${quien(d)}, ${hora(d.creado)}) ${d.pregunta ? `sobre «${d.pregunta}»: ` : ""}${d.texto}${d.porque ? ` — porque: ${d.porque}` : ""}${enVault(d)}`);
@@ -755,6 +966,13 @@ const porDecidirDeArchivo = (x: unknown): PorDecidir | null => {
   if ("resueltaPor" in b && b.resueltaPor !== "usuario" && b.resueltaPor !== "ia") delete b.resueltaPor;
   return opcionales(b, ["contexto", "respuesta", "mensaje"], ["respondidaEn"]) as unknown as PorDecidir;
 };
+const comprobacionDeArchivo = (x: unknown): Comprobacion | null => {
+  const b = baseDe(x);
+  if (!b || b.tipo !== "comprobacion" || !esTexto(b.texto) || !esTexto(b.grupo)) return null;
+  if ("resultado" in b && b.resultado !== "ok" && b.resultado !== "falla") delete b.resultado;
+  if ("reabierta" in b && b.reabierta !== true) delete b.reabierta;
+  return opcionales(b, ["titulo", "comentario"], ["marcadaEn"]) as unknown as Comprobacion;
+};
 const pendienteDe = (x: unknown): Pendiente | null => {
   const b = baseDe(x);
   if (!b || !esTexto(b.texto)) return null;
@@ -772,6 +990,7 @@ export function tableroDeArchivo(crudo: unknown, sesion: IdSesion): TableroSesio
     propuestas: lista(crudo.propuestas, propuestaDe),
     fijados: lista(crudo.fijados, fijadoDeArchivo),
     porDecidir: lista(crudo.porDecidir, porDecidirDeArchivo),
+    comprobaciones: lista(crudo.comprobaciones, comprobacionDeArchivo),
   };
 }
 

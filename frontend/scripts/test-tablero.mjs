@@ -330,3 +330,134 @@ test("el tablero y los pendientes leídos del archivo se validan", () => {
   assert.equal(p[0].hecho, false);
   assert.deepEqual(L.pendientesDeArchivo({ no: "lista" }), []);
 });
+
+// ── Para comprobar (`FUN-M-62`) ──────────────────────────────────────────────
+
+test("comprobar: varios pasos de una vez, agrupados, sin duplicar los que esperan", () => {
+  const r = ia(vacio(), { accion: "comprobar", titulo: " Barra de consumo ", pasos: ["Abre el panel: la barra se ve", " Manda un mensaje: sube "] });
+  const cs = r.tablero.comprobaciones;
+  assert.equal(cs.length, 2);
+  assert.ok(cs.every((c) => c.grupo === r.resultado.id && c.titulo === "Barra de consumo" && c.autor === "ia" && c.visto === false && !c.resultado));
+  assert.equal(cs[1].texto, "Manda un mensaje: sube");
+  assert.match(r.resultado.efecto, /Quedan 2 pasos.*no te llega ningún mensaje/);
+  // El mismo paso (mismo título) que sigue esperando no se duplica; uno nuevo sí entra.
+  const r2 = ia(r.tablero, { accion: "comprobar", titulo: "barra de consumo", pasos: ["abre el panel, la barra se ve", "Cierra y vuelve"] });
+  assert.equal(r2.tablero.comprobaciones.length, 3);
+  assert.match(r2.resultado.efecto, /Queda 1 paso.*1 ya estaba/);
+  const r3 = ia(r2.tablero, { accion: "comprobar", titulo: "Barra de consumo", pasos: ["Cierra y vuelve"] });
+  assert.equal(r3.tablero, r2.tablero);
+  assert.equal(r3.resultado.id, undefined);
+  // Sin título, otro grupo.
+  const r4 = ia(r3.tablero, { accion: "comprobar", pasos: ["Abre el panel: la barra se ve"] });
+  assert.equal(r4.tablero.comprobaciones.length, 4);
+  assert.equal(L.comprobacionesAbiertas(r4.tablero).length, 4);
+});
+
+test("comprobar: validación y tope de abiertas", () => {
+  codigo(() => ia(vacio(), { accion: "comprobar", pasos: [] }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "comprobar", pasos: ["a", "  "] }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "comprobar", pasos: ["x".repeat(L.TOPE_PASO + 1)] }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "comprobar", pasos: Array.from({ length: L.TOPE_PASOS + 1 }, (_, i) => `p${i}`) }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "comprobar", pasos: ["a"], titulo: "t".repeat(L.TOPE_TITULO_COMPROBAR + 1) }), "INVALIDO");
+  let t = vacio();
+  for (let i = 0; i < L.TOPE_COMPROBAR_ABIERTAS / 10; i++) {
+    t = ia(t, { accion: "comprobar", pasos: Array.from({ length: 10 }, (_, j) => `paso ${i}-${j}`) }).tablero;
+  }
+  codigo(() => ia(t, { accion: "comprobar", pasos: ["uno más"] }), "DEMASIADAS_ABIERTAS");
+});
+
+test("✓ y ✗ solo quedan anotados: la IA los ve NUEVOS al leer, una vez", () => {
+  const r = ia(vacio(), { accion: "comprobar", titulo: "Barra", pasos: ["Se ve", "Sube al mandar"] });
+  const [a, b] = r.tablero.comprobaciones;
+  let t = L.marcarComprobacion(r.tablero, a.id, "ok", undefined, 1_700_000_100_000);
+  t = L.marcarComprobacion(t, b.id, "falla", "  no se movió  ", 1_700_000_200_000);
+  const cb = t.comprobaciones.find((c) => c.id === b.id);
+  assert.equal(cb.resultado, "falla");
+  assert.equal(cb.comentario, "no se movió");
+  assert.equal(cb.leidoPorIa, false);
+  assert.equal(L.comprobacionesAbiertas(t).length, 0);
+  codigo(() => L.marcarComprobacion(t, "nada", "ok", undefined, 1), "NO_ENCONTRADO");
+  codigo(() => L.marcarComprobacion(t, a.id, "quizas", undefined, 1), "INVALIDO");
+  codigo(() => L.marcarComprobacion(t, a.id, "ok", "x".repeat(L.TOPE_COMENTARIO + 1), 1), "INVALIDO");
+  const l1 = ia(t, { accion: "leer" });
+  assert.match(l1.resultado.texto, /## Para comprobar: lo que comprobó el usuario/);
+  assert.match(l1.resultado.texto, /usuario · NUEVO.*«Barra»: Se ve → ✓ funciona/);
+  assert.match(l1.resultado.texto, /usuario · NUEVO.*Sube al mandar → ✗ no funciona — comentario: «no se movió»/);
+  const l2 = ia(l1.tablero, { accion: "leer" });
+  assert.doesNotMatch(l2.resultado.texto, /NUEVO/);
+  assert.match(l2.resultado.texto, /✗ no funciona/);
+  // Cambiar el comentario vuelve a ser NUEVO.
+  const t3 = L.marcarComprobacion(l2.tablero, b.id, "falla", "ahora sí sube, pero tarde", 1_700_000_300_000);
+  assert.match(ia(t3, { accion: "leer" }).resultado.texto, /NUEVO.*ahora sí sube, pero tarde/);
+});
+
+test("leer muestra las que esperan, agrupadas, con el id del grupo", () => {
+  const r = ia(vacio(), { accion: "comprobar", titulo: "Barra", pasos: ["Se ve", "Sube"] });
+  const texto = ia(r.tablero, { accion: "leer" }).resultado.texto;
+  assert.match(texto, /## Para comprobar: tus pasos, esperando al usuario \(2\)\n- «Barra» \[grupo i\d+\]:\n {2}- \[i\d+\] Se ve\n {2}- \[i\d+\] Sube/);
+  // Sin comprobaciones, la sección no aparece.
+  assert.doesNotMatch(ia(vacio(), { accion: "leer" }).resultado.texto, /Para comprobar/);
+});
+
+test("reabrir: vuelve a esperar; si la IA ya lo había leído, se lo dice", () => {
+  const r = ia(vacio(), { accion: "comprobar", pasos: ["Se ve"] });
+  const id = r.tablero.comprobaciones[0].id;
+  // Marcada y reabierta antes de que la IA lea: como si nada.
+  let t = L.reabrirComprobacion(L.marcarComprobacion(r.tablero, id, "ok", "bien", 5), id, 6);
+  let c = t.comprobaciones[0];
+  assert.equal(c.resultado, undefined);
+  assert.equal(c.comentario, undefined);
+  assert.equal(c.reabierta, undefined);
+  assert.doesNotMatch(ia(t, { accion: "leer" }).resultado.texto, /NUEVO/);
+  // Marcada, leída y reabierta: NUEVO «la reabrió».
+  t = ia(L.marcarComprobacion(t, id, "ok", undefined, 7), { accion: "leer" }).tablero;
+  t = L.reabrirComprobacion(t, id, 8);
+  c = t.comprobaciones[0];
+  assert.equal(c.reabierta, true);
+  assert.equal(L.comprobacionesAbiertas(t).length, 1);
+  assert.match(ia(t, { accion: "leer" }).resultado.texto, /\(usuario · NUEVO: la reabrió, .*\) Se ve/);
+  // Reabrir una que espera no cambia nada.
+  assert.equal(L.reabrirComprobacion(r.tablero, id, 9), r.tablero);
+});
+
+test("retirar: un paso o el grupo entero, no un resultado sin leer", () => {
+  const r = ia(vacio(), { accion: "comprobar", titulo: "Barra", pasos: ["Se ve", "Sube", "Baja"] });
+  const [a, b] = r.tablero.comprobaciones;
+  const uno = ia(r.tablero, { accion: "retirar", id: a.id });
+  assert.equal(L.comprobacionesAbiertas(uno.tablero).length, 2);
+  assert.equal(uno.tablero.comprobaciones.length, 3, "queda en el historial");
+  assert.match(uno.resultado.efecto, /Quitada/);
+  const marcada = L.marcarComprobacion(uno.tablero, b.id, "falla", undefined, 5);
+  codigo(() => ia(marcada, { accion: "retirar", id: r.resultado.id }), "SIN_LEER");
+  const leida = ia(marcada, { accion: "leer" }).tablero;
+  const grupo = ia(leida, { accion: "retirar", id: r.resultado.id });
+  assert.equal(grupo.tablero.comprobaciones.filter((c) => c.descartado === undefined).length, 0);
+  assert.match(grupo.resultado.efecto, /Quitadas 2/);
+  codigo(() => ia(grupo.tablero, { accion: "retirar", id: r.resultado.id }), "NO_ENCONTRADO");
+  codigo(() => ia(vacio(), { accion: "retirar", id: "" }), "NO_ENCONTRADO");
+});
+
+test("accionDeArgs arma comprobar y retirar; no hay acción para marcar por el usuario", () => {
+  assert.deepEqual(L.accionDeArgs({ accion: "comprobar", pasos: ["a"], titulo: "T" }), { accion: "comprobar", pasos: ["a"], titulo: "T" });
+  assert.deepEqual(L.accionDeArgs({ accion: "retirar", id: "g1" }), { accion: "retirar", id: "g1" });
+  codigo(() => L.accionDeArgs({ accion: "marcar", id: "c1", resultado: "ok" }), "INVALIDO");
+});
+
+test("las comprobaciones leídas del archivo se validan; descartar y marcarVisto las alcanzan", () => {
+  const t = L.tableroDeArchivo(
+    {
+      comprobaciones: [
+        { id: "c1", tipo: "comprobacion", autor: "ia", creado: 1, visto: false, texto: "Se ve", grupo: "g1", titulo: "Barra", resultado: "ok", marcadaEn: 2 },
+        { id: "c2", tipo: "comprobacion", autor: "ia", creado: 1, texto: "Sin grupo" },
+        { id: "c3", tipo: "comprobacion", autor: "ia", creado: 1, texto: "Raro", grupo: "g1", resultado: "quizas", comentario: 4, reabierta: "si" },
+      ],
+    },
+    "s1",
+  );
+  assert.deepEqual(t.comprobaciones.map((c) => c.id), ["c1", "c3"]);
+  assert.equal(t.comprobaciones[1].resultado, undefined);
+  assert.equal(t.comprobaciones[1].comentario, undefined);
+  assert.equal(t.comprobaciones[1].reabierta, undefined);
+  assert.equal(L.marcarVisto(t, "c1").comprobaciones[0].visto, true);
+  assert.equal(L.descartar(t, "c3", 9).comprobaciones[1].descartado, 9);
+});

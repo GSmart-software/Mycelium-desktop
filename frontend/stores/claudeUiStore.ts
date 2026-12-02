@@ -65,7 +65,7 @@ type Estado = {
 };
 
 /** Las secciones del tablero que se pliegan. */
-export type SeccionTablero = "por_decidir" | "decisiones" | "anotaciones" | "fijados";
+export type SeccionTablero = "por_decidir" | "para_comprobar" | "decisiones" | "anotaciones" | "fijados";
 
 /** El ancho mínimo (y por defecto) del panel derecho, en px. */
 export const ANCHO_TABLERO_MIN = 280;

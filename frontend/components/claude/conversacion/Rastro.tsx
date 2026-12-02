@@ -199,7 +199,8 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
       );
   } else if (/mycelium_tablero$/.test(p.herramienta) && p.estado !== "error" && !enCurso) {
     // `mycelium_tablero` (spec § 5): qué dejó en el tablero, en palabras.
-    const e = (p.entrada ?? {}) as { accion?: string; pregunta?: string; texto?: string; ruta?: string };
+    const e = (p.entrada ?? {}) as { accion?: string; pregunta?: string; texto?: string; ruta?: string; titulo?: string; pasos?: unknown };
+    const nPasos = Array.isArray(e.pasos) ? e.pasos.length : 0;
     const textos: Record<string, [string, string | undefined]> = {
       preguntar: ["Dejó una decisión para ti", e.pregunta],
       decidir: ["Anotó una decisión en el tablero", e.texto],
@@ -208,6 +209,8 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
       pendiente: ["Dejó un pendiente", e.texto],
       proponer: ["Propuso llevar algo al vault", e.texto],
       resolver: ["Cerró una decisión pendiente", undefined],
+      comprobar: [nPasos === 1 ? "Dejó un paso para que compruebes" : `Dejó ${nPasos} pasos para que compruebes`, e.titulo],
+      retirar: ["Quitó algo de «Para comprobar»", undefined],
       leer: ["Leyó el tablero", undefined],
     };
     const t = textos[e.accion ?? ""];
