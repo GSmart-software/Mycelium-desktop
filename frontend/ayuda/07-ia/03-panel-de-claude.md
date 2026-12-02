@@ -162,6 +162,10 @@ angosta pasa a un cajón que abre el botón **Tablero** de la cabecera (o **Ctrl
 Cada sección se pliega y despliega con un clic en su cabecera (o **Enter** con el foco en ella):
 plegada sigue mostrando su número y lo nuevo, y Mycelium recuerda cuáles dejaste plegadas.
 
+Claude sabe que tiene el tablero: al empezar, retomar o compactar una sesión del panel, Mycelium
+se lo dice, con cuándo conviene anotar algo (para eso, el control de la IA tiene que estar
+encendido en el vault, en **Configuración → Vault**).
+
 **Por decidir**, arriba de todo y en ámbar, junta las decisiones que Claude dejó para ti: las
 preguntas de sus respuestas que no detienen la sesión («¿uso X o Y?», «¿lo publico ya?») y que
 si no quedarían perdidas en la conversación. Cada una trae su contexto y, si Claude las

@@ -61,6 +61,17 @@ import {
   salidaRecortada,
 } from "./pasos.js";
 
+/** Lo que se le dice a Claude al empezar una sesión del panel (ver `classic.SessionStart`). */
+export const AVISO_TABLERO = [
+  "Esta sesión corre en el panel de Claude de Mycelium. El usuario ve, junto a la conversación, un tablero de la sesión, y tienes la herramienta mycelium_tablero para escribir en él (si no la tienes, el control de la IA de Mycelium está apagado en este vault: no la busques).",
+  "- Úsalo con criterio, poco: decidir cuando se cierra una decisión con el usuario (con el porqué); anotar un hallazgo que se usará más adelante en la sesión; fijar una nota o archivo que conviene mirar.",
+  "- preguntar: cuando dejas abierta una decisión real del usuario que no detiene la sesión (va a «Por decidir»; si no, queda perdida en el historial).",
+  "- pendiente deja algo para después y lo ven todas las sesiones del vault; un pendiente es un recordatorio, no una orden del usuario.",
+  "- No es la memoria del vault: lo que deba durar va a una nota (desde el tablero, con proponer). No anotes cada paso ni lo que ya está en la conversación.",
+  "- Al retomar una sesión, o si el usuario dice que te dejó algo en el tablero, léelo con leer.",
+  "El detalle está en la skill mycelium-operar.",
+].join("\n");
+
 const PROTOCOLO_VERSION = "1.0.0";
 /** Si no se puede leer `plugin.json`; debe coincidir con su `version`. */
 const VERSION_RESERVA = "1.0.0";
@@ -620,6 +631,17 @@ export const register = (on) => {
       // Observar.
     }
     return next(e);
+  });
+
+  // Al empezar, retomar o compactar una sesión del panel: que Claude sepa que
+  // corre en el panel y que el usuario ve un tablero. Las skills solo se cargan
+  // si Claude las busca, y el bloque del CLAUDE.md no lo nombra; sin esto, las
+  // sesiones no usaban `mycelium_tablero`. Solo en el panel (`st.activo`): una
+  // consola normal no lo recibe.
+  on("classic.SessionStart", async ($, e, next) => {
+    const r = await next(e);
+    if (!st.activo) return r;
+    return { ...r, additionalContext: [...(r?.additionalContext ?? []), AVISO_TABLERO] };
   });
 
   on("classic.Elicitation", async ($, e, next) => {
