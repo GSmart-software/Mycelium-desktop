@@ -477,3 +477,8 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .subagentes .fondo { cursor: default; }
 .fondo .subagenteNodo { border-radius: 2px; }
 .fondo .subagenteAhora code { font-size: 11px; }
+
+/* El selector del modo de permisos (`FUN-S-52`): la forma del de modelo; plan y los modos que no preguntan, a la vista. */
+.modo[data-modo='plan'] { border-color: color-mix(in srgb, var(--mic-accent) 55%, var(--mic-border)); background: color-mix(in srgb, var(--mic-accent) 12%, transparent); }
+.modo[data-modo='acceptEdits'], .modo[data-modo='auto'] { border-color: color-mix(in srgb, var(--cv-aviso) 50%, var(--mic-border)); }
+.modo[data-modo='bypassPermissions'] { border-color: var(--mic-callout-error-border); background: color-mix(in srgb, var(--mic-callout-error-border) 12%, transparent); }

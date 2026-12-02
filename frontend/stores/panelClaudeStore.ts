@@ -10,6 +10,7 @@ import { sesionDemo } from "@/lib/ia/sesion/demo";
 import { bashNoAhora, textoBash } from "@/lib/ia/sesion/bash";
 import { hayEnCola, moverEnCola, queSale } from "@/lib/ia/sesion/cola";
 import { registrarAdjuntarClaude } from "@/lib/ia/sesion/soltar";
+import type { ModoCambiable } from "@/lib/ia/sesion/formato";
 import { filasDe, type FilaSesion } from "@/lib/claude/estado";
 
 /**
@@ -125,6 +126,8 @@ type Estado = {
   responderPregunta: (sesion: IdSesion, pregunta: string, respuesta: RespuestaATarjeta) => Promise<boolean>;
   /** Corre `/model <id>` (solo con la sesión quieta, § 4.6). */
   cambiarModelo: (sesion: IdSesion, modelo: string) => Promise<void>;
+  /** Cambia el modo de permisos de la sesión (`FUN-S-52`). Resuelve con la respuesta del adaptador (si llegó al modo). */
+  cambiarModoPermisos: (sesion: IdSesion, modo: ModoCambiable) => Promise<boolean>;
   /** Pide la lista de comandos `/` (al abrir el autocompletado si está vacía). */
   pedirComandos: (sesion: IdSesion) => Promise<void>;
   alternarTareas: (abiertas?: boolean) => void;
@@ -186,6 +189,7 @@ const MAX_VIGILADAS = 200;
  * (`DEF-229`): id de la orden → quien espera. La tarjeta se deshabilita al
  * responder y vuelve si el adaptador la rechaza (faltaba una respuesta, ya no
  * estaba pendiente). Sin acuse en `ESPERA_ACUSE_PREGUNTA_MS`, se da por llegada.
+ * También las de `modo_permisos` (`FUN-S-52`), que sin acuse se dan por fallidas.
  */
 const acusesPregunta = new Map<string, (ok: boolean) => void>();
 const ESPERA_ACUSE_PREGUNTA_MS = 15_000;
@@ -287,7 +291,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       adjuntos = orden.adjuntos ?? [];
     } else if (orden.orden === "bash") {
       texto = `!${orden.comando}`;
-    } else if (orden.orden === "responder_pregunta") {
+    } else if (orden.orden === "responder_pregunta" || orden.orden === "modo_permisos") {
       // Sin texto que devolver al compositor: solo que, si falla, se diga por qué.
       texto = "";
     } else if (orden.orden === "comando" && !orden.silencioso) {
@@ -336,6 +340,9 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         break;
       case "modelo":
         ev.push({ tipo: "modelo", sesion, ts, modelo: orden.modelo });
+        break;
+      case "modo_permisos":
+        ev.push({ tipo: "modo_permisos", sesion, ts, modo: orden.modo });
         break;
       case "bash":
         ev.push(
@@ -414,7 +421,7 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         });
       }
       // Las pulsaciones de sus botones (`mods_pulsar_*`) las sigue `pulsarModsStore`.
-      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_") || e.tipo === "bash_teclas";
+      const aparte = (e: EventoSesion) => e.tipo === "ui_mod" || e.tipo.startsWith("mods_pulsar_") || e.tipo === "bash_teclas" || e.tipo === "modo_teclas";
       const resto = eventos.some(aparte) ? eventos.filter((e) => !aparte(e)) : eventos;
       // El lote entero en una pasada: una sola vista nueva, no una por evento.
       if (resto.length) cambiarVista(sesion, (v) => reducirTodos(v, resto));
@@ -556,6 +563,25 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       // `protocolo.ts`). Sin la capacidad `modelo`, el adaptador no sabe hacerlo.
       if (!v || v.estado !== "quieta" || !v.capacidades.includes("modelo")) return;
       await ordenar(sesion, { orden: "modelo", id: nuevoId(), modelo });
+    },
+
+    cambiarModoPermisos: async (sesion, modo) => {
+      const v = get().sesiones[sesion];
+      if (!v || v.estado === "terminada" || !v.capacidades.includes("modo_permisos")) return false;
+      // Con acuse, como una pregunta: el selector deja de decir «Cambiando…»
+      // cuando el adaptador responde (el motivo de un fallo se ve en la conversación).
+      const id = nuevoId();
+      const acuse = new Promise<boolean>((resolver) => {
+        acusesPregunta.set(id, resolver);
+        setTimeout(() => {
+          if (acusesPregunta.delete(id)) resolver(false);
+        }, ESPERA_ACUSE_PREGUNTA_MS);
+      });
+      if (!(await ordenar(sesion, { orden: "modo_permisos", id, modo }))) {
+        acusesPregunta.delete(id);
+        return false;
+      }
+      return acuse;
     },
 
     pedirComandos: async (sesion) => {

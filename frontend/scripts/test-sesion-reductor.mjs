@@ -314,6 +314,28 @@ test("cambiar el modelo deja la marca; la sesión que termina queda «Terminada�
   assert.equal(v.elementos.at(-1).clase, "terminada");
 });
 
+test("el modo de permisos (FUN-S-52): el primero no deja marca; cada cambio, sí; no corta la espera en la terminal", () => {
+  let v = aplicar([hola(), { tipo: "modo_permisos", sesion: "s1", ts: T0 + 1, modo: "default" }]);
+  assert.equal(v.modoPermisos, "default");
+  const n = v.elementos.length;
+  v = R.reducir(v, { tipo: "modo_permisos", sesion: "s1", ts: T0 + 2, modo: "plan" });
+  assert.equal(v.modoPermisos, "plan");
+  assert.equal(v.elementos.length, n + 1);
+  assert.equal(v.elementos.at(-1).texto, "Modo de permisos: Plan");
+  assert.equal(v.elementos.at(-1).clase, "modo");
+  // El mismo modo otra vez no repite la marca.
+  v = R.reducir(v, { tipo: "modo_permisos", sesion: "s1", ts: T0 + 3, modo: "plan" });
+  assert.equal(v.elementos.length, n + 1);
+  // Uno que esta versión no conoce se muestra tal cual.
+  v = R.reducir(v, { tipo: "modo_permisos", sesion: "s1", ts: T0 + 4, modo: "bypassPermissions" });
+  assert.equal(v.elementos.at(-1).texto, "Modo de permisos: Omitir permisos");
+  // Es informativo: no termina la espera en la terminal.
+  v = R.reducir(v, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 5, detalle: "x" });
+  const espera = v.esperaTerminal;
+  v = R.reducir(v, { tipo: "modo_permisos", sesion: "s1", ts: T0 + 6, modo: "default" });
+  assert.equal(v.esperaTerminal, espera);
+});
+
 test("un evento desconocido (de un adaptador más nuevo) se ignora", () => {
   const v = aplicar([hola()]);
   const w = R.reducir(v, { tipo: "algo_nuevo", sesion: "s1", ts: T0 + 9 });

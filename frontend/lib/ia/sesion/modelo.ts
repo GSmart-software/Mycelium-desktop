@@ -104,6 +104,7 @@ export type ClaseMarca =
   | "interrumpido" // «Interrumpido por ti · 14:23»
   | "interrumpido_enviar" // «Interrumpido para enviar tu mensaje · 14:22:40»
   | "modelo" // «Modelo cambiado a Sonnet 4.5 · /model»
+  | "modo" // «Modo de permisos: Plan» (`FUN-S-52`)
   | "encargo" // «Subagente · encargado a las 14:22:14»
   | "devolvio"; // «Devolvió el resultado a la sesión · 14:20:52 · 4 pasos · 9 s»
 
@@ -286,6 +287,8 @@ export type VistaSesion = {
   estado: EstadoSesion;
   modelo?: string;
   modelos: ModeloDisponible[];
+  /** El modo de permisos (`FUN-S-52`), como lo escribe Claude Code (`plan`, `acceptEdits`…). */
+  modoPermisos?: string;
   comandos: ComandoDisponible[];
   elementos: Elemento[];
   /** Los pasos de la sesión, por id: se leen con `pasoDe` y `todosLosPasos`. */
