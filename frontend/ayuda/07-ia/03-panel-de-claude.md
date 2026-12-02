@@ -193,6 +193,14 @@ Claude como mensaje (si está trabajando, va a la cola). **Descartar** la quita 
 final. Cuántas esperan se ve en el botón **Tablero** y en la línea de la sesión, a la
 izquierda («2 por decidir»).
 
+**Para comprobar**, debajo, junta lo que Claude dejó para que lo pruebes tú, lo que solo tú
+puedes verificar en la app: qué mirar y qué debería pasar, agrupado bajo un título si Claude lo
+dio («Barra de consumo»). Marca cada paso con **Funciona** o **No funciona**; este último te pide
+antes un comentario opcional («¿Qué pasó?»: **Enter** lo anota, **Esc** cancela). **Solo queda
+anotado**: no se le manda ningún mensaje a Claude ni lo interrumpe, y lo ve cuando lee el tablero.
+Las que ya comprobaste se pliegan en «3 comprobadas»; ahí puedes **Comentar** o **Reabrir**
+una. La **×** (o **Supr** con el foco en el paso) descarta uno que ya no hace falta.
+
 **El panel derecho se ensancha** (el tablero y la vista Mods): arrastra su borde izquierdo.
 Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho
 mínimo y **Fin** en el máximo; un **doble clic** lo devuelve al ancho de siempre. Nunca deja la

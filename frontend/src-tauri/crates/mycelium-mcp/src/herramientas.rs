@@ -1337,6 +1337,11 @@ const TOPE_TEXTO_TABLERO: usize = 4000;
 const TOPE_PREGUNTA_TABLERO: usize = 500;
 const TOPE_OPCIONES_TABLERO: usize = 8;
 const TOPE_OPCION_TABLERO: usize = 300;
+/// «Para comprobar» (`FUN-M-62`): cuántos pasos por llamada, de qué largo, y
+/// el título del grupo. La app valida lo mismo (`tableroLogica.ts`).
+const TOPE_PASOS_TABLERO: usize = 20;
+const TOPE_PASO_TABLERO: usize = 500;
+const TOPE_TITULO_COMPROBAR: usize = 120;
 
 pub(crate) fn sesion_de_panel() -> Option<String> {
     std::env::var(VARIABLE_SESION).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -1366,26 +1371,32 @@ fn definicion_tablero() -> Value {
             decidir» una decisión que el usuario tiene que tomar y que no pausa la sesión: `pregunta` corta, y opcionales \
             `contexto`, `opciones` y `recomendacion`; devuelve el id, y la respuesta del usuario te llega como mensaje); \
             `resolver` (cierra una de «Por decidir» por su `id`, con `respuesta` opcional, si se resolvió sola o el \
-            usuario contestó en la conversación: no respondes por él). Anota poco y lo que valga: \
+            usuario contestó en la conversación: no respondes por él); `comprobar` (deja en «Para comprobar» lo que \
+            solo el usuario puede verificar —probarlo en la app, mirarlo—: `pasos`, una lista de qué mirar y qué \
+            debería pasar, y `titulo` opcional que los agrupa («Barra de consumo»); devuelve el id del grupo. El \
+            usuario marca cada paso ✓ o ✗ con un comentario: NO te llega ningún mensaje, lo ves con `leer`); `retirar` \
+            (quita una comprobación tuya, o el grupo entero, por su `id`). Anota poco y lo que valga: \
             no repitas la conversación. Solo funciona en sesiones abiertas desde el panel (si no, SIN_SESION_DE_PANEL).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "accion": {
                     "type": "string",
-                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer", "preguntar", "resolver"],
+                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer", "preguntar", "resolver", "comprobar", "retirar"],
                     "description": "Qué hacer. Por defecto leer."
                 },
                 "texto": { "type": "string", "description": "decidir, anotar, pendiente: el texto. proponer: por qué llevarlo al vault." },
                 "porque": { "type": "string", "description": "decidir: opcional, el motivo de la decisión." },
                 "ruta": { "type": "string", "description": "fijar, desfijar: la nota o archivo, relativo al vault (`docs/Plan.md`)." },
                 "motivo": { "type": "string", "description": "fijar: por qué el usuario debería mirarla, en una línea." },
-                "id": { "type": "string", "description": "completar: el id del pendiente; resolver: el de la decisión de «Por decidir». Como lo dio `leer` (o `preguntar`)." },
+                "id": { "type": "string", "description": "completar: el id del pendiente; resolver: el de la decisión de «Por decidir»; retirar: el de una comprobación o el de su grupo. Como lo dio `leer` (o `preguntar`, `comprobar`)." },
                 "pregunta": { "type": "string", "description": "preguntar: la decisión, como pregunta corta («¿Publico la 2.9.2 hoy o espero el arreglo?»)." },
                 "contexto": { "type": "string", "description": "preguntar: opcional, por qué importa y qué depende de esto." },
                 "opciones": { "type": "array", "items": { "type": "string" }, "description": "preguntar: opcional, las opciones que propones (hasta 8, una línea cada una)." },
                 "recomendacion": { "type": ["integer", "string"], "description": "preguntar: opcional, la opción que recomiendas: su índice en `opciones` (desde 0) o un texto." },
                 "respuesta": { "type": "string", "description": "resolver: opcional, cómo se resolvió." },
+                "pasos": { "type": "array", "items": { "type": "string" }, "description": "comprobar: lo que el usuario tiene que comprobar, un paso por elemento (hasta 20): qué mirar y qué debería pasar." },
+                "titulo": { "type": "string", "description": "comprobar: opcional, a qué se refieren los pasos, corto («Barra de consumo», una nota)." },
                 "sobre": { "type": "string", "description": "proponer: qué se llevaría al vault (el elemento del tablero o el tema)." },
                 "destino": { "type": "string", "description": "proponer: la nota del vault donde iría (nueva o existente)." }
             },
@@ -1408,11 +1419,12 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
         Some(v) => match v.as_str() {
             Some(
                 a @ ("leer" | "decidir" | "anotar" | "fijar" | "desfijar" | "pendiente" | "completar" | "proponer" | "preguntar"
-                | "resolver"),
+                | "resolver" | "comprobar" | "retirar"),
             ) => a,
             _ => {
                 return invalido(
-                    "`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar o resolver.".into(),
+                    "`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar o retirar."
+                        .into(),
                 )
             }
         },
@@ -1427,6 +1439,8 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
         "proponer" => (&["sobre", "destino", "texto"], &[]),
         "preguntar" => (&["pregunta"], &["contexto"]),
         "resolver" => (&["id"], &["respuesta"]),
+        "comprobar" => (&[], &["titulo"]),
+        "retirar" => (&["id"], &[]),
         _ => unreachable!("acción validada arriba"),
     };
     let mut salida = json!({ "sesion": sesion, "accion": accion });
@@ -1444,6 +1458,11 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
                         "`{campo}` es demasiado largo (hasta {TOPE_TEXTO_TABLERO} caracteres): resúmelo, o escríbelo en una nota."
                     ));
                 }
+                if campo == "titulo" && t.chars().count() > TOPE_TITULO_COMPROBAR {
+                    return invalido(format!(
+                        "`titulo` es demasiado largo (hasta {TOPE_TITULO_COMPROBAR} caracteres): es el nombre corto de lo que se comprueba."
+                    ));
+                }
                 if campo == "pregunta" && t.chars().count() > TOPE_PREGUNTA_TABLERO {
                     return invalido(format!(
                         "`pregunta` es demasiado larga (hasta {TOPE_PREGUNTA_TABLERO} caracteres): pon la pregunta corta y el detalle en `contexto`."
@@ -1457,7 +1476,39 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
     if accion == "preguntar" {
         validar_opciones(args, &mut salida)?;
     }
+    if accion == "comprobar" {
+        validar_pasos(args, &mut salida)?;
+    }
     Ok(salida)
+}
+
+/// `pasos` de `comprobar` (`FUN-M-62`): una lista de textos no vacíos.
+fn validar_pasos(args: &Value, salida: &mut Value) -> Result<(), String> {
+    let invalido = |m: String| Err(format!("{}: {m}", codigo::INVALIDO));
+    let Some(v) = args.get("pasos").filter(|v| !v.is_null()) else {
+        return invalido("«comprobar» necesita `pasos`: la lista de lo que el usuario tiene que comprobar.".into());
+    };
+    let Some(lista) = v.as_array() else { return invalido("`pasos` es una lista de textos.".into()) };
+    if lista.is_empty() {
+        return invalido("`pasos` no puede estar vacía.".into());
+    }
+    if lista.len() > TOPE_PASOS_TABLERO {
+        return invalido(format!("demasiados pasos (hasta {TOPE_PASOS_TABLERO} por llamada)."));
+    }
+    let mut pasos = Vec::with_capacity(lista.len());
+    for p in lista {
+        let Some(t) = p.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+            return invalido("cada paso de `pasos` es un texto no vacío.".into());
+        };
+        if t.chars().count() > TOPE_PASO_TABLERO {
+            return invalido(format!(
+                "cada paso va en una o dos frases (hasta {TOPE_PASO_TABLERO} caracteres): qué mirar y qué debería pasar."
+            ));
+        }
+        pasos.push(t.to_string());
+    }
+    salida["pasos"] = json!(pasos);
+    Ok(())
 }
 
 /// `opciones` (lista de textos) y `recomendacion` (índice o texto) de `preguntar`.
@@ -1662,6 +1713,27 @@ mod tests_tablero {
     }
 
     #[test]
+    fn valida_para_comprobar() {
+        let v = validar_tablero(&json!({"accion": "comprobar", "pasos": [" Abre X ", "Mira Y"], "titulo": " Barra "}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "comprobar", "pasos": ["Abre X", "Mira Y"], "titulo": "Barra"}));
+        let v = validar_tablero(&json!({"accion": "comprobar", "pasos": ["a"]}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "comprobar", "pasos": ["a"]}));
+        assert!(validar_tablero(&json!({"accion": "comprobar"}), "s1").unwrap_err().contains("pasos"));
+        assert!(validar_tablero(&json!({"accion": "comprobar", "pasos": []}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "comprobar", "pasos": "a"}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "comprobar", "pasos": ["a", " "]}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "comprobar", "pasos": ["a".repeat(TOPE_PASO_TABLERO + 1)]}), "s1").is_err());
+        let muchos: Vec<String> = (0..=TOPE_PASOS_TABLERO).map(|i| format!("p{i}")).collect();
+        assert!(validar_tablero(&json!({"accion": "comprobar", "pasos": muchos}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "comprobar", "pasos": ["a"], "titulo": "t".repeat(TOPE_TITULO_COMPROBAR + 1)}), "s1").is_err());
+        let v = validar_tablero(&json!({"accion": "retirar", "id": "g1"}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "retirar", "id": "g1"}));
+        assert!(validar_tablero(&json!({"accion": "retirar"}), "s1").is_err());
+        // La IA no marca por el usuario: no hay acción para eso.
+        assert!(validar_tablero(&json!({"accion": "marcar", "id": "c1", "resultado": "ok"}), "s1").is_err());
+    }
+
+    #[test]
     fn redacta_la_lectura_y_el_efecto() {
         assert_eq!(redactar_tablero(&json!({"texto": "ya redactado"})), "ya redactado");
         assert_eq!(redactar_tablero(&json!({"efecto": "Anoté «x»."})), "Anoté «x».");
@@ -1694,7 +1766,7 @@ mod tests_tablero {
     fn esta_declarada() {
         let d = definiciones().into_iter().find(|d| d["name"] == "mycelium_tablero").unwrap();
         let acciones = d.pointer("/inputSchema/properties/accion/enum").unwrap().as_array().unwrap().len();
-        assert_eq!(acciones, 10);
+        assert_eq!(acciones, 12);
     }
 }
 

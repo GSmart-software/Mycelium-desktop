@@ -81,6 +81,29 @@ export type PorDecidir = BaseItem & {
   mensaje?: string;
 };
 
+/**
+ * Una comprobación que la IA deja **para el usuario** («Para comprobar»,
+ * `FUN-M-62`): algo que solo él puede verificar (probarlo en la app, mirarlo).
+ * El usuario la marca ✓ o ✗ con un comentario opcional y **solo queda
+ * anotado**: no se le manda nada a Claude, que lo ve al `leer` (NUEVO).
+ */
+export type Comprobacion = BaseItem & {
+  tipo: "comprobacion";
+  /** Qué mirar y qué debería pasar. */
+  texto: string;
+  /** El grupo de la llamada que la dejó: todas las de una llamada comparten id. */
+  grupo: string;
+  /** A qué se refiere el grupo (un título corto, una nota), si la IA lo dio. */
+  titulo?: string;
+  /** `ok`: funciona. `falla`: no funciona. Sin resultado, espera al usuario. */
+  resultado?: "ok" | "falla";
+  comentario?: string;
+  /** Cuándo la marcó el usuario (o la reabrió). */
+  marcadaEn?: number;
+  /** El usuario la reabrió después de que la IA leyera su resultado. */
+  reabierta?: boolean;
+};
+
 export type TableroSesion = {
   sesion: IdSesion;
   decisiones: Decision[];
@@ -89,6 +112,8 @@ export type TableroSesion = {
   fijados: Fijado[];
   /** Las decisiones pendientes del usuario. Opcional: los tableros guardados antes no la tienen. */
   porDecidir?: PorDecidir[];
+  /** «Para comprobar» (`FUN-M-62`). Opcional: los tableros guardados antes no la tienen. */
+  comprobaciones?: Comprobacion[];
 };
 
 export type Pendiente = BaseItem & {
@@ -112,4 +137,8 @@ export type AccionTablero =
   /** Deja una decisión para el usuario («Por decidir»); `mensaje` lo agrega la app, no la IA. */
   | { accion: "preguntar"; pregunta: string; contexto?: string; opciones?: string[]; recomendacion?: number | string; mensaje?: string }
   /** Cierra una decisión pendiente (la resolvió sola, o el usuario respondió en el chat). */
-  | { accion: "resolver"; id: string; respuesta?: string };
+  | { accion: "resolver"; id: string; respuesta?: string }
+  /** Deja pasos «Para comprobar» (`FUN-M-62`), agrupados bajo `titulo` si lo hay. */
+  | { accion: "comprobar"; pasos: string[]; titulo?: string }
+  /** Quita una comprobación suya, o un grupo entero, por su id. */
+  | { accion: "retirar"; id: string };

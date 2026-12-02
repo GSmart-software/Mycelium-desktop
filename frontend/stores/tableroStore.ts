@@ -5,6 +5,7 @@ import {
   agregarNota,
   agregarPendiente as agregarPendienteL,
   aplicarIa as aplicarIaL,
+  comprobacionesDe,
   completarPendiente,
   descartar as descartarL,
   descartarPorDecidir as descartarPorDecidirL,
@@ -13,6 +14,7 @@ import {
   fijarMensaje as fijarMensajeL,
   fijarNota as fijarNotaL,
   idSesionValido,
+  marcarComprobacion as marcarComprobacionL,
   marcarEnVault as marcarEnVaultL,
   marcarVisto as marcarVistoL,
   mensajeFijado,
@@ -20,6 +22,7 @@ import {
   pendientesDeArchivo,
   porDecidirAbiertas,
   porDecidirDe,
+  reabrirComprobacion as reabrirComprobacionL,
   responderPorDecidir as responderPorDecidirL,
   seguirRuta,
   tableroDeArchivo,
@@ -96,6 +99,13 @@ type Estado = {
   responderPorDecidir: (sesion: IdSesion, id: string, respuesta: string) => string;
   /** El usuario descarta una de «Por decidir». */
   descartarPorDecidir: (sesion: IdSesion, id: string) => void;
+  /**
+   * «Para comprobar» (`FUN-M-62`): el usuario marca ✓ (`ok`) o ✗ (`falla`), con
+   * un comentario opcional. Solo queda anotado: no se le manda nada a Claude.
+   */
+  marcarComprobacion: (sesion: IdSesion, id: string, resultado: "ok" | "falla", comentario?: string) => void;
+  /** La vuelve a dejar esperando. */
+  reabrirComprobacion: (sesion: IdSesion, id: string) => void;
   /** Una acción de la IA (`mycelium_tablero`). Lanza `ErrorTablero`. */
   aplicarIa: (sesion: IdSesion, accion: AccionTablero, tituloSesion?: string) => Promise<unknown>;
   /**
@@ -225,7 +235,7 @@ export const useTablero = create<Estado>()((set, get) => {
     nuevos: (sesion) => {
       const t = get().tableros[sesion];
       if (!t) return 0;
-      return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t)].filter(
+      return [...t.decisiones, ...t.anotaciones, ...t.propuestas, ...t.fijados, ...porDecidirDe(t), ...comprobacionesDe(t)].filter(
         (x) => !x.visto && x.descartado === undefined,
       ).length;
     },
@@ -252,6 +262,7 @@ export const useTablero = create<Estado>()((set, get) => {
                 propuestas: unir(base.propuestas, memoria.propuestas),
                 fijados: unir(base.fijados, memoria.fijados),
                 porDecidir: unir(porDecidirDe(base), porDecidirDe(memoria)),
+                comprobaciones: unir(comprobacionesDe(base), comprobacionesDe(memoria)),
               }
             : base;
           set((s) => ({ tableros: { ...s.tableros, [sesion]: unido } }));
@@ -311,6 +322,9 @@ export const useTablero = create<Estado>()((set, get) => {
       return mensaje;
     },
     descartarPorDecidir: (sesion, id) => conTablero(sesion, (t) => descartarPorDecidirL(t, id, Date.now())),
+    marcarComprobacion: (sesion, id, resultado, comentario) =>
+      conTablero(sesion, (t) => marcarComprobacionL(t, id, resultado, comentario, Date.now())),
+    reabrirComprobacion: (sesion, id) => conTablero(sesion, (t) => reabrirComprobacionL(t, id, Date.now())),
 
     aplicarIa: async (sesion, accion, tituloSesion) => {
       await get().cargar(sesion);
