@@ -87,7 +87,7 @@ una nota. Los `_`, `-`, `.` y los espacios separan palabras, así que
 - Se muestran hasta 50; si hay más, el panel dice cuántos y basta con afinar la búsqueda.
 - No aparecen buscando en **solo el contenido**, ni cuando la búsqueda tiene un filtro
   `clave:valor` o una etiqueta: un archivo no tiene propiedades ni etiquetas.
-- Lo que oculta el `.mycignore` tampoco aparece acá: solo los archivos que ves en el
+- Lo que oculta el `.mycignore` tampoco aparece aquí: solo los archivos que ves en el
   explorador.
 
 ### Opciones
