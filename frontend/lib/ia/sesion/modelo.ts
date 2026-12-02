@@ -307,6 +307,11 @@ export type VistaSesion = {
   // ── Agregados por la conversación (opcionales; los escribe el reductor) ──
   /** Llegó `hola`: hay adaptador. */
   conectada?: boolean;
+  /**
+   * El complemento dejó de hablar (`DEF-233`): cuándo lo notó Mycelium. Hasta
+   * que vuelva (`local_canal` conectado, o un `hola` de un adaptador nuevo).
+   */
+  desconectada?: number;
   turnoInicio?: number;
   ultimoTurnoFin?: number;
   /** Última vez que algo avanzó dentro del turno: el «desde» de «Pensando». */

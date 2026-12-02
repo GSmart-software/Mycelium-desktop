@@ -1482,3 +1482,40 @@ test("un subagente que espera una tarea en segundo plano sigue en «Subagentes»
   assert.equal(v.agentes.a1.estado, "terminado");
   assert.equal(todosLosPasos(v.pasos).filter((p) => p.especial === "agente_fin").length, 1);
 });
+
+test("el complemento que se desconecta lo dice, una vez, y un saludo o su vuelta lo borran (DEF-233)", () => {
+  const canal = (ts, conectado) => ({ tipo: "local_canal", sesion: "s1", ts, conectado });
+  let v = aplicar([hola()]);
+  assert.equal(v.estado, "quieta");
+  v = R.reducir(v, canal(T0 + 60_000, false));
+  assert.equal(v.estado, "error");
+  assert.equal(v.actividad.verbo, "El complemento se desconectó");
+  assert.equal(v.actividad.tono, "error");
+  const avisos = () => v.elementos.filter((e) => e.tipo === "sistema" && e.texto === R.TEXTO_DESCONECTADA);
+  assert.equal(avisos().length, 1);
+  assert.match(avisos()[0].texto, /retómala para reconectarla/);
+  // Un segundo aviso no repite el mensaje.
+  v = R.reducir(v, canal(T0 + 70_000, false));
+  assert.equal(avisos().length, 1);
+  // Vuelve a hablar (el mismo adaptador): se dice y la sesión sigue.
+  v = R.reducir(v, canal(T0 + 80_000, true));
+  assert.equal(v.estado, "quieta");
+  assert.ok(v.elementos.some((e) => e.tipo === "sistema" && e.texto === "El complemento volvió a conectarse."));
+  // Un `conectado` sin desconexión previa no agrega nada.
+  const antes = v.elementos.length;
+  v = R.reducir(v, canal(T0 + 90_000, true));
+  assert.equal(v.elementos.length, antes);
+  // Otra vez callado, y un adaptador recargado saluda: conectado de nuevo.
+  v = R.reducir(v, canal(T0 + 100_000, false));
+  assert.equal(v.estado, "error");
+  v = R.reducir(v, hola("s1", T0 + 110_000));
+  assert.equal(v.estado, "quieta");
+  assert.equal(v.desconectada, undefined);
+});
+
+test("una sesión terminada no se da por desconectada (DEF-233)", () => {
+  let v = aplicar([hola(), { tipo: "chau", sesion: "s1", ts: T0 + 5, motivo: "exit" }]);
+  v = R.reducir(v, { tipo: "local_canal", sesion: "s1", ts: T0 + 60_000, conectado: false });
+  assert.equal(v.estado, "terminada");
+  assert.ok(!v.elementos.some((e) => e.tipo === "sistema" && e.texto === R.TEXTO_DESCONECTADA));
+});

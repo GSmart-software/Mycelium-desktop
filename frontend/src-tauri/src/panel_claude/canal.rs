@@ -31,6 +31,16 @@
 //! El servidor atiende a lo sumo [`TOPE_CONEXIONES`] conexiones a la vez, y una
 //! conexión nueva tiene [`ESPERA_PRIMER_PEDIDO`] para mandar su primer pedido.
 //!
+//! ## Un mod que se calla
+//!
+//! Un mod conectado siempre tiene un `GET /ordenes` abierto (el long-poll de
+//! fondo, que rearma apenas vuelve). Si una sesión ya canjeada pasa
+//! [`SILENCIO_MAX`] sin ninguno abierto y sin pedir nada, el mod dejó de hablar
+//! (Claude Code lo recargó y la copia nueva no pudo conectarse, `DEF-233`; o se
+//! colgó): [`vigilar`] se lo dice al [`Emisor`] (`conexion(sesion, false)`), una
+//! vez, y el panel lo muestra en vez de quedarse mudo. Si después vuelve a
+//! pedir algo, `conexion(sesion, true)`.
+//!
 //! Este módulo **no sabe nada de Tauri**: lo que se hace con los eventos y las
 //! respuestas lo decide un [`Emisor`]. Así se prueba con un emisor de mentira y
 //! un cliente TCP de verdad.
@@ -57,6 +67,13 @@ const ESPERA_INACTIVA: Duration = Duration::from_secs(60);
 const ESPERA_CUERPO: Duration = Duration::from_secs(30);
 /// Cuánto tiene una conexión nueva para mandar su primer pedido.
 const ESPERA_PRIMER_PEDIDO: Duration = Duration::from_secs(5);
+/// Cuánto puede pasar una sesión canjeada sin ningún pedido abierto antes de
+/// darla por desconectada (ver «Un mod que se calla»). El long-poll dura hasta
+/// 25 s y se rearma enseguida; un minuto deja margen para un reintento.
+pub const SILENCIO_MAX: Duration = Duration::from_secs(60);
+/// Cada cuánto se mira si alguna sesión se calló.
+const CADA_VIGILANCIA: Duration = Duration::from_secs(10);
+
 /// Conexiones atendidas a la vez. Una sesión usa dos o tres (los eventos, el
 /// long-poll de fondo y el de un permiso); las que pasan del tope se cierran.
 pub const TOPE_CONEXIONES: usize = 64;
@@ -70,6 +87,9 @@ pub trait Emisor: Send + Sync + 'static {
     fn contexto_tablero(&self, _sesion: &str) -> Option<String> {
         None
     }
+    /// El mod de la sesión se calló (`false`) o volvió a hablar (`true`). Ver
+    /// «Un mod que se calla». Por defecto, nada.
+    fn conexion(&self, _sesion: &str, _conectado: bool) {}
 }
 
 /// Una sesión conectable: su token y su cola de órdenes.
@@ -80,6 +100,26 @@ struct Conexion {
     canjeado: bool,
     cola: VecDeque<Value>,
     aviso: Arc<Notify>,
+    /// El último pedido autorizado (su comienzo o, el de órdenes, su fin).
+    contacto: tokio::time::Instant,
+    /// Los `GET /ordenes` abiertos ahora.
+    sondeos: usize,
+    /// Si ya se avisó que se calló (hasta que vuelva a pedir algo).
+    callada: bool,
+}
+
+impl Conexion {
+    fn nueva(token: [u8; 32]) -> Self {
+        Conexion {
+            token,
+            canjeado: false,
+            cola: VecDeque::new(),
+            aviso: Arc::new(Notify::new()),
+            contacto: tokio::time::Instant::now(),
+            sondeos: 0,
+            callada: false,
+        }
+    }
 }
 
 /// Las sesiones que el servidor reconoce, por id. Es lo único que comparten el
@@ -99,7 +139,7 @@ impl Canal {
     /// da uno nuevo y vacía su cola.
     pub fn registrar(&self, sesion: &str) -> Result<String, String> {
         let token = token_nuevo()?;
-        let conexion = Conexion { token, canjeado: false, cola: VecDeque::new(), aviso: Arc::new(Notify::new()) };
+        let conexion = Conexion::nueva(token);
         if let Some(vieja) = self.bloquear().insert(sesion.to_string(), conexion) {
             vieja.aviso.notify_waiters();
         }
@@ -145,7 +185,45 @@ impl Canal {
         let c = sesiones.get_mut(&id)?;
         c.token = nuevo;
         c.canjeado = true;
+        c.contacto = tokio::time::Instant::now();
         Some((id, hex(&nuevo)))
+    }
+
+    /// Anota un pedido autorizado de `sesion`. `true` si la sesión estaba dada
+    /// por callada: volvió (y hay que decirlo).
+    fn tocar(&self, sesion: &str) -> bool {
+        let mut sesiones = self.bloquear();
+        let Some(c) = sesiones.get_mut(sesion) else { return false };
+        c.contacto = tokio::time::Instant::now();
+        std::mem::replace(&mut c.callada, false)
+    }
+
+    /// Un `GET /ordenes` de `sesion` empieza (`true`) o termina (`false`).
+    fn sondeo(&self, sesion: &str, empieza: bool) {
+        let mut sesiones = self.bloquear();
+        let Some(c) = sesiones.get_mut(sesion) else { return };
+        if empieza {
+            c.sondeos += 1;
+        } else {
+            c.sondeos = c.sondeos.saturating_sub(1);
+            c.contacto = tokio::time::Instant::now();
+        }
+    }
+
+    /// Las sesiones canjeadas que se callaron (sin pedidos abiertos ni nuevos
+    /// desde hace más de `silencio`), cada una **una vez**: quedan marcadas
+    /// hasta que vuelvan a pedir algo.
+    pub fn calladas(&self, ahora: tokio::time::Instant, silencio: Duration) -> Vec<String> {
+        let mut sesiones = self.bloquear();
+        let mut calladas = Vec::new();
+        for (id, c) in sesiones.iter_mut() {
+            if c.canjeado && !c.callada && c.sondeos == 0 && ahora.saturating_duration_since(c.contacto) > silencio {
+                c.callada = true;
+                calladas.push(id.clone());
+            }
+        }
+        calladas.sort();
+        calladas
     }
 
     /// Saca las órdenes de la cola; si no hay, espera hasta `espera` a que
@@ -223,9 +301,24 @@ fn iguales(a: &[u8; 32], b: &[u8; 32]) -> bool {
 
 // ── El servidor ─────────────────────────────────────────────────────────────
 
+/// Mira cada [`CADA_VIGILANCIA`] si alguna sesión se calló y se lo dice al
+/// emisor (ver «Un mod que se calla»). Para siempre, como el servidor.
+pub async fn vigilar(canal: Arc<Canal>) {
+    let mut reloj = tokio::time::interval(CADA_VIGILANCIA);
+    reloj.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        reloj.tick().await;
+        for sesion in canal.calladas(tokio::time::Instant::now(), SILENCIO_MAX) {
+            canal.emisor.conexion(&sesion, false);
+        }
+    }
+}
+
 /// Acepta conexiones para siempre (un servidor por app). Cada conexión se
-/// atiende en su tarea, hasta [`TOPE_CONEXIONES`] a la vez.
+/// atiende en su tarea, hasta [`TOPE_CONEXIONES`] a la vez. Lanza también
+/// la vigilancia de las sesiones que se callan ([`vigilar`]).
 pub async fn servir(listener: TcpListener, canal: Arc<Canal>) {
+    tokio::spawn(vigilar(canal.clone()));
     let cupo = Arc::new(Semaphore::new(TOPE_CONEXIONES));
     loop {
         let Ok((socket, origen)) = listener.accept().await else {
@@ -448,6 +541,18 @@ pub async fn responder<W: AsyncWrite + Unpin>(w: &mut W, codigo: u16, cuerpo: Op
     w.flush().await
 }
 
+/// Cierra el `GET /ordenes` abierto de una sesión al soltarse.
+struct Sondeo<'a> {
+    canal: &'a Canal,
+    sesion: &'a str,
+}
+
+impl Drop for Sondeo<'_> {
+    fn drop(&mut self) {
+        self.canal.sondeo(self.sesion, false);
+    }
+}
+
 /// Atiende una conexión: pedidos de a uno, mientras sea persistente.
 pub async fn atender<R, W>(mut r: BufReader<R>, mut w: W, canal: &Canal)
 where
@@ -492,6 +597,9 @@ where
             return;
         };
         espera = ESPERA_INACTIVA;
+        if canal.tocar(&sesion) {
+            canal.emisor.conexion(&sesion, true);
+        }
         let persistente = cab.persistente();
         // `Expect: 100-continue` (curl lo manda con cuerpos de más de 1 KiB):
         // se contesta solo después de autorizar.
@@ -532,6 +640,10 @@ where
                 if leer_cuerpo(&mut r, &cab, TOPE_CUERPO).await.is_err() {
                     return;
                 }
+                // Abierto mientras espera: el mod está vivo (ver «Un mod que se
+                // calla»). La guarda lo cierra también si la tarea se suelta.
+                canal.sondeo(&sesion, true);
+                let _guarda = Sondeo { canal, sesion: &sesion };
                 let ordenes = canal.esperar_ordenes(&sesion, Duration::from_millis(espera)).await;
                 let cuerpo = serde_json::to_vec(&ordenes).unwrap_or_else(|_| b"[]".to_vec());
                 responder(&mut w, 200, Some(&cuerpo), !persistente).await
@@ -572,6 +684,7 @@ mod tests {
     struct Anotador {
         eventos: StdMutex<Vec<(String, Vec<Value>)>>,
         respuestas: StdMutex<Vec<(String, Vec<Value>)>>,
+        conexiones: StdMutex<Vec<(String, bool)>>,
     }
     struct EmisorDePrueba(Arc<Anotador>);
     impl Emisor for EmisorDePrueba {
@@ -583,6 +696,9 @@ mod tests {
         }
         fn contexto_tablero(&self, sesion: &str) -> Option<String> {
             (sesion == "ses-1").then(|| format!("tablero de {sesion}"))
+        }
+        fn conexion(&self, sesion: &str, conectado: bool) {
+            self.0.conexiones.lock().unwrap().push((sesion.to_string(), conectado));
         }
     }
 
@@ -646,6 +762,71 @@ mod tests {
         let t2b = registrar_y_canjear(&c, "s2");
         assert_eq!(c.autorizar(&t2), None);
         assert_eq!(c.autorizar(&t2b).as_deref(), Some("s2"));
+    }
+
+    #[test]
+    fn una_sesion_canjeada_sin_pedidos_se_da_por_callada_una_vez() {
+        rt().block_on(async {
+            let (c, _) = canal();
+            c.registrar("sin-canje").unwrap();
+            registrar_y_canjear(&c, "s");
+            let ahora = tokio::time::Instant::now();
+            // Recién canjeada: habla.
+            assert!(c.calladas(ahora, SILENCIO_MAX).is_empty());
+            // Un minuto y pico sin pedidos: callada, una sola vez. La que nunca
+            // canjeó no (todavía arranca: el panel dice «Arrancando»).
+            let despues = ahora + SILENCIO_MAX + Duration::from_secs(1);
+            assert_eq!(c.calladas(despues, SILENCIO_MAX), vec!["s".to_string()]);
+            assert!(c.calladas(despues, SILENCIO_MAX).is_empty());
+            // Vuelve a pedir algo: se dice que volvió, una vez.
+            assert!(c.tocar("s"));
+            assert!(!c.tocar("s"));
+            // Con un long-poll abierto no se calla, pase lo que pase.
+            c.sondeo("s", true);
+            assert!(c.calladas(despues + SILENCIO_MAX * 10, SILENCIO_MAX).is_empty());
+            c.sondeo("s", false);
+            assert!(c.calladas(tokio::time::Instant::now(), SILENCIO_MAX).is_empty(), "el fin del long-poll cuenta como contacto");
+            // Una sesión dada de baja no aparece.
+            c.quitar("s");
+            assert!(c.calladas(despues + SILENCIO_MAX * 10, SILENCIO_MAX).is_empty());
+        });
+    }
+
+    #[test]
+    fn el_long_poll_mantiene_viva_la_sesion_y_un_pedido_tras_callarse_avisa_que_volvio() {
+        rt().block_on(async {
+            let (c, a) = canal();
+            let token = registrar_y_canjear(&c, "s");
+            let pedido = format!("GET /ordenes?espera=300 HTTP/1.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n");
+            // Un long-poll en curso: abierto mientras espera.
+            let (mut cliente, servidor) = tokio::io::duplex(8192);
+            let (r, w) = tokio::io::split(servidor);
+            let c2 = c.clone();
+            let tarea = tokio::spawn(async move { atender(BufReader::new(r), w, &c2).await });
+            cliente.write_all(pedido.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let lejos = tokio::time::Instant::now() + SILENCIO_MAX * 10;
+            assert!(c.calladas(lejos, SILENCIO_MAX).is_empty(), "con el long-poll abierto, habla");
+            let mut resp = Vec::new();
+            cliente.read_to_end(&mut resp).await.unwrap();
+            tarea.await.unwrap();
+            assert!(String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 200"));
+            // Cerrado el long-poll y pasado el silencio: callada.
+            assert_eq!(c.calladas(lejos, SILENCIO_MAX), vec!["s".to_string()]);
+            assert!(a.conexiones.lock().unwrap().is_empty(), "calladas no avisa: lo hace vigilar");
+            // Vuelve a pedir: el emisor oye que volvió.
+            let (mut cliente, servidor) = tokio::io::duplex(8192);
+            let (r, w) = tokio::io::split(servidor);
+            let c3 = c.clone();
+            let tarea = tokio::spawn(async move { atender(BufReader::new(r), w, &c3).await });
+            cliente.write_all(pedido.replace("espera=300", "espera=0").as_bytes()).await.unwrap();
+            let mut resp = Vec::new();
+            cliente.read_to_end(&mut resp).await.unwrap();
+            tarea.await.unwrap();
+            assert_eq!(*a.conexiones.lock().unwrap(), vec![("s".to_string(), true)]);
+            // Un pedido con un token que no vale no cuenta como contacto.
+            assert!(!c.tocar("otra"));
+        });
     }
 
     #[test]

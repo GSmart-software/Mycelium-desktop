@@ -25,9 +25,11 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-/// Las subcarpetas del mod que se copian (los archivos de su primer nivel).
-/// Lo demás (`.claude-plugin/types/`, `tsconfig.json`) lo escribe el motor.
-pub const PARTES: [&str; 2] = [".claude-plugin", "hooks"];
+/// Las subcarpetas del mod que se copian (los archivos de su primer nivel):
+/// el manifiesto, el módulo de hooks y el contrato de su `$.state` (`types/`,
+/// `DEF-233`). Una que falta en el origen se salta. Lo demás
+/// (`.claude-plugin/types/`, `tsconfig.json`) lo escribe el motor.
+pub const PARTES: [&str; 3] = [".claude-plugin", "hooks", "types"];
 
 /// Marca de una carpeta completa: se escribe en el temporal, antes de renombrarlo.
 const LISTO: &str = ".listo";
@@ -46,7 +48,7 @@ pub const EDAD_LIMPIEZA: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 /// [`PARTES`] (ruta relativa y bytes, en orden), en [`LARGO_HUELLA`] hex.
 pub fn huella(origen: &Path) -> io::Result<String> {
     let mut archivos: Vec<(String, PathBuf)> = Vec::new();
-    for parte in PARTES {
+    for parte in PARTES.into_iter().filter(|p| origen.join(p).is_dir()) {
         for e in std::fs::read_dir(origen.join(parte))? {
             let e = e?;
             if e.file_type()?.is_file() {
@@ -85,7 +87,7 @@ pub fn instalar(origen: &Path, base: &Path) -> io::Result<PathBuf> {
         let azar: String = azar.iter().map(|b| format!("{b:02x}")).collect();
         let tmp = base.join(format!(".{h}.{azar}.tmp"));
         let copiado = (|| {
-            for parte in PARTES {
+            for parte in PARTES.into_iter().filter(|p| origen.join(p).is_dir()) {
                 copiar_carpeta(&origen.join(parte), &tmp.join(parte))?;
             }
             std::fs::write(tmp.join(LISTO), &h)

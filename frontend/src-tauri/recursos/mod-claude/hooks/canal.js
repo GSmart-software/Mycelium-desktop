@@ -15,8 +15,10 @@
  * - **El tablero en texto**: `GET /tablero` (`tablero`, `FUN-M-63`), solo al
  *   compactar o retomar la sesión.
  * - **El token**: el de `MYCELIUM_PANEL_TOKEN` es de arranque y se canjea una vez
- *   (`canjearToken`, `POST /canje`) por el de la sesión, que solo vive aquí, en
- *   memoria: todo lo que Claude Code lanza hereda su entorno.
+ *   (`canjearToken`, `POST /canje`) por el de la sesión, que vive en memoria:
+ *   aquí y en el `$.state` de la sesión, para que una recarga del mod siga con
+ *   él (`DEF-233`, ver `canalGuardado` en el adaptador). Nunca en el entorno:
+ *   todo lo que Claude Code lanza lo hereda.
  *
  * Todo pasa por `$.http.fetch` (el módulo no tiene red propia).
  */

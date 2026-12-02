@@ -9,7 +9,9 @@
  * llegan de la pestaña (enviar, interrumpir, responder un permiso…).
  *
  * **Sin las tres primeras variables no hace nada**: en una consola cualquiera
- * cada hook pasa de largo. Observar no cuesta tokens: nada de lo que se manda lo
+ * cada hook pasa de largo. (Si Claude Code recarga el mod en el mismo proceso,
+ * el token ya no está en el entorno: la copia recargada sigue con el de la
+ * sesión que guardó la anterior, `DEF-233`.) Observar no cuesta tokens: nada de lo que se manda lo
  * escribe el modelo.
  *
  * La API de hooks de función es *early access* (Claude Code 2.1.332 al
@@ -265,6 +267,7 @@ export const register = (on) => {
         await st.canal.vaciar(Math.max(100, Math.min(1500, resto - 200)));
         st.canal.cerrar();
         st.activo = false;
+        await olvidarCanal($);
       } catch {
         // Cerrar nunca frena la salida.
       }
@@ -826,17 +829,27 @@ async function arrancar($, e) {
   const sesion = await $.env.get("MYCELIUM_PANEL_SESION");
   const vault = await $.env.get("MYCELIUM_PANEL_VAULT");
   const capturas = await $.env.get("MYCELIUM_PANEL_CAPTURAS");
-  if (!url || !arranque || !sesion) return;
-  // El token de arranque sale del entorno antes que nada: lo que Claude Code
-  // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
-  // se canjea por el de la sesión, que solo vive en este módulo; el de arranque
-  // deja de valer (ver `canal.js`). Sin canje, el mod no hace nada.
-  try {
-    await $.env.set("MYCELIUM_PANEL_TOKEN", undefined);
-  } catch {
-    // El canje lo invalida igual.
+  if (!url || !sesion) return;
+  let token = null;
+  if (arranque) {
+    // El token de arranque sale del entorno antes que nada: lo que Claude Code
+    // lance desde aquí (la herramienta Bash, un servidor MCP) ya no lo hereda. Y
+    // se canjea por el de la sesión; el de arranque deja de valer (ver
+    // `canal.js`). Sin canje, el mod no hace nada.
+    try {
+      await $.env.set("MYCELIUM_PANEL_TOKEN", undefined);
+    } catch {
+      // El canje lo invalida igual.
+    }
+    token = await canjearToken($, url, arranque);
+    if (token) await guardarCanal($, { url, sesion, token });
+  } else {
+    // Sin token de arranque: o no es una sesión del panel, o Claude Code
+    // recargó el mod en el mismo proceso (`DEF-233`) y el de arranque ya se
+    // canjeó. La copia recargada sigue con el de la sesión que guardó la
+    // anterior, si es de esta misma sesión y de este mismo Mycelium.
+    token = await canalGuardado($, url, sesion);
   }
-  const token = await canjearToken($, url, arranque);
   if (!token) return;
 
   st.sesion = sesion;
@@ -910,6 +923,44 @@ async function arrancar($, e) {
   st.canal.arrancarOrdenes();
   void emitirComandos($, true);
   void emitirConsumo($, true);
+}
+
+/**
+ * Dónde queda el token de la sesión para una recarga del mod (`DEF-233`):
+ * `$.state`, que el motor guarda **en memoria, por sesión** y conserva al
+ * recargar el módulo (las variables del módulo empiezan de cero). No va al
+ * entorno (lo heredaría todo lo que Claude Code lance), ni a `$.store` (es un
+ * archivo en disco que comparten las sesiones).
+ */
+const CANAL_GUARDADO = { plugin: "mycelium-panel", key: "canal" };
+
+/** Guarda el canal de la sesión para una recarga. Si no se puede, no frena. */
+async function guardarCanal($, canal) {
+  try {
+    await $.state.set(CANAL_GUARDADO, canal);
+  } catch {
+    // Sin dónde guardarlo, una recarga deja la sesión sin canal (y el panel lo dice).
+  }
+}
+
+/** El token que guardó la copia anterior del mod, si es de esta sesión y de esta URL. */
+async function canalGuardado($, url, sesion) {
+  try {
+    const { value } = await $.state.get(CANAL_GUARDADO);
+    if (!value || value.url !== url || value.sesion !== sesion) return null;
+    return typeof value.token === "string" && /^[0-9a-f]{64}$/i.test(value.token) ? value.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Olvida el canal guardado: la sesión terminó. */
+async function olvidarCanal($) {
+  try {
+    await $.state.set(CANAL_GUARDADO, null);
+  } catch {
+    // Muere con el proceso.
+  }
 }
 
 /** Manda `modelo` si cambió (o siempre, con `forzar`). */

@@ -40,6 +40,12 @@
  * El adaptador lo canjea al arrancar, quita la variable del entorno de Claude
  * Code y usa el de la sesión en todo lo demás; las demás rutas no aceptan el de
  * arranque, y `/canje` no acepta el de la sesión.
+ *
+ * Si Claude Code recarga el mod en el mismo proceso (`DEF-233`), la copia nueva
+ * ya no tiene el de arranque: sigue con el de la sesión, que la anterior dejó en
+ * el `$.state` de la sesión (memoria del motor, no el entorno ni el disco). Si
+ * el mod se calla igual, Mycelium lo nota (sin pedidos abiertos por
+ * `SILENCIO_MAX` de `canal.rs`) y la pestaña recibe `local_canal`.
  */
 
 export const ENTORNO = {
