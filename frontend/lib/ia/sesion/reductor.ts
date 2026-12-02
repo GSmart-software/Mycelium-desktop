@@ -57,7 +57,18 @@ export type EventoLocal =
    * `enviar_ahora`, `comando`): un mensaje del sistema con el motivo. Si la orden
    * es la de un comando que ya se ve en la conversación, su error ya está ahí.
    */
-  | { tipo: "local_orden_fallida"; sesion: string; ts: number; orden: string; error?: string };
+  | { tipo: "local_orden_fallida"; sesion: string; ts: number; orden: string; error?: string }
+  /**
+   * Lo manda Mycelium (Rust), no el adaptador (`DEF-233`): el complemento de la
+   * sesión dejó de llamar al canal (`conectado: false`; Claude Code lo recargó y
+   * no pudo volver a conectarse, o se colgó) o volvió a hacerlo (`true`).
+   */
+  | { tipo: "local_canal"; sesion: string; ts: number; conectado: boolean };
+
+/** Lo que dice la conversación cuando el complemento se desconecta (`DEF-233`). */
+export const TEXTO_DESCONECTADA =
+  "El complemento se desconectó: el panel ya no recibe lo que pasa en la sesión ni le llegan tus mensajes. " +
+  "Termina la sesión y retómala para reconectarla; mientras tanto, sigue funcionando en «Ver la terminal cruda».";
 
 export type EventoReductor = EventoSesion | EventoLocal;
 
@@ -267,7 +278,7 @@ function pendientesPropios(b: Borrador, c: Ctx): IdPermiso[] {
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
-const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida", "tareas_fondo"]);
+const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida", "tareas_fondo", "local_canal"]);
 
 /** Los eventos que este reductor sabe aplicar; los demás (de un adaptador más nuevo) solo mueven `actualizada`. */
 const CONOCIDOS = new Set([
@@ -276,7 +287,7 @@ const CONOCIDOS = new Set([
   "pregunta", "pregunta_resuelta",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
   "aviso_visto", "chau", "comando_inicio", "comando_fin", "tareas_fondo", "agente_espera",
-  "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida",
+  "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida", "local_canal",
 ]);
 
 /** Aplica un evento a la vista. Es `reducirTodos` con un solo evento. */
@@ -353,6 +364,8 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       if (evento.titulo) b.titulo = evento.titulo;
       b.conectada = true;
       b.terminada = undefined;
+      // Un adaptador que saluda está conectado (el de una recarga, `DEF-233`).
+      b.desconectada = undefined;
       if (!b.ultimoAvance) b.ultimoAvance = evento.ts;
       break;
 
@@ -1004,8 +1017,35 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       b.paraEnviar = true;
       break;
 
+    case "local_canal":
+      if (!evento.conectado) {
+        // Una sola vez, y no si la sesión ya terminó.
+        if (b.desconectada !== undefined || b.terminada !== undefined) break;
+        b.desconectada = evento.ts;
+        agregarElemento(b, c, {
+          tipo: "sistema",
+          id: `canal:${evento.ts}:${b.elementos.length}`,
+          nivel: "error",
+          clase: "error",
+          texto: TEXTO_DESCONECTADA,
+          ts: evento.ts,
+        });
+      } else if (b.desconectada !== undefined) {
+        b.desconectada = undefined;
+        agregarElemento(b, c, {
+          tipo: "sistema",
+          id: `canal:${evento.ts}:${b.elementos.length}`,
+          nivel: "info",
+          clase: "info",
+          texto: "El complemento volvió a conectarse.",
+          ts: evento.ts,
+        });
+      }
+      break;
+
     case "local_relanzada":
       b.terminada = undefined;
+      b.desconectada = undefined;
       b.conectada = false;
       b.actividad = { verbo: "Conectando", desde: evento.ts, tono: "quieta", clase: "conectando" };
       break;
@@ -1363,6 +1403,16 @@ function recalcular(b: Borrador, c: Ctx) {
 
   if (b.terminada !== undefined) {
     fijar("terminada", { verbo: "Terminada", desde: b.terminada, tono: "quieta", clase: "terminada" });
+    return;
+  }
+  if (b.desconectada !== undefined) {
+    fijar("error", {
+      verbo: "El complemento se desconectó",
+      detalle: "Termina la sesión y retómala para reconectarla",
+      desde: b.desconectada,
+      tono: "error",
+      clase: "error",
+    });
     return;
   }
   if (!b.conectada) {

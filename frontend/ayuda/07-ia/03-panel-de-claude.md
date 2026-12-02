@@ -2,7 +2,7 @@
 titulo: Panel de Claude
 tema: IA
 solo: desktop
-sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa, adjuntar, adjuntos, pegar imagen, captura de pantalla, ctrl+v]
+sinonimos: [claude, claude code, por decidir, decisiones pendientes, preguntas de claude, conversación, chat, sesiones, subagentes, agentes, permisos, permitir, negar, cola, tareas, plan, tablero, consumo, contexto, límite, tokens, desprender, ventana propia, terminal cruda, retomar, complemento desconectado, se desconectó, asistente, mods, plugins, franja, paneles de mods, ensanchar, ancho del panel, reinicio, cuánto falta, borrar sesión, privacidad, datos, imagen externa, adjuntar, adjuntos, pegar imagen, captura de pantalla, ctrl+v]
 ---
 
 El **panel de Claude** es una pestaña de Mycelium para conversar con Claude Code sobre tu
@@ -305,6 +305,13 @@ detrás de la pestaña. Es la salida de emergencia: si Claude espera algo que la
 mostrar (aceptar la carpeta, por ejemplo), lo respondes ahí. Las preguntas con opciones y los
 planes se responden en la conversación, pero también puedes contestarlos aquí. Lo que escribas
 llega a la sesión. Si la sesión no arranca («El complemento no respondió»), también se ofrece.
+
+> [!warning] «El complemento se desconectó»
+> Si el complemento que conecta la sesión con el panel deja de responder, la pestaña lo dice
+> en la conversación y en su línea de estado: desde ahí el panel ya no recibe lo que pasa ni le
+> llegan tus mensajes. La sesión sigue viva en la terminal cruda. Para reconectarla, **termina
+> la sesión y retómala** (**Retomar**): continúa la misma conversación. Si el complemento
+> vuelve solo, la pestaña avisa «El complemento volvió a conectarse» y sigue como siempre.
 
 ## Atajos
 

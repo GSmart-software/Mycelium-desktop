@@ -536,6 +536,17 @@ impl Emisor for EmisorTauri {
         };
         crate::tablero_claude::contexto_en(&dir, &vault, sesion)
     }
+
+    /// El mod se calló o volvió (`DEF-233`, ver `canal.rs`): un `local_canal`
+    /// para la pestaña, por el mismo camino que los eventos del mod (va al
+    /// registro, así se ve también al reabrirla).
+    fn conexion(&self, sesion: &str, conectado: bool) {
+        // Solo las sesiones vivas: una que terminó ya dijo `chau`.
+        if self.receptor(sesion).is_none() {
+            return;
+        }
+        self.eventos(sesion, vec![json!({ "tipo": "local_canal", "conectado": conectado, "ts": ahora_ms() })]);
+    }
 }
 
 // ── Pulsar los botones de otros mods (ver `pulsar.rs`) ─────────────────────
