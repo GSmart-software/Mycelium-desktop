@@ -39,7 +39,7 @@
 import type { ClasePaso, DecisionPlan, EventoSesion, IdAgente, IdPaso, IdPermiso, IdPregunta, IdTurno, ItemPlan } from "./protocolo";
 import type { Actividad, Elemento, FilaMod, MapaPasos, Paso, PanelMod, VistaAgente, VistaMods, VistaSesion } from "./modelo";
 import { cubetaDe, cubetaNueva, modsVacios, pasoDe, todosLosPasos, vistaVacia } from "./modelo";
-import { duracion, fechaLocal, gerundio, nombreVentana } from "./formato";
+import { duracion, fechaLocal, gerundio, minutoArriba, nombreVentana, textoTareasFondo } from "./formato";
 
 /** Eventos que no vienen del adaptador sino de la propia pestaña. */
 export type EventoLocal =
@@ -267,7 +267,7 @@ function pendientesPropios(b: Borrador, c: Ctx): IdPermiso[] {
 }
 
 /** Los eventos que solo informan y no son «algo que pasó en el turno». */
-const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida"]);
+const INFORMATIVOS = new Set(["consumo", "comandos", "modelo", "titulo", "hola", "aviso_visto", "ui_mod", "local_orden_fallida", "tareas_fondo"]);
 
 /** Los eventos que este reductor sabe aplicar; los demás (de un adaptador más nuevo) solo mueven `actualizada`. */
 const CONOCIDOS = new Set([
@@ -275,7 +275,7 @@ const CONOCIDOS = new Set([
   "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
   "pregunta", "pregunta_resuelta",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
-  "aviso_visto", "chau", "comando_inicio", "comando_fin",
+  "aviso_visto", "chau", "comando_inicio", "comando_fin", "tareas_fondo", "agente_espera",
   "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida",
 ]);
 
@@ -335,6 +335,8 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
   // Un evento que esta pestaña no conoce (un adaptador más nuevo): se ignora.
   if (!CONOCIDOS.has(evento.tipo)) return;
   const agente = "agente" in evento ? (evento.agente ?? undefined) : undefined;
+  // Algo pasó (`FUN-M-64`): no lo que solo informa ni lo que hizo la propia pestaña.
+  if (!INFORMATIVOS.has(evento.tipo) && !evento.tipo.startsWith("local_")) b.ultimaNovedad = evento.ts;
 
   // La espera en la terminal termina en cuanto la sesión hace otra cosa.
   if (b.esperaTerminal && !INFORMATIVOS.has(evento.tipo) && evento.tipo !== "espera_terminal" && !agente) {
@@ -901,6 +903,37 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
     }
 
+    case "tareas_fondo": {
+      const antes = b.tareasFondo ?? [];
+      const nuevas = evento.tareas ?? [];
+      const iguales =
+        antes.length === nuevas.length &&
+        antes.every((t, i) => t.id === nuevas[i].id && t.desde === nuevas[i].desde && t.comando === nuevas[i].comando && t.descripcion === nuevas[i].descripcion);
+      if (!iguales) {
+        b.tareasFondo = nuevas.length ? nuevas : undefined;
+        // Lo que espera un subagente (`DEF-231`) dice la tarea que queda.
+        for (const id of b.ordenAgentes) {
+          const a = b.agentes[id];
+          if (a.actividad?.clase === "fondo") {
+            const act = actividadDeEspera(b, id, a.actividad.desde, a.pasos);
+            if (act.objeto !== a.actividad.objeto || act.verbo !== a.actividad.verbo) tocarAgente(b, c, id, evento.ts).actividad = act;
+          }
+        }
+      }
+      break;
+    }
+
+    case "agente_espera": {
+      // Su turno terminó, pero el agente sigue: espera algo suyo en segundo
+      // plano (`DEF-231`). No sale del bloque «Subagentes»: dice qué espera.
+      const a = tocarAgente(b, c, evento.agente, evento.ts);
+      if (!trabaja(a)) retomar(b, a, evento.ts);
+      const tareas = (b.tareasFondo ?? []).filter((t) => t.agente === evento.agente);
+      const desde = tareas.length ? Math.min(...tareas.map((t) => t.desde)) : evento.ts;
+      a.actividad = actividadDeEspera(b, evento.agente, desde, a.pasos);
+      break;
+    }
+
     case "aviso_visto": {
       const id = c.idx.avisos.get(evento.aviso);
       const p = id === undefined ? undefined : pasoDe(b.pasos, id);
@@ -937,6 +970,8 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       b.turnoActual = undefined;
       b.esperaTerminal = undefined;
       b.reintento = undefined;
+      // Sin proceso no queda nada en segundo plano.
+      b.tareasFondo = undefined;
       agregarElemento(b, c, {
         tipo: "sistema",
         id: `chau:${evento.ts}`,
@@ -976,7 +1011,47 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       break;
   }
 
+  // La novedad de un subagente que trabaja (`FUN-M-64`): casi todos sus eventos
+  // le dan una actividad nueva (con `desde` ahora); el texto que llega no.
+  if (agente && !INFORMATIVOS.has(evento.tipo)) {
+    const a = b.agentes[agente];
+    if (a && trabaja(a) && a.actividad) {
+      const act = conNovedad(a.actividad, evento.ts);
+      if (act !== a.actividad) tocarAgente(b, c, agente, evento.ts).actividad = act;
+    }
+  }
+
   recalcular(b, c);
+}
+
+/**
+ * La actividad de un subagente que espera algo suyo en segundo plano
+ * (`DEF-231`): «Esperando: npm test», o cuántas son, o sin saber cuál.
+ */
+function actividadDeEspera(b: Borrador, agente: IdAgente, desde: number, pasos: number): Actividad {
+  const tareas = (b.tareasFondo ?? []).filter((t) => t.agente === agente);
+  const una = tareas.length === 1 ? (tareas[0].comando ?? tareas[0].descripcion) : undefined;
+  return {
+    verbo: tareas.length ? "Esperando" : "Esperando sus tareas en segundo plano",
+    objeto: una ?? (tareas.length > 1 ? textoTareasFondo(tareas) : undefined),
+    clasePaso: una && tareas[0].comando ? "ejecutar" : undefined,
+    desde,
+    tono: "normal",
+    clase: "fondo",
+    pasos,
+  };
+}
+
+/** Las actividades de alguien que trabaja: llevan `novedad` (`FUN-M-64`). */
+const CLASES_TRABAJA = new Set(["pensando", "escribiendo", "paso", "agentes"]);
+
+/**
+ * La actividad con su `novedad` al día: el minuto (hacia arriba) del último
+ * evento, si llegó después de que empezó. La misma actividad si no cambia.
+ */
+function conNovedad(a: Actividad, ultima: number | undefined): Actividad {
+  const novedad = a.clase && CLASES_TRABAJA.has(a.clase) && ultima !== undefined && ultima > a.desde ? minutoArriba(ultima) : undefined;
+  return novedad === a.novedad ? a : { ...a, novedad };
 }
 
 /**
@@ -1264,8 +1339,9 @@ const msDe = (iso: string | undefined): number | undefined => {
  * pasando, y al final la quietud.
  */
 function recalcular(b: Borrador, c: Ctx) {
-  const fijar = (estado: VistaSesion["estado"], a: Actividad) => {
+  const fijar = (estado: VistaSesion["estado"], nueva: Actividad) => {
     b.estado = estado;
+    const a = conNovedad(nueva, b.ultimaNovedad);
     // La misma actividad conserva su identidad (no hace falta redibujar la línea).
     const v = b.actividad;
     const igual =
@@ -1276,6 +1352,7 @@ function recalcular(b: Borrador, c: Ctx) {
       v.tono === a.tono &&
       v.clase === a.clase &&
       v.hora === a.hora &&
+      v.novedad === a.novedad &&
       v.agente?.tipo === a.agente?.tipo &&
       v.agente?.verbo === a.agente?.verbo &&
       v.agente?.objeto === a.agente?.objeto &&
@@ -1380,7 +1457,7 @@ function recalcular(b: Borrador, c: Ctx) {
       tono: "normal",
       clase: "agentes",
       destino: { tipo: "agentes" },
-      agente: act && act.clase === "paso" ? { tipo: ultimo.tipoAgente, verbo: act.verbo, objeto: act.objeto, clasePaso: act.clasePaso } : act ? { tipo: ultimo.tipoAgente, verbo: act.verbo === "Escribiendo la respuesta" ? "escribiendo" : act.verbo } : undefined,
+      agente: act && (act.clase === "paso" || act.clase === "fondo") ? { tipo: ultimo.tipoAgente, verbo: act.verbo, objeto: act.objeto, clasePaso: act.clasePaso } : act ? { tipo: ultimo.tipoAgente, verbo: act.verbo === "Escribiendo la respuesta" ? "escribiendo" : act.verbo } : undefined,
     });
     return;
   }
@@ -1416,9 +1493,12 @@ function recalcular(b: Borrador, c: Ctx) {
     fijar("quieta", { verbo: "Interrumpido por ti", desde: b.interrumpido, tono: "quieta", clase: "interrumpido" });
     return;
   }
+  // Quieta, pero con algo en segundo plano (`FUN-M-64`): es lo que espera.
+  const fondo = textoTareasFondo(b.tareasFondo);
+  const tardo = b.ultimoTurnoMs !== undefined ? `el último turno tardó ${duracion(b.ultimoTurnoMs)}` : undefined;
   fijar("quieta", {
     verbo: "Lista",
-    detalle: b.ultimoTurnoMs !== undefined ? `el último turno tardó ${duracion(b.ultimoTurnoMs)}` : undefined,
+    detalle: fondo && tardo ? `${fondo} · ${tardo}` : (fondo ?? tardo),
     desde: b.ultimoTurnoFin ?? b.ultimoAvance ?? b.creada,
     tono: "quieta",
     clase: "quieta",

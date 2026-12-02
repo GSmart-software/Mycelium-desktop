@@ -743,7 +743,9 @@ test("las acciones del hilo conservan su identidad entre dos lotes aunque llegue
 });
 
 test("las filas de las sesiones conservan su identidad mientras no cambie lo que dicen (DEF-221)", () => {
-  const v = aplicar(sesionLarga());
+  // El primer delta después del que abrió el globo es la primera novedad de
+  // esa actividad (`FUN-M-64`): la fila cambia esa vez; después, solo al minuto.
+  const v = aplicar([...sesionLarga(), { tipo: "texto", sesion: "s1", ts: T0 + 18, turno: "t2", bloque: "b2", delta: "" }]);
   const f1 = E.filasDe({}, { s1: v });
   assert.equal(f1.s1.estado, "escribiendo");
   assert.equal(f1.s1.titulo, "Prueba");
@@ -1326,4 +1328,157 @@ test("un plan para aprobar: espera tu respuesta; aprobado o «seguir planificand
   assert.equal(hecho.decision, "seguir");
   assert.equal(hecho.motivo, "Falta probar");
   assert.deepEqual(v.preguntasPendientes, []);
+});
+
+// ── Qué espera la IA, y desde cuándo (FUN-M-64) ─────────────────────────────
+
+const MIN = 60_000;
+
+test("lo que lleva una actividad: en minutos enteros, y nada el primer minuto", () => {
+  assert.equal(F.cuantoLleva(T0, T0 + 59_000), undefined);
+  assert.equal(F.cuantoLleva(T0, T0 + 4 * MIN + 30_000), "4 min");
+  assert.equal(F.cuantoLleva(T0, T0 + 65 * MIN), "1 h 5 min");
+  assert.equal(F.cuantoLleva(T0, T0 + 120 * MIN), "2 h");
+  const paso = { verbo: "Ejecutando", objeto: "npm test", clase: "paso", clasePaso: "ejecutar", desde: T0 };
+  assert.equal(F.fraseConTiempo(paso, T0 + 30_000), "Ejecutando npm test");
+  assert.equal(F.fraseConTiempo(paso, T0 + 4 * MIN), "Ejecutando npm test · 4 min");
+  // Lo que espera a la persona dice desde cuándo, nunca «sin novedades».
+  const permiso = { verbo: "Esperando tu permiso", objeto: "git commit", clase: "permiso", desde: T0 };
+  assert.equal(F.fraseConTiempo(permiso, T0 + 10 * MIN), "Esperando tu permiso para git commit · 10 min");
+  // La quietud, un reintento o un límite no: ya dicen su hora.
+  assert.deepEqual(F.tiempoDeActividad({ clase: "quieta", desde: T0 }, T0 + 10 * MIN), {});
+  assert.deepEqual(F.tiempoDeActividad({ clase: "reintento", desde: T0 }, T0 + 10 * MIN), {});
+});
+
+test("sin novedades: desde el umbral, sin repetir lo que lleva, y nunca de un comando que corre", () => {
+  assert.equal(F.SIN_NOVEDADES_MS, 3 * MIN);
+  // Pensando sin nada desde que empezó: el silencio es lo que lleva.
+  const pensando = { clase: "pensando", desde: T0 };
+  assert.deepEqual(F.tiempoDeActividad(pensando, T0 + 2 * MIN + 59_000), { lleva: "2 min" });
+  assert.deepEqual(F.tiempoDeActividad(pensando, T0 + 6 * MIN), { sinNovedades: "sin novedades hace 6 min" });
+  // Un comando que corre no manda nada hasta terminar.
+  assert.deepEqual(F.tiempoDeActividad({ clase: "paso", clasePaso: "ejecutar", desde: T0 }, T0 + 9 * MIN), { lleva: "9 min" });
+  // Esperando agentes: lo que lleva desde el primero, y el silencio desde la última novedad.
+  const agentes = { verbo: "Esperando a 2 agentes", clase: "agentes", desde: T0, novedad: T0 + 8 * MIN };
+  assert.equal(F.fraseConTiempo(agentes, T0 + 10 * MIN), "Esperando a 2 agentes · 10 min");
+  assert.equal(F.fraseConTiempo(agentes, T0 + 12 * MIN), "Esperando a 2 agentes · 12 min · sin novedades hace 4 min");
+});
+
+test("la novedad va al minuto hacia arriba y solo en lo que trabaja: la actividad no cambia con cada evento", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 1, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 2, turno: "t1", paso: "p1", herramienta: "Task", clase: "agente" },
+    { tipo: "agente_inicio", sesion: "s1", ts: T0 + 3, agente: "a1", tipo_agente: "Explore", tarea: "buscar", padre_paso: "p1" },
+  ]);
+  assert.equal(v.actividad.clase, "agentes");
+  assert.equal(v.actividad.novedad, undefined, "nada después de que empezó");
+  const desde = v.actividad.desde;
+  v = R.reducir(v, { tipo: "paso_inicio", sesion: "s1", ts: T0 + 70_000, turno: "t1", paso: "ap1", herramienta: "Read", clase: "leer", objeto: "a.md", agente: "a1" });
+  assert.equal(v.actividad.desde, desde);
+  assert.equal(v.actividad.novedad, T0 + 2 * MIN, "el minuto, hacia arriba");
+  const act = v.actividad;
+  v = R.reducir(v, { tipo: "paso_fin", sesion: "s1", ts: T0 + 80_000, turno: "t1", paso: "ap1", ok: true, agente: "a1" });
+  v = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 90_000, turno: "t1", bloque: "x", delta: "a", agente: "a1" });
+  v = R.reducir(v, { tipo: "texto", sesion: "s1", ts: T0 + 100_000, turno: "t1", bloque: "x", delta: "b", agente: "a1" });
+  assert.equal(v.actividad.verbo, act.verbo);
+  assert.equal(v.actividad.novedad, act.novedad, "otro evento del mismo minuto no la mueve");
+  // El subagente lleva la suya: su texto siguió llegando después de que empezó a escribir.
+  assert.equal(v.agentes.a1.actividad.clase, "escribiendo");
+  assert.equal(v.agentes.a1.actividad.desde, T0 + 90_000);
+  assert.equal(v.agentes.a1.actividad.novedad, T0 + 2 * MIN);
+  // El consumo no es una novedad.
+  v = R.reducir(v, { tipo: "consumo", sesion: "s1", ts: T0 + 5 * MIN, consumo: { limites: [] } });
+  assert.equal(v.ultimaNovedad, T0 + 100_000);
+  // La línea de estado de la sesión al minuto 6: lo que lleva y el silencio.
+  const f = E.filasDe({}, { s1: v }).s1;
+  assert.equal(E.filaConReloj(f), true);
+  assert.equal(E.lineaDeFila(f, T0 + 6 * MIN), "Esperando a 1 agente · 5 min · sin novedades hace 4 min");
+  // La fila del subagente: lo que hace, lo que lleva y su silencio.
+  assert.equal(F.fraseConTiempo(v.agentes.a1.actividad, T0 + 6 * MIN), "Escribiendo la respuesta · 4 min · sin novedades hace 4 min");
+});
+
+test("la línea de estado dice qué espera y desde cuándo, también cuando espera a la persona o reintenta", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 1, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 2, turno: "t1", paso: "p1", herramienta: "Bash", clase: "ejecutar", objeto: "npm test" },
+  ]);
+  let f = E.filasDe({}, { s1: v }).s1;
+  assert.equal(E.lineaDeFila(f, T0 + 4 * MIN + 2), "Ejecutando npm test · 4 min");
+  assert.equal(E.lineaDeFila(f, T0 + 9 * MIN), "Ejecutando npm test · 8 min", "un comando que corre no está «sin novedades»");
+  v = R.reducir(v, { tipo: "permiso_pedido", sesion: "s1", ts: T0 + 5 * MIN, turno: "t1", permiso: "k", pedido: { herramienta: "Bash", clase: "ejecutar", resumen: "git commit" } });
+  f = E.filasDe({}, { s1: v }).s1;
+  assert.equal(E.lineaDeFila(f, T0 + 7 * MIN), "Esperando tu permiso para git commit · 2 min");
+  assert.equal(E.resumenDeSesiones([f]).texto, "Claude · Esperando tu permiso para git commit");
+  v = R.reducir(v, { tipo: "permiso_resuelto", sesion: "s1", permiso: "k", ts: T0 + 8 * MIN, decision: "permitir", por: "usuario" });
+  v = R.reducir(v, { tipo: "reintento", sesion: "s1", ts: T0 + 9 * MIN, intento: 2, maximo: 10, a_las: T0 + 9 * MIN + 30_000, motivo: "sobrecargada" });
+  f = E.filasDe({}, { s1: v }).s1;
+  assert.match(E.lineaDeFila(f, T0 + 9 * MIN), /^Reintento 2 de 10 a las \d\d:\d\d:\d\d$/);
+});
+
+test("las tareas en segundo plano: la lista llega entera, la sesión quieta las dice y al terminar se van", () => {
+  const tarea = { id: "b1", clase: "comando", comando: "npm run dev", descripcion: "Levantar el servidor", desde: T0 + 2 };
+  const v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 1, turno: "t1" },
+    { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 3, tareas: [tarea] },
+    { tipo: "turno_fin", sesion: "s1", ts: T0 + 4, turno: "t1", motivo: "terminado" },
+  ]);
+  assert.deepEqual(v.tareasFondo, [tarea]);
+  assert.equal(v.estado, "quieta");
+  assert.match(v.actividad.detalle, /^1 comando en segundo plano · el último turno tardó/);
+  const f = E.filasDe({}, { s1: v }).s1;
+  assert.equal(f.fondo, "1 comando en segundo plano");
+  assert.equal(E.lineaDeFila(f, T0 + 4 + 5 * MIN), "Lista · 1 comando en segundo plano · hace 5 min");
+  assert.equal(E.resumenDeSesiones([f]).texto, "Claude · Lista · 1 comando en segundo plano");
+  // La misma lista otra vez no cambia nada (ni es una novedad); una vacía la quita.
+  const w = R.reducir(v, { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 6, tareas: [{ ...tarea }] });
+  assert.equal(w.tareasFondo, v.tareasFondo);
+  assert.equal(w.ultimaNovedad, v.ultimaNovedad, "la lista solo informa");
+  const x = R.reducir(w, { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 7, tareas: [] });
+  assert.equal(x.tareasFondo, undefined);
+  assert.equal(E.lineaDeFila(E.filasDe({}, { s1: x }).s1, T0 + 7 + 5 * MIN), "Lista · hace 5 min");
+  // Una espera en la terminal sigue aunque llegue la lista; al terminar la sesión no queda ninguna.
+  let t = R.reducir(v, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 8 });
+  t = R.reducir(t, { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 9, tareas: [tarea, { id: "m1", clase: "monitor", desde: T0 + 9 }] });
+  assert.equal(t.estado, "esperando_terminal");
+  assert.equal(F.textoTareasFondo(t.tareasFondo), "2 tareas en segundo plano");
+  assert.equal(F.textoTareasFondo([{ clase: "monitor" }, { clase: "monitor" }]), "2 monitores en segundo plano");
+  assert.equal(R.reducir(t, { tipo: "chau", sesion: "s1", ts: T0 + 10 }).tareasFondo, undefined);
+});
+
+// ── Un subagente que espera algo suyo en segundo plano (DEF-231) ────────────
+
+test("un subagente que espera una tarea en segundo plano sigue en «Subagentes» y dice qué espera (DEF-231)", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 1, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 2, turno: "t1", paso: "p1", herramienta: "Task", clase: "agente" },
+    { tipo: "agente_inicio", sesion: "s1", ts: T0 + 3, agente: "a1", tipo_agente: "general-purpose", tarea: "Correr los tests", padre_paso: "p1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 4, turno: "t1", paso: "ap1", herramienta: "Bash", clase: "ejecutar", objeto: "npm test", agente: "a1" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "ap1", ok: true, resumen: "en segundo plano", agente: "a1" },
+    { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 6, tareas: [{ id: "b1", clase: "comando", comando: "npm test", desde: T0 + 4, agente: "a1" }] },
+    { tipo: "agente_espera", sesion: "s1", ts: T0 + 7, agente: "a1" },
+  ]);
+  const a = v.agentes.a1;
+  assert.equal(a.estado, "trabajando", "no terminó: espera");
+  assert.equal(a.fin, undefined);
+  assert.equal(a.actividad.clase, "fondo");
+  assert.equal(F.fraseConTiempo(a.actividad, T0 + 4 + 6 * MIN), "Esperando: npm test · 6 min");
+  assert.equal(F.tiempoDeActividad(a.actividad, T0 + 30 * MIN).sinNovedades, undefined, "esperar un comando no es estar sin novedades");
+  assert.ok(!todosLosPasos(v.pasos).some((p) => p.especial === "agente_fin"), "no hay «Terminó …»");
+  assert.equal(v.actividad.clase, "agentes");
+  assert.equal(F.textoActividad(v.actividad), "Esperando a 1 agente · general-purpose está esperando npm test");
+  // La tarea termina: el agente sigue esperando (ya sin saber cuál) hasta que retoma o termina.
+  v = R.reducir(v, { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 8 * MIN, tareas: [] });
+  assert.equal(v.agentes.a1.actividad.verbo, "Esperando sus tareas en segundo plano");
+  // Retoma: vuelve a pensar, con el mismo tramo.
+  v = R.reducir(v, { tipo: "pensando", sesion: "s1", ts: T0 + 8 * MIN + 1, turno: "t1", agente: "a1" });
+  assert.equal(v.agentes.a1.actividad.clase, "pensando");
+  assert.equal(v.agentes.a1.tramo, undefined, "no es un tramo nuevo: nunca terminó");
+  // Y termina de verdad: recién ahí, «Terminó …».
+  v = R.reducir(v, { tipo: "agente_fin", sesion: "s1", ts: T0 + 9 * MIN, agente: "a1", ok: true, pasos: 1 });
+  assert.equal(v.agentes.a1.estado, "terminado");
+  assert.equal(todosLosPasos(v.pasos).filter((p) => p.especial === "agente_fin").length, 1);
 });

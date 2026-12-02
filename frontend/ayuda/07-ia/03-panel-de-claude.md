@@ -36,7 +36,10 @@ estado de abajo resume todas: «Claude · 2 trabajan · Spec del calendario espe
 ## Sesiones
 
 El panel de la izquierda muestra las **sesiones** del vault, como nodos de una red que nace de
-él, con una línea que dice qué hace cada una («Esperando a 2 agentes»). Un número cuenta sus permisos pendientes. Debajo, **Anteriores**,
+él, con una línea que dice qué hace o qué espera cada una, y desde cuándo: «Ejecutando `npm test` ·
+4 min», «Esperando tu permiso para `git commit` · 2 min», «Esperando a 2 agentes · 12 min»,
+«Lista · 1 comando en segundo plano · hace 5 min». Es el mismo texto de su línea de actividad. Un
+número cuenta sus permisos pendientes. Debajo, **Anteriores**,
 con **Retomar**: también las que empezaste en la terminal de Claude Code. Al abrir una ves su
 conversación (de una muy larga, los últimos 60 mensajes tuyos), y al retomarla sigue la misma
 sesión, con lo anterior a la vista.
@@ -61,6 +64,14 @@ En el centro, tus mensajes y los de Claude van en globos; lo que Claude **hace**
 editar, ejecutar— va como pasos sobre una línea, entre los globos. Una edición se despliega para
 ver la diferencia. Encima del campo de escribir, la **línea de actividad** dice qué está haciendo
 ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
+
+- **Cuánto lleva y qué espera**: un paso en curso dice cuánto lleva, en minutos («Ejecutando
+  `npm test` · 4 min · desde 14:22»), en la conversación, en la línea de actividad y en la fila de
+  cada subagente. La línea de actividad dice en palabras lo que la sesión espera: tu permiso, tu
+  respuesta, a sus subagentes, un comando que sigue corriendo, un reintento de la API o el límite
+  de uso. Si algo trabaja y no llega ninguna novedad en 3 minutos, lo dice sin alarma: «sin
+  novedades hace 6 min». Un comando que corre no cuenta: no avisa nada hasta terminar. Los
+  tiempos cambian una vez por minuto, no cuentan segundos.
 
 - **Permisos**: cuando Claude pide permiso, aparece una compuerta ámbar con **Permitir** y
   **Negar**. Nada se aprueba solo. La compuerta muestra entero lo que apruebas: la **ruta** del
@@ -101,7 +112,13 @@ ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
   pide que siga con algo más, el agente vuelve al bloque mientras trabaja y, al terminar otra vez,
   deja un segundo «Terminó …» con los pasos y el tiempo de ese tramo; el primero no cambia. Un clic (en la
   fila o en esa línea) abre su conversación, en solo lectura; **Esc** vuelve a la sesión. El
-  resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo.
+  resultado que el agente le devuelve a Claude no se muestra como un mensaje tuyo. Un agente que
+  lanzó algo en segundo plano y lo espera **sigue en el bloque**, con «Espera en segundo plano» y
+  «Esperando: `npm test` · 6 min»: no terminó, y vuelve a trabajar cuando eso termina.
+- **En segundo plano**: los comandos que Claude (o un subagente) dejó corriendo en segundo plano y
+  los monitores aparecen al final de la conversación, en el bloque **En segundo plano**, con su
+  comando y desde cuándo corren. Salen de ahí cuando terminan. Con la sesión quieta, su línea dice
+  «Lista · 1 comando en segundo plano».
 - **Una conversación larga** muestra sus últimos 20 turnos; lo anterior se carga al subir: al
   acercarte al principio, con **Cargar lo anterior**, con **↑** desde lo primero que se ve o con
   **Inicio** (que carga todo). Ir a un paso desde la línea de actividad, o a un mensaje desde

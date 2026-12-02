@@ -472,3 +472,8 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .cargarAnteriores .ico { width: 12px; height: 12px; }
 .cargarAnteriores:hover, .cargarAnteriores:focus-visible { color: var(--mic-text-primary); border-color: var(--mic-accent); }
 .compuerta .pqPlan { max-height: 22em; overflow: auto; margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: var(--mic-bg-canvas); border: 1px solid var(--mic-border); font-size: 13px; }
+
+/* Las tareas en segundo plano (FUN-M-64): filas como las de los subagentes, que no abren nada; el nodo es un cuadrado, el de un comando. */
+.subagentes .fondo { cursor: default; }
+.fondo .subagenteNodo { border-radius: 2px; }
+.fondo .subagenteAhora code { font-size: 11px; }

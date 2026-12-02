@@ -28,6 +28,7 @@ import type {
   DecisionPlan,
   PreguntaClaude,
   RespuestasPregunta,
+  TareaFondo,
 } from "./protocolo";
 
 /** Estado de la sesión, dicho con palabras en la interfaz (spec § 7). */
@@ -212,6 +213,14 @@ export type Actividad = {
   agente?: { tipo: string; verbo: string; objeto?: string; clasePaso?: ClasePaso };
   /** En la vista de un subagente: cuántos pasos lleva. */
   pasos?: number;
+  /**
+   * Mientras trabaja: el minuto (redondeado hacia arriba) del último evento que
+   * llegó **después** de que empezó esta actividad (`FUN-M-64`). Sin ella, no
+   * llegó nada desde `desde`. Es para «sin novedades hace 6 min»
+   * (`tiempoDeActividad`): al minuto, para que la actividad no cambie con cada
+   * evento (`DEF-221`), y hacia arriba, para no decir «sin novedades» antes de tiempo.
+   */
+  novedad?: number;
 };
 
 export type ClaseActividad =
@@ -229,7 +238,8 @@ export type ClaseActividad =
   | "error"
   | "limite"
   | "terminada"
-  | "terminado"; // un subagente que ya devolvió su resultado
+  | "terminado" // un subagente que ya devolvió su resultado
+  | "fondo"; // un subagente que espera algo suyo en segundo plano (`DEF-231`)
 
 export type VistaAgente = {
   id: IdAgente;
@@ -301,6 +311,14 @@ export type VistaSesion = {
   ultimoTurnoFin?: number;
   /** Última vez que algo avanzó dentro del turno: el «desde» de «Pensando». */
   ultimoAvance?: number;
+  /**
+   * La hora del último evento que dice que algo pasó (no los informativos:
+   * consumo, comandos, modelo…), de la sesión o de un subagente (`FUN-M-64`).
+   * De ahí sale `Actividad.novedad`.
+   */
+  ultimaNovedad?: number;
+  /** Las tareas en segundo plano que siguen corriendo (`FUN-M-64`), por orden de inicio. */
+  tareasFondo?: TareaFondo[];
   /** La fecha local (`AAAA-MM-DD`) de la última marca de día. */
   ultimoDia?: string;
   /** El turno terminó interrumpido (hasta el próximo mensaje). */

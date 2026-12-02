@@ -29,7 +29,7 @@ import {
   type Navegar,
   type Origen,
 } from "@/lib/claude/acciones";
-import { alMinuto, estaViva, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
+import { alMinuto, estaViva, filaConReloj, lineaDeFila, type FilaSesion, type Tono } from "@/lib/claude/estado";
 import { haceCuanto } from "@/lib/ia/sesion/formato";
 import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
@@ -68,12 +68,12 @@ type Fila = {
   permisos: number;
   viva: boolean;
   dondeMas: "" | "pestana" | "ventana";
-  /** La línea dice «hace X»: se renueva con el reloj (`useMinuto`). */
+  /** La línea cambia con la hora («hace X», lo que lleva, «sin novedades»): se renueva con el reloj (`useMinuto`). */
   relativa?: boolean;
 };
 
 function filaDeVista(v: FilaSesion, ahora: number): Omit<Fila, "dondeMas" | "viva"> {
-  return { id: v.id, titulo: v.titulo, linea: lineaDeFila(v, ahora), tono: v.tono, permisos: v.permisos, relativa: v.conHace };
+  return { id: v.id, titulo: v.titulo, linea: lineaDeFila(v, ahora), tono: v.tono, permisos: v.permisos, relativa: filaConReloj(v) };
 }
 
 export function PanelSesiones({
@@ -115,7 +115,8 @@ export function PanelSesiones({
     setRecargando(true);
     void refrescarSesiones().finally(() => setRecargando(false));
   };
-  // El reloj de «hace X» corre solo con las líneas a la vista (no plegado a la tira).
+  // El reloj de «hace X» y de lo que lleva cada sesión (`FUN-M-64`) corre solo
+  // con las líneas a la vista (no plegado a la tira): uno para todas las filas.
   const ahora = useMinuto(hayRelativas && !tira);
 
   // ── Las sesiones ──
@@ -152,7 +153,7 @@ export function PanelSesiones({
     // `origen` y las pestañas cambian el «en otra pestaña»; `ahora`, el «hace X».
   }, [resumenes, vistas, lanzadas, demos, desprendidas, sesion, origen, root, ahora]);
 
-  // ¿Hay algún «hace X» en lo que se muestra? (Las anteriores se muestran hasta 20.)
+  // ¿Hay algo que cambie con la hora en lo que se muestra? (Las anteriores se muestran hasta 20.)
   const relativas = vivas.some((f) => f.relativa) || anteriores.slice(0, 20).some((f) => f.relativa);
   if (relativas !== hayRelativas) setHayRelativas(relativas);
 

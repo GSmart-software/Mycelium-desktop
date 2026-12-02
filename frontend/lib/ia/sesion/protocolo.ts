@@ -165,6 +165,24 @@ export type DecisionPlan = "aprobar" | "seguir";
 /** Lo que manda la pestaña al responder una tarjeta: las respuestas de las preguntas, o la decisión del plan. */
 export type RespuestaATarjeta = { respuestas: RespuestasPregunta } | { plan: DecisionPlan; motivo?: string };
 
+/**
+ * Una tarea en segundo plano (`FUN-M-64`): un comando lanzado con
+ * `run_in_background` (o pasado al fondo con Ctrl+B), un monitor u otra que el
+ * motor informe. Los subagentes en segundo plano no: van como agentes.
+ */
+export type TareaFondo = {
+  id: string;
+  clase: "comando" | "monitor" | "otra";
+  /** El comando (o la dirección que vigila un monitor), recortado. */
+  comando?: string;
+  /** Lo que dijo Claude que hace («Levantar el servidor»). */
+  descripcion?: string;
+  /** Desde cuándo corre (ms): el inicio de su paso, o cuando se vio por primera vez. */
+  desde: number;
+  /** El subagente que la lanzó. */
+  agente?: IdAgente;
+};
+
 // ── Adaptador → Mycelium ─────────────────────────────────────────────────────
 
 type Base = { sesion: IdSesion; ts: number };
@@ -310,11 +328,22 @@ export type EventoSesion =
       /** La transcripción del subagente, como la informa el motor al terminar (`agent-*.jsonl`). */
       transcripcion?: string;
     })
+  /**
+   * El turno del subagente terminó, pero el agente no: espera algo suyo en
+   * segundo plano (un comando con `run_in_background`, `DEF-231`). Sigue
+   * trabajando; su `agente_fin` llega cuando de verdad termina.
+   */
+  | (Base & { tipo: "agente_espera"; agente: IdAgente })
   | (Base & { tipo: "reintento"; intento: number; maximo?: number; a_las?: number; motivo?: string })
   | (Base & { tipo: "error"; mensaje: string; codigo?: string })
   | (Base & { tipo: "limite_alcanzado"; ventana: string; vuelve?: string })
   | (Base & { tipo: "consumo"; consumo: Consumo })
   | (Base & { tipo: "turno_fin"; turno: IdTurno; motivo: "terminado" | "interrumpido" | "error"; duracion_ms?: number })
+  /**
+   * Las tareas en segundo plano de la sesión, enteras (`FUN-M-64`): cada cambio
+   * manda la lista nueva (vacía: no queda ninguna). Ver `mod-claude/hooks/fondo.js`.
+   */
+  | (Base & { tipo: "tareas_fondo"; tareas: TareaFondo[] })
   | (Base & { tipo: "aviso_visto"; aviso: string })
   /**
    * Lo que dibujan los otros mods del servicio, como árbol de datos (capacidad

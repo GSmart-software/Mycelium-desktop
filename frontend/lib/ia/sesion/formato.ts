@@ -10,7 +10,7 @@
  * Las horas son **locales** (las del reloj del usuario) y se escriben con
  * números, sin `Intl`, para que se lean igual en cualquier configuración.
  */
-import type { ClasePaso } from "./protocolo";
+import type { ClasePaso, TareaFondo } from "./protocolo";
 import type { Actividad, EstadoSesion } from "./modelo";
 
 const dos = (n: number) => String(n).padStart(2, "0");
@@ -216,7 +216,7 @@ export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto" | "clase"
   if (a.clase === "limite" && a.hora) frase += ` · vuelve ${horaEnPalabras(a.hora, ahora)}`;
   if (a.objeto) {
     const obj = objetoPlano(a.objeto);
-    frase += a.clase === "permiso" ? ` para ${obj}` : a.clase === "pregunta" ? `: ${obj}` : ` ${obj}`;
+    frase += a.clase === "permiso" ? ` para ${obj}` : a.clase === "pregunta" || a.clase === "fondo" ? `: ${obj}` : ` ${obj}`;
   }
   return frase;
 }
@@ -224,10 +224,16 @@ export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto" | "clase"
 /**
  * La línea de actividad como una sola frase de texto plano (§ 4.3): la
  * abreviada (`fraseDeActividad`) más el agente y el detalle. Con `conHora`,
- * agrega «desde …».
+ * agrega «desde …»; con `conTiempo`, lo que lleva y si no hay novedades
+ * (`tiempoDeActividad`, con `ahora`).
  */
-export function textoActividad(a: Actividad, opciones: { conHora?: boolean; ahora?: number } = {}): string {
+export function textoActividad(a: Actividad, opciones: { conHora?: boolean; conTiempo?: boolean; ahora?: number } = {}): string {
   const partes: string[] = [fraseDeActividad(a, opciones.ahora)];
+  if (opciones.conTiempo) {
+    const t = tiempoDeActividad(a, opciones.ahora ?? Date.now());
+    if (t.lleva) partes.push(t.lleva);
+    if (t.sinNovedades) partes.push(t.sinNovedades);
+  }
   if (a.agente) {
     const ob = a.agente.objeto ? ` ${objetoPlano(a.agente.objeto)}` : "";
     partes.push(`${a.agente.tipo} está ${a.agente.verbo.toLowerCase()}${ob}`);
@@ -238,4 +244,95 @@ export function textoActividad(a: Actividad, opciones: { conHora?: boolean; ahor
     partes.push(quieta ? horaCorta(a.desde) : `desde ${horaLarga(a.desde)}`);
   }
   return partes.join(" · ");
+}
+
+// ── Qué espera, y desde cuándo (`FUN-M-64`) ──────────────────────────────────
+
+/**
+ * Cuánto silencio, mientras algo trabaja, se dice «sin novedades hace X»: 3 min.
+ *
+ * Por qué 3: un paso de Claude (pensar y escribir una respuesta, una
+ * herramienta) casi nunca pasa del minuto, y un comando en primer plano corta
+ * a los 2 min salvo que Claude pida más (y un comando que corre no cuenta, ver
+ * `tiempoDeActividad`). Los reintentos de la API mandan su propio evento. Tres
+ * minutos sin nada ya no es el ritmo normal de un turno, y con menos se diría
+ * en cada respuesta larga. No es una alarma: el tono no cambia.
+ */
+export const SIN_NOVEDADES_MS = 3 * 60_000;
+
+const MINUTO_MS = 60_000;
+
+/** El minuto de una hora, redondeado hacia arriba (`Actividad.novedad`). */
+export const minutoArriba = (ts: number) => Math.ceil(ts / MINUTO_MS) * MINUTO_MS;
+
+/** «4 min», «1 h 5 min»: lo que lleva algo, en minutos enteros; menos de un minuto, nada. */
+export function cuantoLleva(desde: number, ahora: number): string | undefined {
+  const min = Math.floor((ahora - desde) / MINUTO_MS);
+  if (!(min >= 1)) return undefined;
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+}
+
+/** Las actividades de alguien que trabaja: dicen lo que llevan y, en silencio, «sin novedades». */
+const CLASES_TRABAJA = new Set(["pensando", "escribiendo", "paso", "agentes"]);
+/**
+ * Las que esperan algo que no es Claude: a la persona, o una tarea en segundo
+ * plano (un subagente, `DEF-231`). Dicen desde cuándo esperan; no hay «sin
+ * novedades»: no se espera que llegue nada.
+ */
+const CLASES_ESPERA = new Set(["permiso", "pregunta", "terminal", "fondo"]);
+
+/** ¿Esta actividad dice cuánto lleva? (Hace falta el reloj por minuto mientras se ve.) */
+export const actividadConTiempo = (clase: Actividad["clase"]) => !!clase && (CLASES_TRABAJA.has(clase) || CLASES_ESPERA.has(clase));
+
+/**
+ * Lo que lleva una actividad y si está sin novedades (`FUN-M-64`):
+ *
+ * - `lleva`: «4 min», desde que empezó (`desde`), en lo que trabaja y en lo
+ *   que espera a la persona (tu permiso, tu respuesta, la terminal). Lo demás
+ *   (un reintento, un límite) ya dice su hora; la quietud, «hace X».
+ * - `sinNovedades`: «sin novedades hace 6 min», si trabaja y no llega ningún
+ *   evento hace `SIN_NOVEDADES_MS`. El silencio cuenta desde `novedad` o, sin
+ *   ella (nada llegó desde que empezó), desde `desde`: en ese caso lo que
+ *   lleva y el silencio son lo mismo y se dice solo «sin novedades».
+ * - Un comando que corre no manda nada hasta terminar: no está «sin
+ *   novedades», está ejecutándose, y lo que lleva ya lo dice.
+ */
+export function tiempoDeActividad(
+  a: Pick<Actividad, "clase" | "desde" | "clasePaso" | "novedad">,
+  ahora: number,
+): { lleva?: string; sinNovedades?: string } {
+  if (!actividadConTiempo(a.clase)) return {};
+  const lleva = cuantoLleva(a.desde, ahora);
+  if (!CLASES_TRABAJA.has(a.clase!)) return { lleva };
+  const ultima = a.novedad ?? a.desde;
+  if (ahora - ultima < SIN_NOVEDADES_MS) return { lleva };
+  if (a.novedad === undefined && a.clase === "paso" && a.clasePaso === "ejecutar") return { lleva };
+  const sinNovedades = `sin novedades ${haceCuanto(ultima, ahora)}`;
+  return a.novedad === undefined ? { sinNovedades } : { lleva, sinNovedades };
+}
+
+/**
+ * La frase abreviada con lo que lleva (`FUN-M-64`): «Ejecutando npm test ·
+ * 4 min», «Esperando tu permiso para git commit · 2 min», «Esperando a 2
+ * agentes · 12 min · sin novedades hace 4 min». Es la línea de estado de una
+ * sesión (el panel de sesiones) y la de un subagente.
+ */
+export function fraseConTiempo(a: Pick<Actividad, "verbo" | "objeto" | "clase" | "hora" | "desde" | "clasePaso" | "novedad">, ahora: number): string {
+  const t = tiempoDeActividad(a, ahora);
+  return [fraseDeActividad(a, ahora), t.lleva, t.sinNovedades].filter(Boolean).join(" · ");
+}
+
+/**
+ * Las tareas en segundo plano en pocas palabras (`FUN-M-64`): «1 comando en
+ * segundo plano», «2 monitores en segundo plano», «3 tareas en segundo plano»
+ * (si son de varias clases). Sin ninguna, `undefined`.
+ */
+export function textoTareasFondo(tareas: readonly Pick<TareaFondo, "clase">[] | undefined): string | undefined {
+  if (!tareas?.length) return undefined;
+  const n = tareas.length;
+  const clase = tareas.every((t) => t.clase === tareas[0].clase) ? tareas[0].clase : "otra";
+  const nombre = clase === "comando" ? (n === 1 ? "comando" : "comandos") : clase === "monitor" ? (n === 1 ? "monitor" : "monitores") : n === 1 ? "tarea" : "tareas";
+  return `${n} ${nombre} en segundo plano`;
 }
