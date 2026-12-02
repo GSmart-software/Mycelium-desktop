@@ -1,7 +1,7 @@
 "use client";
 /**
- * Tareas (`FUN-XL-06`, spec § 4.10): el plan de Claude (su lista nativa,
- * TodoWrite, viva y de la sesión) a la izquierda, y los pendientes del vault
+ * Tareas (`FUN-XL-06`, spec § 4.10): el plan de Claude (su lista de tareas:
+ * TaskCreate y TaskUpdate, o TodoWrite; viva y de la sesión) a la izquierda, y los pendientes del vault
  * (persistentes, del tablero) a la derecha. Sobre la línea de actividad, hasta
  * un 44 % del alto; en angosto, apilados.
  */
@@ -34,7 +34,7 @@ export const Tareas = memo(function Tareas({
             {hechos} de {plan.length}
           </small>
         </h3>
-        <p className={s.exp}>Su lista de tareas (TodoWrite). Cambia con la sesión; no se edita.</p>
+        <p className={s.exp}>La lista de tareas de Claude. Cambia con la sesión; no se edita.</p>
         {plan.length ? (
           <ol className={s.plan}>
             {plan.map((x, i) => (
