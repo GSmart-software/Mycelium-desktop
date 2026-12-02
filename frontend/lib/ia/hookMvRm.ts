@@ -129,12 +129,14 @@ export function fusionarSettings(
  * Las variables de entorno que el framework pone en `.claude/settings.json`
  * (`env`), para todas las sesiones de Claude Code del vault.
  *
- * - `CLAUDE_CODE_ENABLE_TASKS`: las herramientas de tareas de Claude Code
- *   (TaskCreate, TaskUpdate, TaskList, TaskGet), que reemplazan a la lista de la
- *   sesión. Con algunos modelos vienen apagadas; sin ellas, la sección Tareas
- *   del panel de Claude queda vacía (pedido del usuario, 2026-12-01).
+ * - `CLAUDE_CODE_ENABLE_TODO_TOOLS`: las herramientas de tareas de Claude Code
+ *   (TaskCreate, TaskUpdate, TaskList, TaskGet). Con algunos modelos vienen
+ *   apagadas; sin ellas, la sección Tareas del panel de Claude queda vacía
+ *   (pedido del usuario, 2026-12-01). Es esta y no `CLAUDE_CODE_ENABLE_TASKS`,
+ *   que solo elige Task en vez de TodoWrite y ya viene encendida: la que las
+ *   habilita para el modelo es esta (comprobado con `claude -p`, 2026-12-02).
  */
-export const ENV_FRAMEWORK: Readonly<Record<string, string>> = { CLAUDE_CODE_ENABLE_TASKS: "1" };
+export const ENV_FRAMEWORK: Readonly<Record<string, string>> = { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" };
 
 /**
  * El contenido con nuestras variables en `env`. Solo agrega las que faltan:

@@ -85,7 +85,7 @@ actualizas:
   sin cambios. Al actualizar, se reemplaza solo el bloque.
 - Tus propios agentes, comandos, hooks y ajustes de `.claude/` no se tocan. En
   `.claude/settings.json`, Mycelium solo agrega la entrada de su hook y, en `env`,
-  `CLAUDE_CODE_ENABLE_TASKS` (para que Claude lleve sus tareas, las que el panel de Claude
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS` (para que Claude lleve sus tareas, las que el panel de Claude
   muestra en **Tareas**), si no la habías definido; deja lo demás como estaba. Si el
   archivo no es JSON válido, no lo toca y lo avisa.
 
