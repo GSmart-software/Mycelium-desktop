@@ -38,6 +38,7 @@
 mod arbol;
 mod bash;
 pub mod canal;
+mod instalar;
 mod lanzar;
 pub mod proyectos;
 mod pulsar;
@@ -371,23 +372,39 @@ fn bloquear<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `<datos de la app>/panel-claude`.
+/// El nombre de la carpeta del panel en los datos de la app. La compilación de
+/// desarrollo usa la suya (`DEF-232`): comparte el identificador con la app
+/// instalada, y con la misma carpeta se pisaban el mod que usan las sesiones
+/// abiertas, el índice (que cada app guarda entero desde su copia en memoria)
+/// y los tableros.
+pub(crate) const CARPETA_DATOS: &str = if cfg!(debug_assertions) { "panel-claude-dev" } else { "panel-claude" };
+
+/// `<datos de la app>/panel-claude` (o `panel-claude-dev`, ver [`CARPETA_DATOS`]).
 fn dir_datos<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .app_data_dir()
         .map_err(|e| format!("No se pudo resolver la carpeta de datos: {e}"))?
-        .join("panel-claude"))
+        .join(CARPETA_DATOS))
 }
 
-/// El mod de Claude Code, **copiado** a `<datos de la app>/panel-claude/mod-claude`.
+/// Las carpetas del mod que este proceso ya entregó a una sesión: [`instalar::limpiar`]
+/// no las borra mientras la app siga abierta.
+static MODS_ENTREGADOS: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// El mod de Claude Code, **copiado** a `<datos de la app>/panel-claude/mod-claude/<huella>`.
 ///
 /// El original está en los recursos de la app instalada o, en desarrollo, en
 /// `src-tauri/recursos/mod-claude`. No se usa en su lugar porque Claude Code,
 /// lanzado con `--plugin-dir`, **escribe dentro de la carpeta del plugin**
 /// (`.claude-plugin/types/`, un `tsconfig.json`): en Program Files no puede, y
-/// en desarrollo ensuciaría el repo. Se vuelve a copiar en cada lanzamiento
-/// (son unos pocos KB), así una actualización de Mycelium trae su mod.
+/// en desarrollo ensuciaría el repo.
+///
+/// Una carpeta **por contenido**, que no se reescribe nunca (`DEF-232`, ver
+/// [`instalar`]): Claude Code vigila la carpeta de un `--plugin-dir` y recarga
+/// el mod si cambia, así que reescribir la de una sesión abierta la dejaba con
+/// un adaptador recargado. Las sesiones nuevas reciben la de la versión actual;
+/// las abiertas siguen con la suya. Lo que ya no usa nadie se limpia acá.
 ///
 /// La carpeta del repo solo se mira en una compilación de desarrollo: en la
 /// app instalada, el mod sale únicamente de sus recursos.
@@ -396,26 +413,13 @@ fn ruta_mod<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let desarrollo = cfg!(debug_assertions)
         .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("recursos").join("mod-claude"));
     let origen = instalado.into_iter().chain(desarrollo).find(|p| p.join(".claude-plugin").is_dir())?;
-    let destino = dir_datos(app).ok()?.join("mod-claude");
-    for sub in [".claude-plugin", "hooks"] {
-        if copiar_carpeta(&origen.join(sub), &destino.join(sub)).is_err() {
-            return None;
-        }
-    }
+    let base = dir_datos(app).ok()?.join("mod-claude");
+    let destino = instalar::instalar(&origen, &base).ok()?;
+    let mut entregados = bloquear(&MODS_ENTREGADOS);
+    let entregados = entregados.get_or_insert_with(HashSet::new);
+    entregados.insert(destino.clone());
+    instalar::limpiar(&base, entregados, std::time::SystemTime::now(), instalar::EDAD_LIMPIEZA);
     Some(destino)
-}
-
-/// Copia los archivos de `origen` a `destino` (sin bajar a subcarpetas que el
-/// motor genera, como `types/`).
-fn copiar_carpeta(origen: &Path, destino: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(destino)?;
-    for e in std::fs::read_dir(origen)? {
-        let e = e?;
-        if e.file_type()?.is_file() {
-            std::fs::copy(e.path(), destino.join(e.file_name()))?;
-        }
-    }
-    Ok(())
 }
 
 /// Variables que Claude Code le pone a sus procesos hijos. Si Mycelium corre

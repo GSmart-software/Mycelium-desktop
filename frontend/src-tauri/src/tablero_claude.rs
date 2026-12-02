@@ -209,13 +209,14 @@ pub(crate) fn borrar_tablero_en(datos: &Path, vault: &str, sesion: &str) -> Resu
     Ok(())
 }
 
-/// `<datos de la app>/panel-claude`.
+/// `<datos de la app>/panel-claude` (en desarrollo, `panel-claude-dev`: ver
+/// `panel_claude::CARPETA_DATOS`, `DEF-232`).
 pub(crate) fn dir_datos<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .app_data_dir()
         .map_err(|e| format!("No se pudo resolver la carpeta de datos: {e}"))?
-        .join("panel-claude"))
+        .join(crate::panel_claude::CARPETA_DATOS))
 }
 
 /// Lee el tablero de `sesion`, o los pendientes si `sesion` es `None`.
