@@ -104,8 +104,24 @@ export type Comprobacion = BaseItem & {
   reabierta?: boolean;
 };
 
+/**
+ * «En curso» (`FUN-M-63`): lo que Claude está haciendo y lo que quedó abierto
+ * (hilos, próximos pasos, qué espera del usuario). **Una sola entrada viva**
+ * que la IA reemplaza con `en_curso` cuando cambia el rumbo; no es una lista.
+ * Se le devuelve a Claude al compactar o retomar la sesión.
+ */
+export type EnCurso = {
+  texto: string;
+  /** Cuándo lo escribió la IA por última vez. */
+  actualizado: number;
+  /** Ya visto por el usuario (lo nuevo lleva la barra de glow). */
+  visto: boolean;
+};
+
 export type TableroSesion = {
   sesion: IdSesion;
+  /** «En curso» (`FUN-M-63`), si la IA lo dejó. */
+  enCurso?: EnCurso;
   decisiones: Decision[];
   anotaciones: Anotacion[];
   propuestas: Propuesta[];
@@ -141,4 +157,6 @@ export type AccionTablero =
   /** Deja pasos «Para comprobar» (`FUN-M-62`), agrupados bajo `titulo` si lo hay. */
   | { accion: "comprobar"; pasos: string[]; titulo?: string }
   /** Quita una comprobación suya, o un grupo entero, por su id. */
-  | { accion: "retirar"; id: string };
+  | { accion: "retirar"; id: string }
+  /** Reemplaza «En curso» (`FUN-M-63`): el estado del trabajo, breve. */
+  | { accion: "en_curso"; texto: string };

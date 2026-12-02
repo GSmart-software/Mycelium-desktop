@@ -1342,6 +1342,8 @@ const TOPE_OPCION_TABLERO: usize = 300;
 const TOPE_PASOS_TABLERO: usize = 20;
 const TOPE_PASO_TABLERO: usize = 500;
 const TOPE_TITULO_COMPROBAR: usize = 120;
+/// «En curso» (`FUN-M-63`) es breve. La app valida lo mismo (`TOPE_EN_CURSO`).
+const TOPE_EN_CURSO: usize = 1500;
 
 pub(crate) fn sesion_de_panel() -> Option<String> {
     std::env::var(VARIABLE_SESION).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -1375,17 +1377,20 @@ fn definicion_tablero() -> Value {
             solo el usuario puede verificar —probarlo en la app, mirarlo—: `pasos`, una lista de qué mirar y qué \
             debería pasar, y `titulo` opcional que los agrupa («Barra de consumo»); devuelve el id del grupo. El \
             usuario marca cada paso ✓ o ✗ con un comentario: NO te llega ningún mensaje, lo ves con `leer`); `retirar` \
-            (quita una comprobación tuya, o el grupo entero, por su `id`). Anota poco y lo que valga: \
+            (quita una comprobación tuya, o el grupo entero, por su `id`); `en_curso` (REEMPLAZA la única entrada \
+            «En curso», arriba del tablero: en qué estás, qué quedó abierto y qué esperas del usuario, en pocas \
+            líneas, con `texto`; te vuelve al compactar o retomar la sesión. Cámbiala cuando cambie el rumbo, no en \
+            cada paso). Anota poco y lo que valga: \
             no repitas la conversación. Solo funciona en sesiones abiertas desde el panel (si no, SIN_SESION_DE_PANEL).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "accion": {
                     "type": "string",
-                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer", "preguntar", "resolver", "comprobar", "retirar"],
+                    "enum": ["leer", "decidir", "anotar", "fijar", "desfijar", "pendiente", "completar", "proponer", "preguntar", "resolver", "comprobar", "retirar", "en_curso"],
                     "description": "Qué hacer. Por defecto leer."
                 },
-                "texto": { "type": "string", "description": "decidir, anotar, pendiente: el texto. proponer: por qué llevarlo al vault." },
+                "texto": { "type": "string", "description": "decidir, anotar, pendiente: el texto. proponer: por qué llevarlo al vault. en_curso: el estado del trabajo, breve (reemplaza al anterior)." },
                 "porque": { "type": "string", "description": "decidir: opcional, el motivo de la decisión." },
                 "ruta": { "type": "string", "description": "fijar, desfijar: la nota o archivo, relativo al vault (`docs/Plan.md`)." },
                 "motivo": { "type": "string", "description": "fijar: por qué el usuario debería mirarla, en una línea." },
@@ -1419,11 +1424,11 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
         Some(v) => match v.as_str() {
             Some(
                 a @ ("leer" | "decidir" | "anotar" | "fijar" | "desfijar" | "pendiente" | "completar" | "proponer" | "preguntar"
-                | "resolver" | "comprobar" | "retirar"),
+                | "resolver" | "comprobar" | "retirar" | "en_curso"),
             ) => a,
             _ => {
                 return invalido(
-                    "`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar o retirar."
+                    "`accion` es leer, decidir, anotar, fijar, desfijar, pendiente, completar, proponer, preguntar, resolver, comprobar, retirar o en_curso."
                         .into(),
                 )
             }
@@ -1441,6 +1446,7 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
         "resolver" => (&["id"], &["respuesta"]),
         "comprobar" => (&[], &["titulo"]),
         "retirar" => (&["id"], &[]),
+        "en_curso" => (&["texto"], &[]),
         _ => unreachable!("acción validada arriba"),
     };
     let mut salida = json!({ "sesion": sesion, "accion": accion });
@@ -1456,6 +1462,11 @@ pub fn validar_tablero(args: &Value, sesion: &str) -> Result<Value, String> {
                 if t.chars().count() > TOPE_TEXTO_TABLERO {
                     return invalido(format!(
                         "`{campo}` es demasiado largo (hasta {TOPE_TEXTO_TABLERO} caracteres): resúmelo, o escríbelo en una nota."
+                    ));
+                }
+                if accion == "en_curso" && t.chars().count() > TOPE_EN_CURSO {
+                    return invalido(format!(
+                        "«En curso» es breve (hasta {TOPE_EN_CURSO} caracteres): en qué estás, qué quedó abierto y qué esperas del usuario."
                     ));
                 }
                 if campo == "titulo" && t.chars().count() > TOPE_TITULO_COMPROBAR {
@@ -1729,6 +1740,10 @@ mod tests_tablero {
         let v = validar_tablero(&json!({"accion": "retirar", "id": "g1"}), "s1").unwrap();
         assert_eq!(v, json!({"sesion": "s1", "accion": "retirar", "id": "g1"}));
         assert!(validar_tablero(&json!({"accion": "retirar"}), "s1").is_err());
+        let v = validar_tablero(&json!({"accion": "en_curso", "texto": " Arreglando X; falta Y "}), "s1").unwrap();
+        assert_eq!(v, json!({"sesion": "s1", "accion": "en_curso", "texto": "Arreglando X; falta Y"}));
+        assert!(validar_tablero(&json!({"accion": "en_curso"}), "s1").is_err());
+        assert!(validar_tablero(&json!({"accion": "en_curso", "texto": "a".repeat(TOPE_EN_CURSO + 1)}), "s1").is_err());
         // La IA no marca por el usuario: no hay acción para eso.
         assert!(validar_tablero(&json!({"accion": "marcar", "id": "c1", "resultado": "ok"}), "s1").is_err());
     }
@@ -1766,7 +1781,7 @@ mod tests_tablero {
     fn esta_declarada() {
         let d = definiciones().into_iter().find(|d| d["name"] == "mycelium_tablero").unwrap();
         let acciones = d.pointer("/inputSchema/properties/accion/enum").unwrap().as_array().unwrap().len();
-        assert_eq!(acciones, 12);
+        assert_eq!(acciones, 13);
     }
 }
 

@@ -461,3 +461,79 @@ test("las comprobaciones leídas del archivo se validan; descartar y marcarVisto
   assert.equal(L.marcarVisto(t, "c1").comprobaciones[0].visto, true);
   assert.equal(L.descartar(t, "c3", 9).comprobaciones[1].descartado, 9);
 });
+
+// ── En curso y el contexto para retomar (`FUN-M-63`) ─────────────────────────
+
+test("en_curso: una sola entrada que se reemplaza; el mismo texto no cambia nada", () => {
+  const r = ia(vacio(), { accion: "en_curso", texto: " Arreglando la barra; falta el modo oscuro " });
+  assert.deepEqual(r.tablero.enCurso, { texto: "Arreglando la barra; falta el modo oscuro", actualizado: r.tablero.enCurso.actualizado, visto: false });
+  assert.match(r.resultado.efecto, /cuando cambie el rumbo/);
+  const visto = L.verEnCurso(r.tablero);
+  assert.equal(visto.enCurso.visto, true);
+  assert.equal(L.verEnCurso(visto), visto);
+  const igual = ia(visto, { accion: "en_curso", texto: "arreglando la barra, falta el modo oscuro" });
+  assert.equal(igual.tablero, visto);
+  assert.match(igual.resultado.efecto, /no cambió/);
+  const otro = ia(visto, { accion: "en_curso", texto: "Esperando que pruebes la barra" });
+  assert.equal(otro.tablero.enCurso.texto, "Esperando que pruebes la barra");
+  assert.equal(otro.tablero.enCurso.visto, false);
+  codigo(() => ia(vacio(), { accion: "en_curso", texto: "  " }), "INVALIDO");
+  codigo(() => ia(vacio(), { accion: "en_curso", texto: "x".repeat(L.TOPE_EN_CURSO + 1) }), "INVALIDO");
+  assert.deepEqual(L.accionDeArgs({ accion: "en_curso", texto: "x" }), { accion: "en_curso", texto: "x" });
+  // `leer` lo muestra primero.
+  assert.match(ia(otro.tablero, { accion: "leer" }).resultado.texto, /^Tablero de esta sesión.*\n\n## En curso \(lo escribiste tú, .*\)\nEsperando que pruebes la barra/);
+});
+
+test("en curso se valida al leer el archivo", () => {
+  const ok = L.tableroDeArchivo({ enCurso: { texto: "X", actualizado: 5, visto: "si" } }, "s1");
+  assert.deepEqual(ok.enCurso, { texto: "X", actualizado: 5, visto: false });
+  for (const malo of [{ texto: 3, actualizado: 1 }, { texto: "X" }, { texto: "  ", actualizado: 1 }, "X"]) {
+    assert.equal(L.tableroDeArchivo({ enCurso: malo }, "s1").enCurso, undefined);
+  }
+});
+
+test("contexto para retomar: null si no hay nada; con todo, en orden de prioridad", () => {
+  assert.equal(L.contextoParaRetomar(vacio(), [], existe), null);
+  let t = ia(vacio(), { accion: "decidir", texto: "Usar A", porque: "simple" }).tablero;
+  t = ia(t, { accion: "anotar", texto: "El índice tarda" }).tablero;
+  t = ia(t, { accion: "fijar", ruta: "docs/Plan.md", motivo: "ver el plan" }).tablero;
+  t = ia(t, { accion: "preguntar", pregunta: "¿Publico hoy?", opciones: ["sí", "no"] }).tablero;
+  const pc = ia(t, { accion: "comprobar", titulo: "Barra", pasos: ["Se ve", "Sube"] });
+  t = L.marcarComprobacion(pc.tablero, pc.tablero.comprobaciones.at(-1).id, "falla", "no sube", 1_700_000_500_000);
+  t = ia(t, { accion: "en_curso", texto: "Arreglando la barra" }).tablero;
+  t = L.agregarNota(t, "anotacion", "Mía", "usuario", ctx()).tablero;
+  const pend = L.agregarPendiente([], "Revisar huérfanas", "ia", ctx(), "s1").lista;
+  const c = L.contextoParaRetomar(t, pend, existe);
+  const orden = ["## En curso", "## Por decidir", "## Para comprobar", "## Decisiones", "## Anotaciones", "## Fijados", "## Pendientes del vault"];
+  const pos = orden.map((h) => c.indexOf(h));
+  assert.ok(pos.every((p) => p > 0), pos.join(","));
+  assert.deepEqual([...pos].sort((a, b) => a - b), pos, "en orden de prioridad");
+  assert.match(c, /## En curso.*\nArreglando la barra/);
+  assert.match(c, /¿Publico hoy\? · opciones: sí \| no/);
+  assert.match(c, /espera al usuario · «Barra»: Se ve/);
+  assert.match(c, /usuario · NUEVO · ✗ no funciona · «Barra»: Sube — comentario: «no sube»/);
+  assert.match(c, /Usar A — porque: simple/);
+  assert.match(c, /usuario · NUEVO.*Mía/);
+  assert.match(c, /docs\/Plan.md \(tú, para mirar: ver el plan\)/);
+  assert.match(c, /Revisar huérfanas/);
+  // Lo más reciente primero, dentro de cada sección.
+  assert.ok(c.indexOf("Mía") < c.indexOf("El índice tarda"));
+  // No marca nada como leído (no cambia el tablero): eso lo hace `leer`.
+  assert.match(ia(t, { accion: "leer" }).resultado.texto, /NUEVO/);
+});
+
+test("contexto para retomar: respeta el tope, prioriza y dice cuánto quedó fuera", () => {
+  let t = ia(vacio(), { accion: "en_curso", texto: "Lo primero de todo" }).tablero;
+  for (let i = 0; i < 60; i++) t = ia(t, { accion: "anotar", texto: `Anotación número ${i} `.padEnd(150, "x") }).tablero;
+  const c = L.contextoParaRetomar(t, [], existe, 3000);
+  assert.ok(c.length <= 3000, `${c.length}`);
+  assert.match(c, /## En curso.*\nLo primero de todo/);
+  assert.match(c, /Anotación número 59/, "la más reciente entra");
+  assert.doesNotMatch(c, /Anotación número 0 /, "la más vieja queda fuera");
+  assert.match(c, /\(\d+ elementos más no entraron: léelo todo con mycelium_tablero leer\.\)$/);
+  // Con el tope por defecto, también.
+  assert.ok(L.contextoParaRetomar(t, [], existe).length <= L.TOPE_CONTEXTO);
+  // Un elemento muy largo se recorta, no se come al resto.
+  const largo = ia(vacio(), { accion: "anotar", texto: "y".repeat(1900) }).tablero;
+  assert.ok(L.contextoParaRetomar(largo, [], existe).length < 800);
+});

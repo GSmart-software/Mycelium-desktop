@@ -13,6 +13,7 @@
 //! | `/eventos` | POST | `EventoSesion[]` | 204 |
 //! | `/ordenes?espera=<ms>` | GET | — | `OrdenSesion[]` (long-poll, hasta [`ESPERA_MAX_MS`]) |
 //! | `/respuestas` | POST | `RespuestaOrden[]` | 204 |
+//! | `/tablero` | GET | — | `{ "texto": string \| null }`: el tablero en texto, para devolvérselo a Claude al compactar o retomar (`FUN-M-63`) |
 //!
 //! Cada pedido lleva `Authorization: Bearer <token>`; el token identifica la
 //! sesión. Sin token válido: 401 y se cierra la conexión, sin leer el cuerpo.
@@ -65,6 +66,10 @@ pub const TOPE_CONEXIONES: usize = 64;
 pub trait Emisor: Send + Sync + 'static {
     fn eventos(&self, sesion: &str, eventos: Vec<Value>);
     fn respuestas(&self, sesion: &str, respuestas: Vec<Value>);
+    /// El tablero de la sesión en texto (`FUN-M-63`), si hay. Por defecto, ninguno.
+    fn contexto_tablero(&self, _sesion: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Una sesión conectable: su token y su cola de órdenes.
@@ -531,7 +536,16 @@ where
                 let cuerpo = serde_json::to_vec(&ordenes).unwrap_or_else(|_| b"[]".to_vec());
                 responder(&mut w, 200, Some(&cuerpo), !persistente).await
             }
-            (_, "/eventos" | "/respuestas" | "/ordenes") => {
+            ("GET", "/tablero") => {
+                if leer_cuerpo(&mut r, &cab, TOPE_CUERPO).await.is_err() {
+                    return;
+                }
+                // Un archivo chico (la app lo recorta a unos 6 KB): se lee en el momento.
+                let texto = canal.emisor.contexto_tablero(&sesion);
+                let cuerpo = serde_json::json!({ "texto": texto }).to_string();
+                responder(&mut w, 200, Some(cuerpo.as_bytes()), !persistente).await
+            }
+            (_, "/eventos" | "/respuestas" | "/ordenes" | "/tablero") => {
                 let _ = responder(&mut w, 405, None, true).await;
                 return;
             }
@@ -566,6 +580,9 @@ mod tests {
         }
         fn respuestas(&self, sesion: &str, respuestas: Vec<Value>) {
             self.0.respuestas.lock().unwrap().push((sesion.to_string(), respuestas));
+        }
+        fn contexto_tablero(&self, sesion: &str) -> Option<String> {
+            (sesion == "ses-1").then(|| format!("tablero de {sesion}"))
         }
     }
 
@@ -849,6 +866,14 @@ mod tests {
             lw.write_all(r.as_bytes()).await.unwrap();
             assert_eq!(leer_respuesta(&mut lr).await.0, 204);
             assert_eq!(anotador.respuestas.lock().unwrap()[0].1[0]["orden_id"], "o1");
+
+            // El tablero en texto (`FUN-M-63`): el de la sesión del token.
+            let p = format!("GET /tablero HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+            lw.write_all(p.as_bytes()).await.unwrap();
+            let (codigo, _, cuerpo) = leer_respuesta(&mut lr).await;
+            assert_eq!(codigo, 200);
+            let v: Value = serde_json::from_slice(&cuerpo).unwrap();
+            assert_eq!(v, serde_json::json!({"texto": "tablero de ses-1"}));
 
             // Un cuerpo que no es una lista: 400. Una ruta desconocida: 404.
             let p = format!("POST /eventos HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 2\r\n\r\n{{}}");

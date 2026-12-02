@@ -202,7 +202,7 @@ export function notaPorNombre(nombre: string): string | null {
 }
 
 /**
- * Exporta el tablero a una nota nueva en la raíz (§ 5.6): decisiones,
+ * Exporta el tablero a una nota nueva en la raíz (§ 5.6): «En curso», decisiones,
  * anotaciones, fijados, «Para comprobar», los pendientes abiertos y las notas tocadas, como
  * `[[enlaces]]`. Devuelve su ruta.
  */
@@ -218,6 +218,7 @@ export async function exportarTablero(
   const dec = t.decisiones.filter(vivo);
   const ano = t.anotaciones.filter(vivo);
   const fij = t.fijados.filter(vivo);
+  if (t.enCurso) l.push("## En curso", "", t.enCurso.texto, "");
   if (dec.length) {
     l.push("## Decisiones", "");
     for (const d of dec) l.push(`- ${d.texto}${d.porque ? ` — porque: ${d.porque}` : ""}${d.enVault ? ` (en [[${tituloDe(d.enVault)}]])` : ""}`);

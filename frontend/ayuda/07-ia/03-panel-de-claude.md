@@ -166,7 +166,13 @@ Claude sabe que tiene el tablero: al empezar, retomar o compactar una sesión de
 se lo dice, con cuándo conviene anotar algo (para eso, el control de la IA tiene que estar
 encendido en el vault, en **Configuración → Vault**).
 
-**Por decidir**, arriba de todo y en ámbar, junta las decisiones que Claude dejó para ti: las
+**En curso**, arriba de todo, dice en qué está Claude: lo que hace, lo que quedó abierto y qué
+espera de ti, en pocas líneas. Es una sola entrada que Claude reemplaza cuando cambia el rumbo
+del trabajo; tú la lees, no la editas. Si es larga, **Ver más** la muestra entera. Cuando la
+sesión se compacta o la retomas, Mycelium le devuelve a Claude el tablero entero (con esto
+primero, y lo que dejaste en las demás secciones), para que sepa en qué estaba.
+
+**Por decidir**, debajo y en ámbar, junta las decisiones que Claude dejó para ti: las
 preguntas de sus respuestas que no detienen la sesión («¿uso X o Y?», «¿lo publico ya?») y que
 si no quedarían perdidas en la conversación. Cada una trae su contexto y, si Claude las
 propuso, las opciones como botones (la que recomienda dice «recomendada por Claude»). Elige una

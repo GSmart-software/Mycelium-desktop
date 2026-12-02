@@ -520,6 +520,18 @@ impl Emisor for EmisorTauri {
             emitir_a(&self.app, &r, EVENTO_RESPUESTAS, json!({ "sesion": sesion, "respuestas": respuestas }));
         }
     }
+
+    /// El tablero de la sesión en texto (`FUN-M-63`): el `contexto` que la app
+    /// guardó con él, en la carpeta de su vault (el del índice del panel).
+    fn contexto_tablero(&self, sesion: &str) -> Option<String> {
+        let dir = dir_datos(&self.app).ok()?;
+        let vault = {
+            let estado = self.app.state::<PanelState>();
+            let mut indice = bloquear(&estado.0.indice);
+            indice.leer(&dir).sesiones.get(sesion).map(|e| e.vault.clone())?
+        };
+        crate::tablero_claude::contexto_en(&dir, &vault, sesion)
+    }
 }
 
 // ── Pulsar los botones de otros mods (ver `pulsar.rs`) ─────────────────────
