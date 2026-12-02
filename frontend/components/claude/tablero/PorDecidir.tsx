@@ -151,10 +151,12 @@ function ItemAbierto({ sesion, p }: { sesion: IdSesion; p: PorDecidir }) {
           <span className={styles.porque}>
             {largo && !contextoEntero ? `${p.contexto.slice(0, CONTEXTO_CORTO).trimEnd()}…` : p.contexto}
             {largo && (
-              <button type="button" className={styles.enlace} aria-expanded={contextoEntero} onClick={() => setContextoEntero(!contextoEntero)}>
+              <>
                 {" "}
-                {contextoEntero ? "Ver menos" : "Ver más"}
-              </button>
+                <button type="button" className={styles.verMas} aria-expanded={contextoEntero} onClick={() => setContextoEntero(!contextoEntero)}>
+                  {contextoEntero ? "Ver menos" : "Ver más"}
+                </button>
+              </>
             )}
           </span>
         )}

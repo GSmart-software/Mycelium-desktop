@@ -537,3 +537,24 @@ test("contexto para retomar: respeta el tope, prioriza y dice cuánto quedó fue
   const largo = ia(vacio(), { accion: "anotar", texto: "y".repeat(1900) }).tablero;
   assert.ok(L.contextoParaRetomar(largo, [], existe).length < 800);
 });
+
+// DEF-236: el tablero vive dentro de `.cc` (PestanaClaude.module.css), cuyo
+// `.cc button { color: inherit; border: 0; background: none; padding: 0 }` le
+// gana a cualquier botón estilado con una sola clase. Los controles que tienen
+// que verse como tales van con dos clases (`.tablero .x`), como `.sec .secBtn`
+// (DEF-216); si alguien los vuelve a una sola clase, «Ver más» se confunde con
+// el texto y las opciones de «Por decidir» se pegan.
+test("los botones del tablero que tienen aspecto propio le ganan al reinicio de .cc button", async () => {
+  const css = (await readFile(fileURLToPath(new URL("../components/claude/tablero/Tablero.module.css", import.meta.url)), "utf8"))
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const clase of ["opcion", "verMas", "verCerradas", "recomendada"]) {
+    assert.match(css, new RegExp(String.raw`\.tablero \.${clase}\s*\{`), `falta .tablero .${clase}`);
+    assert.doesNotMatch(css, new RegExp(String.raw`(^|\})\s*\.${clase}\s*\{`), `.${clase} con una sola clase pierde contra .cc button`);
+  }
+  // Las comprobadas llevan su separador.
+  assert.match(css, /\.pcHechas > \.it \+ \.it::before\s*\{/);
+  for (const archivo of ["EnCurso.tsx", "PorDecidir.tsx"]) {
+    const tsx = await readFile(fileURLToPath(new URL(`../components/claude/tablero/${archivo}`, import.meta.url)), "utf8");
+    assert.match(tsx, /className=\{styles\.verMas\}[\s\S]{0,200}"Ver más"/, `${archivo}: «Ver más» con su clase de control`);
+  }
+});

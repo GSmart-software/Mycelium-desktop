@@ -46,10 +46,12 @@ export default function EnCurso({ sesion, enCurso }: { sesion: IdSesion; enCurso
       <p className={styles.enCursoTx}>
         {largo && !entero ? `${enCurso.texto.slice(0, CORTO).trimEnd()}…` : enCurso.texto}
         {largo && (
-          <button type="button" className={styles.enlace} aria-expanded={entero} onClick={() => setEntero(!entero)}>
+          <>
             {" "}
-            {entero ? "Ver menos" : "Ver más"}
-          </button>
+            <button type="button" className={styles.verMas} aria-expanded={entero} onClick={() => setEntero(!entero)}>
+              {entero ? "Ver menos" : "Ver más"}
+            </button>
+          </>
         )}
       </p>
     </section>

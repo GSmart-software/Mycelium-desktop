@@ -102,7 +102,7 @@ export function SeccionParaComprobar({
                 {fallan > 0 && ` · ${fallan === 1 ? "1 no funciona" : `${fallan} no funcionan`}`}
               </button>
               {verComprobadas && (
-                <ul className={cx(styles.lista, styles.cerradas)} aria-label="Comprobadas">
+                <ul className={cx(styles.lista, styles.cerradas, styles.pcHechas)} aria-label="Comprobadas">
                   {comprobadas.map((c) => (
                     <ItemComprobada key={c.id} sesion={sesion} c={c} />
                   ))}
