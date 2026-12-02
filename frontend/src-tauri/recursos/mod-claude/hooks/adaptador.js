@@ -287,7 +287,10 @@ export const register = (on) => {
         texto = "";
         // Si avisa que terminó una tarea en segundo plano, sale de la lista.
         const fin = finDeAviso(e.text);
-        if (fin && st.fondo.delete(fin.id)) emitirFondo();
+        if (fin && st.fondo.delete(fin.id)) {
+          emitirFondo();
+          void revisarEsperando($);
+        }
       }
       // El pedido de un comando que corrió la pestaña: ya se ve como comando.
       const reciente = st.comandoReciente;
@@ -350,6 +353,11 @@ export const register = (on) => {
           }
           emitir({ tipo: "turno_inicio", turno: e.turnId });
         } else {
+          // Lo despierta el aviso de que terminó una tarea suya en segundo plano (`DEF-231`).
+          const fin = finDeAviso(e.text);
+          if (fin && st.fondo.delete(fin.id)) emitirFondo();
+          const ag = st.agentes.get(e.agentId);
+          if (ag) ag.esperando = false;
           await asegurarAgente($, e.agentId, e.text);
         }
       }
@@ -447,16 +455,15 @@ export const register = (on) => {
         } else {
           const ag = st.agentes.get(e.agentId);
           if (ag && !ag.terminado) {
-            // Terminado: si Claude lo retoma, `asegurarAgente` lo vuelve a anunciar.
-            ag.terminado = true;
-            emitir({
-              tipo: "agente_fin",
-              agente: e.agentId,
-              ok: e.reason === "answer",
-              pasos: ag.pasos,
-              duracion_ms: Date.now() - ag.inicio,
-              ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
-            });
+            // Un turno suyo que termina no es que el agente terminó: si dejó
+            // algo en segundo plano, espera a que termine para seguir (`DEF-231`).
+            if (await agenteEspera($, e.agentId)) {
+              ag.esperando = true;
+              ag.okEspera = e.reason === "answer";
+              emitir({ tipo: "agente_espera", agente: e.agentId });
+            } else {
+              terminarAgente(e.agentId, ag, e.reason === "answer");
+            }
           }
         }
       }
@@ -620,6 +627,8 @@ export const register = (on) => {
       const ag = st.agentes.get(e.agent_id);
       if (ag && e.agent_transcript_path) ag.transcripcion = e.agent_transcript_path;
       if (st.activo && conciliar(st.fondo, e.background_tasks, Date.now())) emitirFondo();
+      // Un agente que esperaba algo que este adaptador no vio lanzar (`DEF-231`).
+      if (st.activo) void revisarEsperando($);
     } catch {
       // Observar.
     }
@@ -631,6 +640,8 @@ export const register = (on) => {
   on("classic.Stop", async ($, e, next) => {
     try {
       if (st.activo && conciliar(st.fondo, e.background_tasks, Date.now())) emitirFondo();
+      // Un agente que esperaba algo que este adaptador no vio lanzar (`DEF-231`).
+      if (st.activo) void revisarEsperando($);
     } catch {
       // Observar.
     }
@@ -969,7 +980,7 @@ async function terminarPaso($, paso, r) {
   if (ok && (paso.herramienta === "TaskCreate" || paso.herramienta === "TaskUpdate")) {
     actualizarTareas(paso, r);
   }
-  observarFondo(paso, r, ok);
+  observarFondo($, paso, r, ok);
   emitir({
     tipo: "paso_fin",
     turno: paso.turno,
@@ -988,7 +999,7 @@ async function terminarPaso($, paso, r) {
  * Una tarea en segundo plano que empieza (un comando con `run_in_background`, un
  * monitor) o que se detiene (`TaskStop`), por el resultado de su paso (`FUN-M-64`).
  */
-function observarFondo(paso, r, ok) {
+function observarFondo($, paso, r, ok) {
   try {
     if (!ok) return;
     const nueva = tareaDeResultado(paso.herramienta, paso.args, r, paso.inicio, paso.agente);
@@ -997,7 +1008,10 @@ function observarFondo(paso, r, ok) {
       emitirFondo();
     }
     const detenida = tareaDetenida(paso.herramienta, paso.args, r);
-    if (detenida && st.fondo.delete(detenida)) emitirFondo();
+    if (detenida && st.fondo.delete(detenida)) {
+      emitirFondo();
+      void revisarEsperando($);
+    }
   } catch {
     // Observar.
   }
@@ -1258,6 +1272,61 @@ function asegurarAgente($, agentId, textoInicio) {
   })();
   st.altasAgente.set(agentId, alta);
   return alta;
+}
+
+/** El agente terminó (o falló): `agente_fin`. Si Claude lo retoma, `asegurarAgente` lo vuelve a anunciar. */
+function terminarAgente(agentId, ag, ok) {
+  ag.terminado = true;
+  ag.esperando = false;
+  emitir({
+    tipo: "agente_fin",
+    agente: agentId,
+    ok,
+    pasos: ag.pasos,
+    duracion_ms: Date.now() - ag.inicio,
+    ...(ag.transcripcion ? { transcripcion: ag.transcripcion } : {}),
+  });
+}
+
+/**
+ * ¿El agente terminó su turno pero espera algo en segundo plano (`DEF-231`)?
+ * El motor lo dice en `$.agent.list()`: `waiting` es un agente «held» por
+ * trabajo en segundo plano suyo (`AgentStatus`); `taskStatus` dice `completed`
+ * aunque algo lo retenga, así que no sirve. Por si el estado todavía no cambió
+ * al llegar `turn.complete`, también cuenta lo que este adaptador sabe: una
+ * tarea en segundo plano que lanzó ese agente y no terminó (`fondo.js`).
+ */
+async function agenteEspera($, agentId) {
+  for (const t of st.fondo.values()) if (t.agente === agentId) return true;
+  try {
+    const info = (await $.agent.list()).find((a) => a.id === agentId);
+    return info?.status === "waiting";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Los agentes que esperaban algo en segundo plano y ya no (`DEF-231`): si no
+ * retomaron, terminaron. Se mira cuando cambia la lista de tareas (un aviso de
+ * fin, `TaskStop`, la conciliación de `Stop`). Uno que retoma se ve por su
+ * `turn.start` y sigue su curso.
+ */
+async function revisarEsperando($) {
+  for (const [id, ag] of st.agentes) {
+    if (!ag.esperando || ag.terminado) continue;
+    if ([...st.fondo.values()].some((t) => t.agente === id)) continue;
+    let estado;
+    try {
+      estado = (await $.agent.list()).find((a) => a.id === id)?.status;
+    } catch {
+      estado = undefined;
+    }
+    // Sigue esperando (otra cosa suya) o ya está trabajando de nuevo: nada.
+    if (estado === "waiting" || estado === "running" || estado === "pending") continue;
+    if (!ag.esperando || ag.terminado) continue;
+    terminarAgente(id, ag, estado ? estado === "completed" || estado === "idle" : ag.okEspera !== false);
+  }
 }
 
 /** Un agente terminado que vuelve a trabajar: tramo nuevo, desde ahora, en el turno de ahora. */

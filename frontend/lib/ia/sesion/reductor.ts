@@ -275,7 +275,7 @@ const CONOCIDOS = new Set([
   "paso_inicio", "paso_fin", "plan", "permiso_pedido", "permiso_resuelto", "espera_terminal",
   "pregunta", "pregunta_resuelta",
   "agente_inicio", "agente_fin", "reintento", "error", "limite_alcanzado", "consumo", "turno_fin",
-  "aviso_visto", "chau", "comando_inicio", "comando_fin", "tareas_fondo",
+  "aviso_visto", "chau", "comando_inicio", "comando_fin", "tareas_fondo", "agente_espera",
   "local_aviso", "local_enviar_ahora", "local_relanzada", "local_orden_fallida",
 ]);
 
@@ -909,7 +909,28 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
       const iguales =
         antes.length === nuevas.length &&
         antes.every((t, i) => t.id === nuevas[i].id && t.desde === nuevas[i].desde && t.comando === nuevas[i].comando && t.descripcion === nuevas[i].descripcion);
-      if (!iguales) b.tareasFondo = nuevas.length ? nuevas : undefined;
+      if (!iguales) {
+        b.tareasFondo = nuevas.length ? nuevas : undefined;
+        // Lo que espera un subagente (`DEF-231`) dice la tarea que queda.
+        for (const id of b.ordenAgentes) {
+          const a = b.agentes[id];
+          if (a.actividad?.clase === "fondo") {
+            const act = actividadDeEspera(b, id, a.actividad.desde, a.pasos);
+            if (act.objeto !== a.actividad.objeto || act.verbo !== a.actividad.verbo) tocarAgente(b, c, id, evento.ts).actividad = act;
+          }
+        }
+      }
+      break;
+    }
+
+    case "agente_espera": {
+      // Su turno terminó, pero el agente sigue: espera algo suyo en segundo
+      // plano (`DEF-231`). No sale del bloque «Subagentes»: dice qué espera.
+      const a = tocarAgente(b, c, evento.agente, evento.ts);
+      if (!trabaja(a)) retomar(b, a, evento.ts);
+      const tareas = (b.tareasFondo ?? []).filter((t) => t.agente === evento.agente);
+      const desde = tareas.length ? Math.min(...tareas.map((t) => t.desde)) : evento.ts;
+      a.actividad = actividadDeEspera(b, evento.agente, desde, a.pasos);
       break;
     }
 
@@ -1001,6 +1022,24 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
   }
 
   recalcular(b, c);
+}
+
+/**
+ * La actividad de un subagente que espera algo suyo en segundo plano
+ * (`DEF-231`): «Esperando: npm test», o cuántas son, o sin saber cuál.
+ */
+function actividadDeEspera(b: Borrador, agente: IdAgente, desde: number, pasos: number): Actividad {
+  const tareas = (b.tareasFondo ?? []).filter((t) => t.agente === agente);
+  const una = tareas.length === 1 ? (tareas[0].comando ?? tareas[0].descripcion) : undefined;
+  return {
+    verbo: tareas.length ? "Esperando" : "Esperando sus tareas en segundo plano",
+    objeto: una ?? (tareas.length > 1 ? textoTareasFondo(tareas) : undefined),
+    clasePaso: una && tareas[0].comando ? "ejecutar" : undefined,
+    desde,
+    tono: "normal",
+    clase: "fondo",
+    pasos,
+  };
 }
 
 /** Las actividades de alguien que trabaja: llevan `novedad` (`FUN-M-64`). */
@@ -1418,7 +1457,7 @@ function recalcular(b: Borrador, c: Ctx) {
       tono: "normal",
       clase: "agentes",
       destino: { tipo: "agentes" },
-      agente: act && act.clase === "paso" ? { tipo: ultimo.tipoAgente, verbo: act.verbo, objeto: act.objeto, clasePaso: act.clasePaso } : act ? { tipo: ultimo.tipoAgente, verbo: act.verbo === "Escribiendo la respuesta" ? "escribiendo" : act.verbo } : undefined,
+      agente: act && (act.clase === "paso" || act.clase === "fondo") ? { tipo: ultimo.tipoAgente, verbo: act.verbo, objeto: act.objeto, clasePaso: act.clasePaso } : act ? { tipo: ultimo.tipoAgente, verbo: act.verbo === "Escribiendo la respuesta" ? "escribiendo" : act.verbo } : undefined,
     });
     return;
   }

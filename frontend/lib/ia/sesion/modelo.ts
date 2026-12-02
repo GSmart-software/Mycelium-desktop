@@ -238,7 +238,8 @@ export type ClaseActividad =
   | "error"
   | "limite"
   | "terminada"
-  | "terminado"; // un subagente que ya devolvió su resultado
+  | "terminado" // un subagente que ya devolvió su resultado
+  | "fondo"; // un subagente que espera algo suyo en segundo plano (`DEF-231`)
 
 export type VistaAgente = {
   id: IdAgente;

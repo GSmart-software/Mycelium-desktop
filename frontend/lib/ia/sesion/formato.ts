@@ -216,7 +216,7 @@ export function fraseDeActividad(a: Pick<Actividad, "verbo" | "objeto" | "clase"
   if (a.clase === "limite" && a.hora) frase += ` · vuelve ${horaEnPalabras(a.hora, ahora)}`;
   if (a.objeto) {
     const obj = objetoPlano(a.objeto);
-    frase += a.clase === "permiso" ? ` para ${obj}` : a.clase === "pregunta" ? `: ${obj}` : ` ${obj}`;
+    frase += a.clase === "permiso" ? ` para ${obj}` : a.clase === "pregunta" || a.clase === "fondo" ? `: ${obj}` : ` ${obj}`;
   }
   return frase;
 }
@@ -276,8 +276,12 @@ export function cuantoLleva(desde: number, ahora: number): string | undefined {
 
 /** Las actividades de alguien que trabaja: dicen lo que llevan y, en silencio, «sin novedades». */
 const CLASES_TRABAJA = new Set(["pensando", "escribiendo", "paso", "agentes"]);
-/** Las que esperan a la persona: dicen desde cuándo esperan. */
-const CLASES_ESPERA = new Set(["permiso", "pregunta", "terminal"]);
+/**
+ * Las que esperan algo que no es Claude: a la persona, o una tarea en segundo
+ * plano (un subagente, `DEF-231`). Dicen desde cuándo esperan; no hay «sin
+ * novedades»: no se espera que llegue nada.
+ */
+const CLASES_ESPERA = new Set(["permiso", "pregunta", "terminal", "fondo"]);
 
 /** ¿Esta actividad dice cuánto lleva? (Hace falta el reloj por minuto mientras se ve.) */
 export const actividadConTiempo = (clase: Actividad["clase"]) => !!clase && (CLASES_TRABAJA.has(clase) || CLASES_ESPERA.has(clase));

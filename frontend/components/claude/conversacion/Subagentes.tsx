@@ -63,7 +63,14 @@ export function Subagentes({ sesion, onAbrirAgente }: { sesion: IdSesion; onAbri
 
 const FilaSubagente = memo(function FilaSubagente({ a, reloj, onAbrir }: { a: VistaAgente; reloj: number; onAbrir?: (agente: IdAgente) => void }) {
   const espera = a.estado === "esperando_permiso" || a.estado === "esperando_respuesta";
-  const estado = a.estado === "esperando_permiso" ? "Espera tu permiso" : a.estado === "esperando_respuesta" ? "Te hace una pregunta" : "Trabajando";
+  const estado =
+    a.estado === "esperando_permiso"
+      ? "Espera tu permiso"
+      : a.estado === "esperando_respuesta"
+        ? "Te hace una pregunta"
+        : a.actividad?.clase === "fondo"
+          ? "Espera en segundo plano"
+          : "Trabajando";
   // Lo que hace ahora y lo que lleva: «Ejecutando npm test · 4 min» (`FUN-M-64`).
   const ahora = a.actividad ? fraseConTiempo(a.actividad, reloj) : "Empezando";
   const titulo = `${a.tipoAgente} · ${a.tarea} · ${estado} · ${ahora}`;

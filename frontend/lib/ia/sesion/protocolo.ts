@@ -328,6 +328,12 @@ export type EventoSesion =
       /** La transcripción del subagente, como la informa el motor al terminar (`agent-*.jsonl`). */
       transcripcion?: string;
     })
+  /**
+   * El turno del subagente terminó, pero el agente no: espera algo suyo en
+   * segundo plano (un comando con `run_in_background`, `DEF-231`). Sigue
+   * trabajando; su `agente_fin` llega cuando de verdad termina.
+   */
+  | (Base & { tipo: "agente_espera"; agente: IdAgente })
   | (Base & { tipo: "reintento"; intento: number; maximo?: number; a_las?: number; motivo?: string })
   | (Base & { tipo: "error"; mensaje: string; codigo?: string })
   | (Base & { tipo: "limite_alcanzado"; ventana: string; vuelve?: string })

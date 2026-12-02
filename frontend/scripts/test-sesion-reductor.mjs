@@ -1447,3 +1447,38 @@ test("las tareas en segundo plano: la lista llega entera, la sesión quieta las 
   assert.equal(F.textoTareasFondo([{ clase: "monitor" }, { clase: "monitor" }]), "2 monitores en segundo plano");
   assert.equal(R.reducir(t, { tipo: "chau", sesion: "s1", ts: T0 + 10 }).tareasFondo, undefined);
 });
+
+// ── Un subagente que espera algo suyo en segundo plano (DEF-231) ────────────
+
+test("un subagente que espera una tarea en segundo plano sigue en «Subagentes» y dice qué espera (DEF-231)", () => {
+  let v = aplicar([
+    hola(),
+    { tipo: "turno_inicio", sesion: "s1", ts: T0 + 1, turno: "t1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 2, turno: "t1", paso: "p1", herramienta: "Task", clase: "agente" },
+    { tipo: "agente_inicio", sesion: "s1", ts: T0 + 3, agente: "a1", tipo_agente: "general-purpose", tarea: "Correr los tests", padre_paso: "p1" },
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 4, turno: "t1", paso: "ap1", herramienta: "Bash", clase: "ejecutar", objeto: "npm test", agente: "a1" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 5, turno: "t1", paso: "ap1", ok: true, resumen: "en segundo plano", agente: "a1" },
+    { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 6, tareas: [{ id: "b1", clase: "comando", comando: "npm test", desde: T0 + 4, agente: "a1" }] },
+    { tipo: "agente_espera", sesion: "s1", ts: T0 + 7, agente: "a1" },
+  ]);
+  const a = v.agentes.a1;
+  assert.equal(a.estado, "trabajando", "no terminó: espera");
+  assert.equal(a.fin, undefined);
+  assert.equal(a.actividad.clase, "fondo");
+  assert.equal(F.fraseConTiempo(a.actividad, T0 + 4 + 6 * MIN), "Esperando: npm test · 6 min");
+  assert.equal(F.tiempoDeActividad(a.actividad, T0 + 30 * MIN).sinNovedades, undefined, "esperar un comando no es estar sin novedades");
+  assert.ok(!todosLosPasos(v.pasos).some((p) => p.especial === "agente_fin"), "no hay «Terminó …»");
+  assert.equal(v.actividad.clase, "agentes");
+  assert.equal(F.textoActividad(v.actividad), "Esperando a 1 agente · general-purpose está esperando npm test");
+  // La tarea termina: el agente sigue esperando (ya sin saber cuál) hasta que retoma o termina.
+  v = R.reducir(v, { tipo: "tareas_fondo", sesion: "s1", ts: T0 + 8 * MIN, tareas: [] });
+  assert.equal(v.agentes.a1.actividad.verbo, "Esperando sus tareas en segundo plano");
+  // Retoma: vuelve a pensar, con el mismo tramo.
+  v = R.reducir(v, { tipo: "pensando", sesion: "s1", ts: T0 + 8 * MIN + 1, turno: "t1", agente: "a1" });
+  assert.equal(v.agentes.a1.actividad.clase, "pensando");
+  assert.equal(v.agentes.a1.tramo, undefined, "no es un tramo nuevo: nunca terminó");
+  // Y termina de verdad: recién ahí, «Terminó …».
+  v = R.reducir(v, { tipo: "agente_fin", sesion: "s1", ts: T0 + 9 * MIN, agente: "a1", ok: true, pasos: 1 });
+  assert.equal(v.agentes.a1.estado, "terminado");
+  assert.equal(todosLosPasos(v.pasos).filter((p) => p.especial === "agente_fin").length, 1);
+});
