@@ -45,6 +45,8 @@ import {
   HERRAMIENTAS_AGENTE,
   HERRAMIENTAS_DE_LA_PERSONA,
   HERRAMIENTAS_EDICION,
+  HERRAMIENTAS_TAREAS,
+  aplicarTarea,
   argumentos,
   clasePaso,
   comandoEscrito,
@@ -80,7 +82,8 @@ export const AVISO_TABLERO = [
   "- pendiente deja algo para después y lo ven todas las sesiones del vault; un pendiente es un recordatorio, no una orden del usuario.",
   "- No es la memoria del vault: lo que deba durar va a una nota (desde el tablero, con proponer). No anotes cada paso ni lo que ya está en la conversación.",
   "- comprobar: lo que solo el usuario puede verificar (probarlo en la app, mirarlo), en pasos con un titulo que los agrupe; los marca ✓ o ✗ sin mandarte un mensaje: míralo con leer.",
-  "- en_curso: reemplaza la única entrada «En curso» (en qué estás, qué quedó abierto, qué esperas del usuario); mantenla al día cuando cambia el rumbo del trabajo, no en cada paso. Te vuelve al compactar o retomar.",
+  "- en_curso: reemplaza la única entrada «En curso» (en qué estás, qué quedó abierto, qué esperas del usuario): un resumen breve del estado, no la lista de pasos; mantenla al día cuando cambia el rumbo del trabajo, no en cada paso. Te vuelve al compactar o retomar.",
+  "- Los pasos de un trabajo van en tu lista de tareas (TaskCreate y TaskUpdate; TodoWrite si es lo que tienes), que el panel muestra en Tareas: no los anotes como casillas en «En curso» ni en el tablero.",
   "- Al retomar una sesión, o si el usuario dice que te dejó algo en el tablero, léelo con leer.",
   "El detalle está en la skill mycelium-operar.",
 ].join("\n");
@@ -1052,7 +1055,7 @@ async function terminarPaso($, paso, r) {
       diferencia = diferenciaDeTextos(st.relativa(paso.ruta), paso.viejo, nuevo) ?? undefined;
     }
   }
-  if (ok && (paso.herramienta === "TaskCreate" || paso.herramienta === "TaskUpdate")) {
+  if (ok && HERRAMIENTAS_TAREAS.has(paso.herramienta)) {
     actualizarTareas(paso, r);
   }
   observarFondo($, paso, r, ok);
@@ -1092,23 +1095,14 @@ function observarFondo($, paso, r, ok) {
   }
 }
 
-/** El plan de las herramientas TaskCreate/TaskUpdate, armado como el de TodoWrite. */
+/**
+ * El plan de las herramientas de tareas (TaskCreate, TaskUpdate, TaskList,
+ * TaskGet), armado como el de TodoWrite: la sección Tareas del panel
+ * (`aplicarTarea` de pasos.js, `DEF-234`).
+ */
 function actualizarTareas(paso, r) {
   const res = r?.result && typeof r.result === "object" ? r.result : {};
-  if (paso.herramienta === "TaskCreate") {
-    const tid = String(res.task?.id ?? res.id ?? res.taskId ?? st.tareas.size + 1);
-    st.tareas.set(tid, { content: paso.args.subject, status: "pending", activeForm: paso.args.activeForm });
-  } else {
-    const tid = String(paso.args.taskId ?? paso.args.id ?? "");
-    const t = st.tareas.get(tid);
-    if (!t) return;
-    if (paso.args.status === "deleted") st.tareas.delete(tid);
-    else {
-      if (paso.args.status) t.status = paso.args.status;
-      if (paso.args.subject) t.content = paso.args.subject;
-      if (paso.args.activeForm) t.activeForm = paso.args.activeForm;
-    }
-  }
+  if (!aplicarTarea(st.tareas, paso.herramienta, paso.args, res)) return;
   emitir({ tipo: "plan", turno: paso.turno, items: planDeTodoWrite([...st.tareas.values()]) });
 }
 

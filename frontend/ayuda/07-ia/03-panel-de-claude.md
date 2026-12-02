@@ -65,7 +65,8 @@ El botón **◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo p
 En el centro, tus mensajes y los de Claude van en globos; lo que Claude **hace** —leer, buscar,
 editar, ejecutar— va como pasos sobre una línea, entre los globos. Una edición se despliega para
 ver la diferencia. Encima del campo de escribir, la **línea de actividad** dice qué está haciendo
-ahora, y su chip abre **Tareas**: el plan de Claude y tus pendientes.
+ahora, y su chip abre **Tareas**: el plan de Claude (su lista de tareas, que avanza sola mientras
+trabaja) y tus pendientes.
 
 - **Cuánto lleva y qué espera**: un paso en curso dice cuánto lleva, en minutos («Ejecutando
   `npm test` · 4 min · desde 14:22»), en la conversación, en la línea de actividad y en la fila de
@@ -186,7 +187,7 @@ se lo dice, con cuándo conviene anotar algo (para eso, el control de la IA tien
 encendido en el vault, en **Configuración → Vault**).
 
 **En curso**, arriba de todo, dice en qué está Claude: lo que hace, lo que quedó abierto y qué
-espera de ti, en pocas líneas. Es una sola entrada que Claude reemplaza cuando cambia el rumbo
+espera de ti, en pocas líneas: un resumen, no la lista de pasos (esa está en **Tareas**). Es una sola entrada que Claude reemplaza cuando cambia el rumbo
 del trabajo; tú la lees, no la editas. Si es larga, **Ver más** la muestra entera. Cuando la
 sesión se compacta o la retomas, Mycelium le devuelve a Claude el tablero entero (con esto
 primero, y lo que dejaste en las demás secciones), para que sepa en qué estaba.

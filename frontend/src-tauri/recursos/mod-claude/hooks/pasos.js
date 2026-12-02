@@ -251,6 +251,84 @@ export function salidaRecortada(r) {
   return `${texto.slice(0, TOPE_SALIDA)}\n… [${texto.length - TOPE_SALIDA} caracteres más]`;
 }
 
+/**
+ * Las herramientas de la lista de tareas de Claude Code que la cambian o la
+ * muestran entera (`DEF-234`): TaskCreate y TaskUpdate la cambian; TaskList y
+ * TaskGet traen lo que el motor tiene, y sirven para ponerse al día.
+ */
+export const HERRAMIENTAS_TAREAS = new Set(["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]);
+
+/**
+ * Aplica a `mapa` (id → `{ content, status, activeForm }`, la forma de un
+ * elemento de TodoWrite) una llamada de tareas que salió bien, con su entrada
+ * (`args`) y su resultado estructurado (`res`, el `result` del motor). Devuelve
+ * si la lista cambió.
+ *
+ * - TaskCreate: el id lo da el resultado (`task.id`); si no viene, el siguiente.
+ * - TaskUpdate: si el motor dice que no se pudo (`success: false`), nada. Una
+ *   tarea que este proceso no vio crear (una sesión retomada, una llamada que
+ *   no pasó por el hook) entra si la llamada trae el título; si no, espera a
+ *   que un TaskList o un TaskGet la traiga.
+ * - TaskList: reemplaza la lista por la del motor (conserva la forma activa).
+ * - TaskGet: actualiza esa tarea.
+ */
+export function aplicarTarea(mapa, herramienta, args, res) {
+  const a = args && typeof args === "object" ? args : {};
+  const r = res && typeof res === "object" ? res : {};
+  const texto = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+  if (herramienta === "TaskCreate") {
+    const titulo = texto(r.task?.subject) ?? texto(a.subject);
+    if (!titulo) return false;
+    const id = String(r.task?.id ?? r.id ?? r.taskId ?? siguienteIdTarea(mapa));
+    mapa.set(id, { content: titulo, status: "pending", ...(texto(a.activeForm) ? { activeForm: a.activeForm } : {}) });
+    return true;
+  }
+  if (herramienta === "TaskUpdate") {
+    if (r.success === false) return false;
+    const id = String(a.taskId ?? a.id ?? r.taskId ?? "");
+    if (!id) return false;
+    if (a.status === "deleted") return mapa.delete(id);
+    let t = mapa.get(id);
+    if (!t) {
+      if (!texto(a.subject)) return false;
+      t = { content: a.subject, status: "pending" };
+      mapa.set(id, t);
+    }
+    if (typeof a.status === "string") t.status = a.status;
+    if (texto(a.subject)) t.content = a.subject;
+    if (texto(a.activeForm)) t.activeForm = a.activeForm;
+    return true;
+  }
+  if (herramienta === "TaskList") {
+    if (!Array.isArray(r.tasks)) return false;
+    const antes = new Map(mapa);
+    mapa.clear();
+    for (const t of r.tasks) {
+      if (!t || t.id === undefined || !texto(t.subject)) continue;
+      const id = String(t.id);
+      const forma = antes.get(id)?.activeForm;
+      mapa.set(id, { content: t.subject, status: t.status ?? "pending", ...(forma ? { activeForm: forma } : {}) });
+    }
+    return true;
+  }
+  if (herramienta === "TaskGet") {
+    const t = r.task;
+    if (!t || t.id === undefined || !texto(t.subject)) return false;
+    const id = String(t.id);
+    const forma = mapa.get(id)?.activeForm;
+    mapa.set(id, { content: t.subject, status: t.status ?? "pending", ...(forma ? { activeForm: forma } : {}) });
+    return true;
+  }
+  return false;
+}
+
+/** El id que el motor le daría a la próxima tarea (numera 1, 2, 3…). */
+function siguienteIdTarea(mapa) {
+  let max = 0;
+  for (const id of mapa.keys()) if (/^\d+$/.test(id)) max = Math.max(max, Number(id));
+  return max + 1;
+}
+
 /** El plan de TodoWrite, en la forma del protocolo. */
 export function planDeTodoWrite(todos) {
   if (!Array.isArray(todos)) return [];

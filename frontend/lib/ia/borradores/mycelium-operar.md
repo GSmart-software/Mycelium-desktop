@@ -181,6 +181,12 @@ usuario y la herramienta `mycelium_tablero` para escribir en él. Fuera del pane
 abiertos, los próximos pasos y qué esperas del usuario, en pocas líneas. `en_curso` (con `texto`)
 la **reemplaza** entera; no es una lista que crece.
 
+- **Es un resumen breve del estado, no la lista de pasos.** Los pasos de un trabajo van en tu
+  **lista de tareas** (`TaskCreate` y `TaskUpdate`; `TodoWrite` si es la que tienes), que el
+  panel muestra en la sección **Tareas** y que el usuario ve avanzar. No los anotes como casillas
+  en «En curso» ni en otra parte del tablero: ahí no se tachan solos y la sección Tareas queda
+  vacía.
+
 - **Mantenla al día cuando cambia el rumbo** del trabajo (empiezas otra parte, terminas una,
   quedas esperando algo del usuario), **no en cada paso**: el rastro de la conversación ya
   cuenta los pasos.
