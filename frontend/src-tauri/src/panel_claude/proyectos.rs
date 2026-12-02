@@ -159,14 +159,80 @@ pub struct Anterior {
     pub actualizada: i64,
 }
 
-/// La misma carpeta, escrita con otras barras o (en Windows) otras mayúsculas.
+/// La misma carpeta, escrita con otras barras o (en Windows) otras mayúsculas,
+/// con el prefijo `\\?\` o a la manera de Git Bash (`/c/Users/…`).
 fn misma_carpeta(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
-        let s = s.replace('\\', "/");
-        let s = s.trim_end_matches('/').to_string();
-        if cfg!(windows) { s.to_lowercase() } else { s }
+        let s = s.strip_prefix(r"\\?\").unwrap_or(s).replace('\\', "/");
+        let mut s = s.trim_end_matches('/').to_string();
+        if cfg!(windows) {
+            // `/c/Users/…` → `c:/Users/…`.
+            let b = s.as_bytes();
+            if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
+                s = format!("{}:{}", b[1] as char, &s[2..]);
+            }
+            s.to_lowercase()
+        } else {
+            s
+        }
     };
     norm(a) == norm(b)
+}
+
+/// Hasta dónde se busca el primer `cwd` de una transcripción (`DEF-235`).
+/// Casi siempre está en los primeros KB, pero Claude Code puede dejar antes
+/// líneas largas —`file-history-snapshot` de 25 KB cada una, o un primer
+/// mensaje con una imagen pegada, que lleva el `cwd` **después** del
+/// contenido— y con un tope de 256 KB esas sesiones no aparecían nunca.
+const LIMITE_CWD: usize = 8 * 1024 * 1024;
+
+/// El primer `cwd` de una transcripción de Claude Code. Busca la clave en los
+/// bytes y lee solo su texto, sin interpretar la línea entera: así sirve
+/// aunque la línea sea enorme o quede cortada. Dentro de un texto JSON las
+/// comillas van escapadas (`\"cwd\":`), así que `"cwd":` en crudo solo
+/// aparece como clave.
+pub fn cwd_de(ruta: &Path) -> Option<String> {
+    let mut f = File::open(ruta).ok()?;
+    let marca = b"\"cwd\":";
+    let mut buf: Vec<u8> = Vec::new();
+    let mut bloque = vec![0u8; CABEZA as usize];
+    // Desde dónde buscar la marca: lo anterior ya se miró.
+    let mut desde = 0usize;
+    loop {
+        let n = f.read(&mut bloque).ok()?;
+        buf.extend_from_slice(&bloque[..n]);
+        let ultimo = n == 0 || buf.len() >= LIMITE_CWD;
+        loop {
+            let Some(i) = buf[desde..].windows(marca.len()).position(|w| w == marca).map(|i| i + desde) else {
+                // La marca puede haber quedado cortada al final del bloque.
+                desde = buf.len().saturating_sub(marca.len() - 1).max(desde);
+                break;
+            };
+            let mut j = i + marca.len();
+            while buf.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
+                j += 1;
+            }
+            if j >= buf.len() {
+                desde = i; // el valor sigue en el próximo bloque
+                break;
+            }
+            if buf[j] != b'"' {
+                desde = i + 1;
+                continue;
+            }
+            match serde_json::Deserializer::from_slice(&buf[j..]).into_iter::<String>().next() {
+                Some(Ok(cwd)) => return Some(cwd),
+                Some(Err(e)) if e.is_eof() && !ultimo => {
+                    desde = i; // el texto sigue en el próximo bloque
+                    break;
+                }
+                _ => desde = i + 1,
+            }
+        }
+        if ultimo {
+            return None;
+        }
+    }
 }
 
 /// Si la transcripción `ruta` es de una sesión que corrió en `vault`: el
@@ -177,17 +243,7 @@ fn misma_carpeta(a: &str, b: &str) -> bool {
 /// esos caracteres (`Educación` y `Educaci-n`, `a b` y `a-b`) comparten la
 /// carpeta de `~/.claude/projects/`. Sin `cwd` legible, no se da por suya.
 pub fn es_del_vault(ruta: &Path, vault: &str) -> bool {
-    let Ok(f) = File::open(ruta) else { return false };
-    let mut cabeza = Vec::new();
-    if f.take(CABEZA).read_to_end(&mut cabeza).is_err() {
-        return false;
-    }
-    let marca = b"\"cwd\":";
-    cabeza
-        .split(|b| *b == b'\n')
-        .filter(|l| l.windows(marca.len()).any(|w| w == marca))
-        .find_map(|l| serde_json::from_slice::<Value>(l).ok()?.get("cwd")?.as_str().map(str::to_string))
-        .is_some_and(|cwd| misma_carpeta(&cwd, vault))
+    cwd_de(ruta).is_some_and(|cwd| misma_carpeta(&cwd, vault))
 }
 
 /// Las sesiones (`<uuid>.jsonl`) de la carpeta de un proyecto que corrieron en
@@ -1095,6 +1151,85 @@ mod tests {
         assert!(!es_del_vault(&r, r"C:\Notas\Educación"), "sin cwd no se da por suya");
         assert!(!es_del_vault(&d.join("no-existe.jsonl"), r"C:\Notas"));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// `DEF-235`: una sesión de la terminal cuyo primer `cwd` queda lejos del
+    /// principio no aparecía en la lista. La forma es la de una transcripción
+    /// real de esta PC (recortada): metadatos, trece `file-history-snapshot`
+    /// de ~26 KB y recién ahí la primera línea con `cwd`, a 325 KB.
+    #[test]
+    fn el_cwd_se_encuentra_aunque_este_lejos_del_principio() {
+        let d = temporal("cwd-lejos");
+        let vault = r"C:\Users\ana\AppData\Local\Temp\claude\C--x\scratchpad\vault-prueba-2.6.0";
+        let cwd = serde_json::to_string(vault).unwrap();
+        let foto = format!("{{\"type\":\"file-history-snapshot\",\"snapshot\":{{\"x\":\"{}\"}}}}\n", "a".repeat(26_000));
+        let r = d.join("s.jsonl");
+
+        // Metadatos y fotos de archivos antes del primer `cwd`.
+        let mut t = String::from("{\"type\":\"custom-title\",\"customTitle\":\"x\"}\n{\"type\":\"mode\",\"mode\":\"normal\"}\n");
+        for _ in 0..13 {
+            t.push_str(&foto);
+        }
+        t.push_str(&format!("{{\"type\":\"system\",\"cwd\":{cwd}}}\n"));
+        assert!(t.len() > CABEZA as usize);
+        std::fs::write(&r, &t).unwrap();
+        assert_eq!(cwd_de(&r).as_deref(), Some(vault));
+        assert!(es_del_vault(&r, vault));
+
+        // El primer mensaje con una imagen pegada: el `cwd` va después del contenido.
+        let imagen = "QUJD".repeat(300_000);
+        std::fs::write(
+            &r,
+            format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"image\",\"source\":{{\"data\":\"{imagen}\"}}}}]}},\"cwd\":{cwd}}}\n"),
+        )
+        .unwrap();
+        assert!(es_del_vault(&r, vault));
+
+        // La marca y el valor partidos en el borde de un bloque de lectura.
+        for corte in [3usize, 6, 9, 20] {
+            let relleno = (CABEZA as usize) - corte;
+            std::fs::write(&r, format!("{}\n{{\"cwd\":{cwd}}}\n", "x".repeat(relleno - 1))).unwrap();
+            assert!(es_del_vault(&r, vault), "corte {corte}");
+        }
+
+        // Un `cwd` escapado dentro de un texto no cuenta; el de verdad, sí.
+        std::fs::write(&r, format!("{{\"type\":\"user\",\"message\":\"{{\\\"cwd\\\":\\\"C:\\\\\\\\Otro\\\"}}\",\"cwd\":{cwd}}}\n")).unwrap();
+        assert_eq!(cwd_de(&r).as_deref(), Some(vault));
+
+        // A la manera de Git Bash (Windows).
+        assert!(!cfg!(windows) || misma_carpeta("/c/Users/ana/v", r"C:\Users\ana\v"));
+        assert!(misma_carpeta(r"\\?\C:\Users\ana\v", r"C:\Users\ana\v"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// `DEF-235`, de punta a punta: la carpeta de proyecto de un vault con
+    /// puntos y guiones (`vault-prueba-2.6.0` → `vault-prueba-2-6-0`) se
+    /// encuentra y su sesión de la terminal se lista, con el `cwd` lejos.
+    #[test]
+    fn una_sesion_de_la_terminal_de_un_vault_con_puntos_se_lista() {
+        let base = temporal("lista-puntos");
+        let vault = base.join("scratchpad").join("vault-prueba-2.6.0");
+        let vault_s = vault.to_string_lossy().to_string();
+        let proyectos = base.join("projects");
+        let carpeta = proyectos.join(carpeta_proyecto(&vault_s));
+        assert!(carpeta.to_string_lossy().ends_with("scratchpad-vault-prueba-2-6-0"));
+        std::fs::create_dir_all(&carpeta).unwrap();
+        let id = "7d2468d4-7b2a-44ef-9c5d-05907b97f197";
+        let mut t = String::new();
+        for _ in 0..13 {
+            t.push_str(&format!("{{\"type\":\"file-history-snapshot\",\"snapshot\":{{\"x\":\"{}\"}}}}\n", "a".repeat(26_000)));
+        }
+        t.push_str(&format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"hola desde la terminal\"}},\"cwd\":{},\"timestamp\":\"2026-12-02T03:50:36.899Z\"}}\n",
+            serde_json::to_string(&vault_s).unwrap()
+        ));
+        std::fs::write(carpeta.join(format!("{id}.jsonl")), t).unwrap();
+
+        let dir = buscar_proyecto(&proyectos, &format!("{vault_s}/")).expect("la carpeta del proyecto");
+        let s = sesiones_de(&dir, &vault_s);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert_eq!(s[0].id, id);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// Una transcripción con la forma real de `agent-*.jsonl` (recortada).

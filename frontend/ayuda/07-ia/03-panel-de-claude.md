@@ -47,6 +47,8 @@ sesión, con lo anterior a la vista.
 La lista no se actualiza sola: se lee al abrir el panel y cuando creas, retomas o renombras una
 sesión. Si empezaste una en la terminal de Claude Code (en la carpeta del vault), pulsa
 **Recargar** (↻, arriba del panel) para que aparezca; aparece después de su primer mensaje.
+Mientras lee, el botón da una vuelta y queda deshabilitado; al terminar, un aviso dice cuántas
+sesiones hay («Lista actualizada: 5 sesiones») o por qué no se pudo leer la lista.
 
 - **Clic**: la muestra en esta pestaña. **Ctrl+clic** o **clic con la rueda**: en una pestaña
   nueva. **Ctrl+Alt+clic**: al lado, dividiendo el panel.

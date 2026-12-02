@@ -25,6 +25,7 @@ import {
   refrescarSesiones,
   terminarSesion,
   textoBorrarSesion,
+  textoListaRecargada,
   type ModoAbrir,
   type Navegar,
   type Origen,
@@ -35,6 +36,7 @@ import { esBorrador } from "@/lib/claude/pestana";
 import { tituloElegido } from "@/lib/claude/titulo";
 import type { IdAgente, IdSesion } from "@/lib/ia/sesion/protocolo";
 import { useClaudeUi } from "@/stores/claudeUiStore";
+import { avisar } from "@/stores/avisosStore";
 import { useConfirmarStore } from "@/stores/confirmarStore";
 import { porDecidirAbiertas } from "@/lib/ia/sesion/tableroLogica";
 import { usePanelClaude } from "@/stores/panelClaudeStore";
@@ -58,6 +60,9 @@ type Props = {
   /** En una ventana desprendida no hay pestañas: abrir otra sesión la desprende. */
   ventanaPropia?: boolean;
 };
+
+/** Lo que tarda la vuelta del ícono de Recargar (la misma que en el CSS). */
+const VUELTA_MS = 600;
 
 /** Una sesión como la dibuja la red. */
 type Fila = {
@@ -110,10 +115,17 @@ export function PanelSesiones({
   const [hayRelativas, setHayRelativas] = useState(false);
   // La lista no se vigila sola: se pide al abrir y con este botón (`DEF-230`,
   // decisión del usuario: nada de comprobaciones en segundo plano).
+  // Mientras lee, el botón queda deshabilitado y su ícono da una vuelta; al
+  // terminar, un aviso cuenta cuántas hay o por qué no se pudo (`DEF-235`).
+  // La vuelta dura lo mismo aunque la lista llegue antes: si no, no se ve.
   const [recargando, setRecargando] = useState(false);
   const recargar = () => {
+    if (recargando) return;
     setRecargando(true);
-    void refrescarSesiones().finally(() => setRecargando(false));
+    void Promise.all([refrescarSesiones(), new Promise((r) => setTimeout(r, VUELTA_MS))]).then(([r]) => {
+      setRecargando(false);
+      avisar(textoListaRecargada(r));
+    });
   };
   // El reloj de «hace X» y de lo que lleva cada sesión (`FUN-M-64`) corre solo
   // con las líneas a la vista (no plegado a la tira): uno para todas las filas.
@@ -347,9 +359,9 @@ export function PanelSesiones({
         </button>
         <button
           type="button"
-          className={styles.icbtn}
-          title="Recargar la lista de sesiones del vault"
-          aria-label="Recargar la lista de sesiones"
+          className={`${styles.icbtn} ${recargando ? styles.recargando : ""}`}
+          title={recargando ? "Leyendo la lista de sesiones…" : "Recargar la lista de sesiones del vault"}
+          aria-label={recargando ? "Leyendo la lista de sesiones" : "Recargar la lista de sesiones"}
           aria-busy={recargando}
           disabled={recargando}
           onClick={recargar}
