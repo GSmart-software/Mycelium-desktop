@@ -20,6 +20,7 @@
 import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
 import { canjearToken, crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
+import { conciliar, finDeAviso, listaDeTareas, tareaDeResultado, tareaDetenida } from "./fondo.js";
 import { TOPE_PEDIDO, alcanceSiempre, cubre, describirRuta } from "./permisos.js";
 import {
   crearMods,
@@ -217,12 +218,16 @@ const st = {
   bash: null,
   /** El `!` que corre (visto su `<bash-input>`), hasta su salida: { id }. */
   bashCorriendo: null,
+  /** Las tareas en segundo plano (`fondo.js`, `FUN-M-64`): id → tarea. */
+  fondo: new Map(),
 };
 
 const emitir = (ev) => st.canal?.emitir(ev);
 /** La interfaz de los otros mods (`mods.js`, capacidad `mods`). */
 const mods = crearMods(emitir);
 const turnoActual = () => st.turno ?? st.ultimoTurno ?? "sin-turno";
+/** La lista de tareas en segundo plano, entera (`FUN-M-64`): cada cambio manda la lista nueva. */
+const emitirFondo = () => emitir({ tipo: "tareas_fondo", tareas: listaDeTareas(st.fondo) });
 
 /** @type {import("claude-code").Register} */
 export const register = (on) => {
@@ -278,7 +283,12 @@ export const register = (on) => {
       if (!e.isMeta) texto = e.command ? `/${e.command.name}${e.command.args ? ` ${e.command.args}` : ""}` : e.text;
       // El aviso del motor de que terminó un subagente o un comando en segundo
       // plano no lo escribió la persona (`DEF-223`): no lleva globo del usuario.
-      if (!e.command && esAvisoDeTarea(e.text)) texto = "";
+      if (!e.command && esAvisoDeTarea(e.text)) {
+        texto = "";
+        // Si avisa que terminó una tarea en segundo plano, sale de la lista.
+        const fin = finDeAviso(e.text);
+        if (fin && st.fondo.delete(fin.id)) emitirFondo();
+      }
       // El pedido de un comando que corrió la pestaña: ya se ve como comando.
       const reciente = st.comandoReciente;
       if (e.command && reciente && reciente.nombre === e.command.name && Date.now() <= reciente.hasta) {
@@ -609,6 +619,18 @@ export const register = (on) => {
     try {
       const ag = st.agentes.get(e.agent_id);
       if (ag && e.agent_transcript_path) ag.transcripcion = e.agent_transcript_path;
+      if (st.activo && conciliar(st.fondo, e.background_tasks, Date.now())) emitirFondo();
+    } catch {
+      // Observar.
+    }
+    return next(e);
+  });
+
+  // Al terminar cada turno, el motor dice qué sigue en segundo plano
+  // (`background_tasks`): lo que ya no está terminó (`FUN-M-64`, `fondo.js`).
+  on("classic.Stop", async ($, e, next) => {
+    try {
+      if (st.activo && conciliar(st.fondo, e.background_tasks, Date.now())) emitirFondo();
     } catch {
       // Observar.
     }
@@ -947,6 +969,7 @@ async function terminarPaso($, paso, r) {
   if (ok && (paso.herramienta === "TaskCreate" || paso.herramienta === "TaskUpdate")) {
     actualizarTareas(paso, r);
   }
+  observarFondo(paso, r, ok);
   emitir({
     tipo: "paso_fin",
     turno: paso.turno,
@@ -959,6 +982,25 @@ async function terminarPaso($, paso, r) {
     ...(paso.agente ? { agente: paso.agente } : {}),
   });
   programarConsumo($);
+}
+
+/**
+ * Una tarea en segundo plano que empieza (un comando con `run_in_background`, un
+ * monitor) o que se detiene (`TaskStop`), por el resultado de su paso (`FUN-M-64`).
+ */
+function observarFondo(paso, r, ok) {
+  try {
+    if (!ok) return;
+    const nueva = tareaDeResultado(paso.herramienta, paso.args, r, paso.inicio, paso.agente);
+    if (nueva) {
+      st.fondo.set(nueva.id, nueva);
+      emitirFondo();
+    }
+    const detenida = tareaDetenida(paso.herramienta, paso.args, r);
+    if (detenida && st.fondo.delete(detenida)) emitirFondo();
+  } catch {
+    // Observar.
+  }
 }
 
 /** El plan de las herramientas TaskCreate/TaskUpdate, armado como el de TodoWrite. */

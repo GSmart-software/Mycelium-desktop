@@ -25,12 +25,13 @@ import {
 } from "lucide-react";
 import type { Diferencia } from "@/lib/ia/sesion/protocolo";
 import { pasoDe, type Elemento, type Paso, type VistaSesion } from "@/lib/ia/sesion/modelo";
-import { duracion, esNotaDelVault, gerundio, horaLarga, participio } from "@/lib/ia/sesion/formato";
+import { cuantoLleva, duracion, esNotaDelVault, gerundio, horaCorta, horaLarga, participio } from "@/lib/ia/sesion/formato";
 import { nodoDePaso } from "@/lib/ia/sesion/reductor";
 import { useSyncStore } from "@/stores/syncStore";
 import { Objeto, SIN_GUARDAR, type AbrirNota } from "./util";
 import { FijarNota } from "./Fijar";
 import { PreviasDePasos } from "./VistasPrevias";
+import { useMinuto } from "../useMinuto";
 import s from "./Conversacion.module.css";
 
 const ICONO = {
@@ -151,6 +152,13 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
   const { vista, abrir } = ctx;
   const esEdicion = (p.clase === "editar" || p.clase === "escribir") && !!p.diferencia;
   const [abierto, setAbierto] = useState(() => esEdicion && ctx.primerasEdiciones.has(p.id));
+  // Lo que lleva un paso en curso, con el reloj por minuto compartido: solo
+  // mientras está en curso (`FUN-M-64`). Un paso terminado no se suscribe.
+  const ahora = useMinuto(pasos.some((x) => x.estado === "en_curso") && p.especial !== "reintento" && p.especial !== "aviso");
+  const desdeYLleva = (inicio: number) => {
+    const lleva = cuantoLleva(inicio, ahora);
+    return lleva ? `${lleva} · desde ${horaCorta(inicio)}` : `desde ${horaLarga(inicio)}`;
+  };
   const nodo = nodoDePaso(p);
   if (p.especial === "agente_fin") return <FinDeAgente p={p} nodo={nodo} onAbrirAgente={ctx.onAbrirAgente} />;
   const Icono =
@@ -176,7 +184,7 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
   if (p.especial === "pensar") {
     verbo = enCurso ? "Pensando…" : "Pensó";
     objeto = null;
-    meta = enCurso ? `desde ${horaLarga(p.inicio)}` : duracion((p.fin ?? p.inicio) - p.inicio);
+    meta = enCurso ? desdeYLleva(p.inicio) : duracion((p.fin ?? p.inicio) - p.inicio);
     metaDur = !enCurso;
   } else if (p.especial === "reintento") {
     verbo = p.texto ?? "La API no respondió.";
@@ -232,10 +240,10 @@ function LineaPaso({ pasos, ctx }: { pasos: Paso[]; ctx: ContextoRastro }) {
     objeto = n > 1 ? "en paralelo" : (ids[0] && vista.agentes[ids[0]]?.tipoAgente) || null;
     const inicio = Math.min(...pasos.map((x) => x.inicio));
     const fin = Math.max(...pasos.map((x) => x.fin ?? x.inicio));
-    meta = curso ? `desde ${horaLarga(inicio)}` : p.resumen ?? `${n === 1 ? "terminó" : "terminaron"} en ${duracion(fin - inicio)}`;
+    meta = curso ? desdeYLleva(inicio) : p.resumen ?? `${n === 1 ? "terminó" : "terminaron"} en ${duracion(fin - inicio)}`;
     extra = ids.length ? <Ramas ids={ids} ctx={ctx} /> : null;
   } else if (enCurso) {
-    meta = `desde ${horaLarga(p.inicio)}`;
+    meta = desdeYLleva(p.inicio);
   } else {
     const ms = (p.fin ?? p.inicio) - p.inicio;
     meta = p.resumen ? (codigo ? `${p.resumen} · ${duracion(ms)}` : p.resumen) : duracion(ms);
