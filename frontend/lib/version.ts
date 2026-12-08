@@ -240,6 +240,15 @@
  *
  *   **Minor**: capacidades nuevas. Ver `docs/estado/Version 2.11.0.md`.
  *
+ * - `2.11.1` — **ajustes del panel de Claude**: crear una sesión por su nombre (`FUN-S-53`),
+ *   mencionar notas con espacios (`DEF-241`), arrastrar archivos de fuera (`FUN-S-54`), la IA
+ *   quita lo suyo del tablero (`DEF-242`; framework de IA `2.9.1`), `DEF-237` a `DEF-240`, la
+ *   ventana que no se dejaba arrastrar (`DEF-243`), el modo claro rehecho (`DEF-244`, `DEF-245`) y
+ *   los separadores entre paneles (`FUN-S-55`) y mover
+ *   archivos que no son notas (`FUN-S-56`, `DEF-247`).
+ *
+ *   **Patch**: corrige y completa lo que existe. Ver `docs/estado/Version 2.11.1.md`.
+ *
  * OJO: `FRAMEWORK_IA_VERSION` (`lib/ia/versionFramework.ts`) versiona las instrucciones
  * que se generan en el vault y es INDEPENDIENTE de esta versión. La deuda que
  * anotaba esta nota desde la 1.6.0 —la IA no conocía los `.base` ni los
@@ -248,4 +257,4 @@
  * no se edita a mano. Con la `2.3.0` va por **1.7.0**: una skill por
  * herramienta y el MCP de control.
  */
-export const APP_VERSION = "2.11.0";
+export const APP_VERSION = "2.11.1";

@@ -147,15 +147,15 @@
 }
 
 :root:not([data-dark='true']) {
-  --mic-glow-texto:     color-mix(in srgb, var(--mic-glow) 45%, var(--mic-text-primary));
+  --mic-glow-texto:     color-mix(in srgb, var(--mic-glow) 30%, var(--mic-text-primary));
   /* `DEF-095`: Hifa en crudo pasa sobre el lienzo pero no sobre el fondo teñido
      de un callout (4.35:1 medido). Mezclada con la tinta, como los títulos,
      pasa en los dos y sigue leyéndose como enlace. */
   --mic-enlace:         color-mix(in srgb, var(--mic-accent) 72%, var(--mic-text-primary));
   --mic-focus:          var(--mic-accent);
-  --mic-marco-glow:     color-mix(in srgb, var(--mic-raw-glow) 60%, var(--mic-raw-mist));
-  --mic-marco-acento:   color-mix(in srgb, var(--mic-raw-glow) 80%, var(--mic-raw-mist));
-  --mic-marco-inactivo: 0.7;
+  --mic-marco-glow:     color-mix(in srgb, var(--mic-raw-glow) 35%, var(--mic-raw-mist));
+  --mic-marco-acento:   color-mix(in srgb, var(--mic-raw-glow) 70%, var(--mic-raw-mist));
+  --mic-marco-inactivo: 0.8;
   /* El gris del texto está pensado para el lienzo claro; sobre el marco, que
      sigue oscuro, no se leía. Niebla mezclada con el marco: 5.8-6.5:1. */
   --mic-marco-texto:    color-mix(in srgb, var(--mic-raw-mist) 78%, var(--mic-bg-sidebar));
@@ -167,13 +167,13 @@
    (.mic-resaltado). Sale del ámbar de los avisos de cada tema —el «marcador
    amarillo» de siempre— y no del brillo, que ya es el color del buscador: un
    resaltado escrito no tiene que confundirse con una coincidencia de búsqueda.
-   El texto sigue en la tinta, así que el contraste lo da ella: en claro, el
-   ámbar diluido queda casi crema; en oscuro, más bajo para no encandilar. */
+   El texto sigue en la tinta, así que el contraste lo da ella: en claro es un
+   amarillo de marcador, porque el ámbar diluido quedaba marrón (`DEF-244`); en oscuro, más bajo para no encandilar. */
 :root {
   --mic-resaltado: color-mix(in srgb, var(--mic-amber-icon) 30%, transparent);
 }
 :root:not([data-dark='true']) {
-  --mic-resaltado: color-mix(in srgb, var(--mic-amber-icon) 38%, transparent);
+  --mic-resaltado: color-mix(in srgb, #FFD84D 55%, transparent);
 }
 
 /* ── Fondo del código en modo claro (`DEF-091`) ──────────────────────
@@ -184,7 +184,7 @@
    para fondo claro— sobre fondo oscuro. Ahora cada paleta está sobre el fondo
    para el que se diseñó. En oscuro no cambia nada. */
 :root:not([data-dark='true']) {
-  --mic-bg-code: color-mix(in srgb, var(--mic-raw-ink) 7%, var(--mic-raw-canvas));
+  --mic-bg-code: color-mix(in srgb, var(--mic-raw-ink) 5%, var(--mic-bg-canvas));
 }
 
 /* ── Diagramas Mermaid (`DEF-142`) ─────────────────────────────────
@@ -208,17 +208,38 @@
   --mic-mermaid-texto:  var(--mic-text-primary);
 }
 
+/* ── Modo claro (`DEF-244`) ───────────────────────────────────────
+   - grafo-fondo: en oscuro, Esporo profundo, como siempre. En claro el lienzo
+     de la nota: era un rectángulo casi negro en medio de una pantalla clara.
+   - titulo-degradado: el del título de la nota. En claro el Brote crudo no se
+     leía: se hunde en la tinta.
+   - marco-aviso: los avisos de la barra de estado sobre el marco. Solo lo usa el
+     modo claro; las atmósferas de marco claro lo oscurecen. */
+:root {
+  /* Los separadores que se arrastran (`FUN-S-55`): en reposo y al usarlos. */
+  --mic-separador:        color-mix(in srgb, var(--mic-text-muted) 27%, var(--mic-bg-surface));
+  --mic-separador-activo: var(--mic-accent);
+  --mic-grafo-fondo:      var(--mic-raw-base-deep);
+  --mic-titulo-degradado: linear-gradient(90deg, var(--mic-glow), var(--mic-accent));
+  --mic-marco-aviso:      var(--mic-diagnostico);
+}
+:root:not([data-dark='true']) {
+  --mic-grafo-fondo:      var(--mic-bg-canvas);
+  --mic-titulo-degradado: linear-gradient(90deg, color-mix(in srgb, var(--mic-glow) 55%, var(--mic-text-primary)), var(--mic-accent));
+  --mic-marco-aviso:      #FFC978;
+}
+
 /* ── Tema por defecto: Bioluminiscencia — modo claro (verde agua + azul) ──
    Chrome oscuro teal-azul + contenido claro frío + acentos cian. */
 [data-theme='bioluminiscencia'] {
   --mic-raw-base:       #0C4A57;   /* rail / topbar / sidebar */
   --mic-raw-base-deep:  #08323D;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
-  --mic-raw-accent:     #0E7C8C;   /* botones y enlaces (teal legible) */
+  --mic-raw-accent:     #0A6573;   /* botones y enlaces (teal legible) */
   --mic-raw-glow:       #16B8C9;   /* highlights, cursor, tags (cian) */
-  --mic-raw-mist:       #E3EEF1;   /* paneles laterales */
-  --mic-raw-canvas:     #F1F6F7;   /* editor / fondo principal */
+  --mic-raw-mist:       #D8E5E7;   /* paneles laterales */
+  --mic-raw-canvas:     #EBF1F3;   /* editor / fondo principal */
   --mic-raw-ink:        #1F2D30;
-  --mic-raw-ink-muted:  #59696C;
+  --mic-raw-ink-muted:  #48575A;
 
   --mic-amber-icon:     #C9821E;
 }
@@ -226,14 +247,14 @@
 /* ── Tema secundario: Cantarela — modo claro (amarillo + marrón) ──
    Chrome oscuro marrón + contenido claro cálido + acentos ámbar. */
 [data-theme='cantarela'] {
-  --mic-raw-base:       #5A3408;   /* rail / topbar / sidebar */
-  --mic-raw-base-deep:  #3E2405;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
-  --mic-raw-accent:     #9A6212;   /* botones y enlaces (ámbar-marrón) */
+  --mic-raw-base:       #4D3820;   /* rail / topbar / sidebar */
+  --mic-raw-base-deep:  #38291A;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
+  --mic-raw-accent:     #7D500F;   /* botones y enlaces (ámbar-marrón) */
   --mic-raw-glow:       #D99A1F;   /* highlights, cursor, tags (dorado) */
-  --mic-raw-mist:       #FAF0DC;   /* paneles laterales */
-  --mic-raw-canvas:     #FBF7EE;   /* editor / fondo principal */
+  --mic-raw-mist:       #E8E1D3;   /* paneles laterales */
+  --mic-raw-canvas:     #F4F0E7;   /* editor / fondo principal */
   --mic-raw-ink:        #2C2620;
-  --mic-raw-ink-muted:  #6B5E4C;
+  --mic-raw-ink-muted:  #5E5240;
 
   --mic-amber-icon:     #C9821E;
 }
@@ -251,14 +272,14 @@
    poco más claro llega a 4.6:1; el glow sigue ≥3:1 sobre la nota (3.7) y los
    paneles (3.4). */
 [data-theme='amethystina'] {
-  --mic-raw-base:       #35195F;   /* rail / topbar / sidebar */
-  --mic-raw-base-deep:  #2A1349;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
+  --mic-raw-base:       #33264F;   /* rail / topbar / sidebar */
+  --mic-raw-base-deep:  #281D40;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
   --mic-raw-accent:     #6C3DBD;   /* botones y enlaces (violeta legible) */
   --mic-raw-glow:       #9860E8;   /* highlights, cursor, tags (violeta claro) */
-  --mic-raw-mist:       #EFE6F9;   /* paneles laterales */
-  --mic-raw-canvas:     #F7F3FC;   /* editor / fondo principal */
+  --mic-raw-mist:       #E4DFEB;   /* paneles laterales */
+  --mic-raw-canvas:     #F1EFF5;   /* editor / fondo principal */
   --mic-raw-ink:        #251E30;
-  --mic-raw-ink-muted:  #62577A;
+  --mic-raw-ink-muted:  #574D6C;
 
   --mic-amber-icon:     #C9821E;
 }
@@ -277,14 +298,14 @@
    sobre base con base #6E1414 y glow #C9541F. Así llega a 4.65:1, y el glow
    sigue ≥3:1 sobre la nota (3.6) y los paneles (3.3). */
 [data-theme='amanita'] {
-  --mic-raw-base:       #561010;   /* rail / topbar / sidebar */
-  --mic-raw-base-deep:  #4A0D0D;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
-  --mic-raw-accent:     #B81F2D;   /* botones y enlaces (rojo legible) */
-  --mic-raw-glow:       #D0602A;   /* highlights, cursor, tags (naranja cálido) */
-  --mic-raw-mist:       #F8E9E4;   /* paneles laterales */
-  --mic-raw-canvas:     #FCF6F3;   /* editor / fondo principal */
+  --mic-raw-base:       #431D1F;   /* rail / topbar / sidebar */
+  --mic-raw-base-deep:  #3D1A1C;   /* tinte de sombras y velos (el código usa su propio fondo en claro) */
+  --mic-raw-accent:     #A8323A;   /* botones y enlaces (rojo legible) */
+  --mic-raw-glow:       #C4561F;   /* highlights, cursor, tags (naranja cálido) */
+  --mic-raw-mist:       #EAE0DC;   /* paneles laterales */
+  --mic-raw-canvas:     #F5F0EE;   /* editor / fondo principal */
   --mic-raw-ink:        #2E2120;
-  --mic-raw-ink-muted:  #6F5652;
+  --mic-raw-ink-muted:  #644E4A;
 
   --mic-amber-icon:     #C9821E;
 }
@@ -495,9 +516,19 @@
    de un marco claro, como hace la atmósfera Niebla. Medido sobre patch: íconos
    5.5:1, texto de la barra de estado 5.5:1. */
 [data-theme='arrecife']:not([data-dark='true']) {
-  --mic-marco-glow:     var(--mic-raw-accent);
+  /* Nota, panel y marco en tres niveles, la nota lo más claro (`DEF-244`): con
+     los raw de la marca quedaba gris entre paneles blancos puros. */
+  --mic-bg-canvas:      #EFF2F7;
+  --mic-bg-surface:     #E1E6EE;
+  --mic-callout-tinta:  44%;   /* el verde de la marca no llegaba a 4.5:1 sobre el panel */
+  --mic-bg-sidebar:     #D0D7E2;
+  --mic-accent:         #235E71;
+  --mic-text-muted:     #4E5763;
+  --mic-border:         color-mix(in srgb, var(--mic-raw-ink) 17%, transparent);
+  --mic-marco-aviso:    color-mix(in srgb, #A8620A 60%, var(--mic-raw-ink));
+  --mic-marco-glow:     var(--mic-accent);
   --mic-marco-acento:   var(--mic-raw-glow);
-  --mic-marco-texto:    var(--mic-raw-ink-muted);
+  --mic-marco-texto:    color-mix(in srgb, var(--mic-raw-ink-muted) 60%, var(--mic-raw-ink));
   --mic-marco-inactivo: 0.75;
 }
 
@@ -506,9 +537,17 @@
    tinte: íconos en el acento 4.31:1 (≥3:1 de un objeto gráfico), texto de la
    barra de estado 6.63:1. */
 [data-theme='gsmart']:not([data-dark='true']) {
-  --mic-marco-glow:     var(--mic-raw-accent);
+  /* Tres niveles, sin blanco puro (`DEF-244`). */
+  --mic-bg-canvas:      #EDF2F9;
+  --mic-bg-surface:     #DEE7F3;
+  --mic-bg-sidebar:     #CCD9EC;
+  --mic-accent:         #1958AB;
+  --mic-glow:           #0A6A5F;
+  --mic-border:         color-mix(in srgb, var(--mic-raw-ink) 17%, transparent);
+  --mic-marco-aviso:    color-mix(in srgb, #A8620A 60%, var(--mic-raw-ink));
+  --mic-marco-glow:     var(--mic-accent);
   --mic-marco-acento:   var(--mic-raw-glow);
-  --mic-marco-texto:    var(--mic-raw-ink-muted);
+  --mic-marco-texto:    color-mix(in srgb, var(--mic-raw-ink-muted) 60%, var(--mic-raw-ink));
   --mic-marco-inactivo: 0.75;
 }
 
@@ -565,7 +604,6 @@
   --mic-callout-error-border:     #E5484D;
   --mic-callout-danger-border:    #E5484D;
   --mic-callout-question-border:  #B07CE8;
-  --mic-callout-bg:               var(--mic-raw-mist);
 }
 
 /* ── Estados de tarea (FUN-S-01) ──────────────────────────────── */
@@ -647,7 +685,6 @@
 
   /* Paneles laterales (los valores de runtime se inyectan como inline style) */
   --mic-panel-left-width:   240px;  /* fallback; sobreescrito por panelLayoutStore */
-  --mic-panel-handle-width: 4px;    /* columna del resize handle en el grid */
   --mic-panel-min-width:    160px;
   --mic-panel-transition:   160ms ease;
   /* Lo mínimo que se le deja a la nota en una ventana angosta: por debajo de
@@ -657,14 +694,13 @@
 }
 
 /* ── Arrecife en los dos modos (`FUN-M-51`) ──────────────────────
-   Sus bordes, su hover y sus semánticos. Va al FINAL del archivo a propósito:
+   Su hover y sus semánticos. Va al FINAL del archivo a propósito:
    los callouts y los estados de sync se definen en :root más arriba, con el
-   mismo peso que este selector, y gana el último. Los valores de oscuro
-   (borde y hover) están junto a su paleta y pesan más. Los colores de los
+   mismo peso que este selector, y gana el último. Los bordes de cada
+   modo y el hover de oscuro están junto a su paleta y pesan más. Los colores de los
    callouts que Arrecife no tiene (info, question, caution) quedan los de
    Mycelium. */
 [data-theme='arrecife'] {
-  --mic-border:                   #D9DFE9;
   --mic-bg-hover:                 rgba(26, 33, 44, 0.06);
   --mic-callout-success-border:   #3ECF8E;
   --mic-callout-error-border:     #E5484D;
@@ -678,7 +714,6 @@
    de la marca, iguales en claro y en oscuro; los callouts que la marca no define
    (info, question, caution) quedan los de Mycelium. */
 [data-theme='gsmart'] {
-  --mic-border:                   #E1E7F0;   /* línea de la marca */
   --mic-bg-hover:                 rgba(13, 18, 32, 0.06);
   --mic-callout-success-border:   #34C38F;
   --mic-callout-error-border:     #E5534B;

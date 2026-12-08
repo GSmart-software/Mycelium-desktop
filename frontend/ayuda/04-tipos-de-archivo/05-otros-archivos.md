@@ -2,7 +2,7 @@
 titulo: Otros archivos
 tema: Tipos de archivo
 solo: desktop
-sinonimos: [pdf, imagen, visor, soltar, arrastrar, código, texto, importar archivos]
+sinonimos: [pdf, imagen, visor, soltar, arrastrar, mover, cambiar de carpeta, código, texto, importar archivos]
 ---
 
 Tu vault no tiene solo notas: también el PDF que descargaste, la captura que pegaste o el
@@ -41,8 +41,13 @@ Si al traer algo ya hay un archivo con ese nombre, Mycelium pregunta qué hacer:
 
 Con clic derecho: **Abrir**, **Abrir al lado** (en un panel nuevo a la derecha), **Abrir
 con la aplicación predeterminada**, **Renombrar**,
-**Duplicar**, **Guardar una copia…** (fuera del vault), **Mostrar en el explorador** y
-**Eliminar**.
+**Duplicar**, **Mover a…**, **Guardar una copia…** (fuera del vault), **Mostrar en el
+explorador** y **Eliminar**.
+
+Para cambiarlo de carpeta también puedes **arrastrarlo** en el explorador, y **Ctrl+Z** lo
+devuelve. Al moverlo o renombrarlo, Mycelium actualiza las notas y los lienzos que lo muestran
+o lo enlazan, para que nada quede roto. Lo mismo al mover o renombrar una **carpeta** con
+archivos adentro, o una **nota** que los usa.
 
 **Abrir con la aplicación predeterminada** no abre programas ni scripts (`.exe`, `.bat`,
 `.cmd`, `.ps1`, `.lnk`, `.msi` y parecidos): abrirlos sería ejecutarlos. Para esos, **Mostrar

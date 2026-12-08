@@ -26,7 +26,6 @@
     "opener:allow-open-url",
     "opener:allow-default-urls",
     "sql:allow-select",
-    "sql:allow-execute",
-    "sql:allow-close"
+    "sql:allow-execute"
   ]
 }

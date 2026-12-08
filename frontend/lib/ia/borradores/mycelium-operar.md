@@ -175,6 +175,10 @@ usuario y la herramienta `mycelium_tablero` para escribir en él. Fuera del pane
   escribió el usuario desde tu última lectura: léelo al retomar una sesión o cuando el usuario
   diga que te dejó algo ahí.
 
+- **Quita lo tuyo que ya no vale** con `retirar` (y su `id`, que da `leer`): una decisión, una
+  anotación o una propuesta que dejaste, si el usuario te lo pide o si quedó vieja. No hace falta
+  llevarla al vault para quitarla. Lo que escribió el usuario lo quita él (`DEL_USUARIO`).
+
 ### En curso: en qué estás
 
 **«En curso»** es **una sola entrada**, arriba del tablero: en qué estás, qué hilos quedaron

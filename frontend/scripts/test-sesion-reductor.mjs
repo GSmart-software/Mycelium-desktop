@@ -1268,6 +1268,27 @@ test("una pregunta simple: la tarjeta en la hifa, la sesión espera tu respuesta
   assert.equal(P.resumenRespuestas(hecha.preguntas, hecha.respuestas), "Biblioteca: Luxon");
 });
 
+test("una pregunta que no llegó al complemento se lee en la pestaña y espera en la terminal (DEF-238)", () => {
+  const base = conPregunta([BIBLIO]).slice(0, -1);
+  const aviso = { tipo: "espera_terminal", sesion: "s1", ts: T0 + 5, detalle: "Claude te hace una pregunta.", paso: "tu1", preguntas: [BIBLIO], version_servicio: "2.1.326" };
+  const abiertos = (v) => v.elementos.filter((e) => e.tipo === "sistema" && e.clase === "terminal" && !e.resuelto);
+  let v = aplicar([...base, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 4, detalle: "genérico" }, aviso]);
+  assert.equal(abiertos(v).length, 1, "reemplaza al genérico");
+  assert.deepEqual(abiertos(v)[0].sinLlegar, { preguntas: [BIBLIO], version: "2.1.326" });
+  v = R.reducir(v, { tipo: "espera_terminal", sesion: "s1", ts: T0 + 6, detalle: "genérico" });
+  assert.equal(abiertos(v).length, 1, "el genérico que llega después no se repite");
+  // Otro paso del mismo turno que empieza y termina no la da por respondida.
+  v = R.reducirTodos(v, [
+    { tipo: "paso_inicio", sesion: "s1", ts: T0 + 7, turno: "t1", paso: "tu2", herramienta: "Read", clase: "leer" },
+    { tipo: "paso_fin", sesion: "s1", ts: T0 + 8, turno: "t1", paso: "tu2", ok: true },
+  ]);
+  assert.equal(v.estado, "esperando_terminal");
+  // Respondida en la terminal: termina su paso.
+  v = R.reducir(v, { tipo: "paso_fin", sesion: "s1", ts: T0 + 9, turno: "t1", paso: "tu1", ok: true });
+  assert.equal(v.esperaTerminal, undefined);
+  assert.equal(abiertos(v).length, 0);
+});
+
 test("varias preguntas, una múltiple, con «Otro»: lo que se elige da la respuesta de Claude Code", () => {
   const v = aplicar(conPregunta([BIBLIO, PARTES]));
   assert.equal(v.actividad.verbo, "Claude te hace 2 preguntas");

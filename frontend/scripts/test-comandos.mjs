@@ -483,6 +483,9 @@ test("los comandos del explorador: ids únicos, sin atajos, y según lo seleccio
     "explorador.mostrar-en-sistema",
     "explorador.eliminar",
   ]);
+  // Una imagen o un PDF también se mueven (`FUN-S-56`).
+  sel = { tipo: "otro", nombre: "foto.png" };
+  assert.ok(disponibles().includes("explorador.mover"));
   // Un lienzo no se exporta como .md; sin vault de carpeta, no se muestra en el sistema.
   sel = { tipo: "nota", nombre: "Mapa", markdown: false };
   disco = false;

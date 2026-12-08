@@ -33,6 +33,8 @@ export type OpcionesSesion = {
   /** Para retomar una anterior (`--resume`). */
   retomar?: IdSesion;
   modelo?: string;
+  /** El nombre de una sesión nueva (`FUN-S-53`): el de la sesión de Claude Code. */
+  nombre?: string;
 };
 
 export const panelClaude = {

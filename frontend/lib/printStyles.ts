@@ -1,140 +1,3 @@
-/**
- * CSS autocontenido para el PDF (HU-10). Incluye los tokens de todos los temas
- * (Amethystina, `FUN-M-55`, Amanita, `FUN-M-56`, Arrecife, `FUN-M-51`, y GSmart, `FUN-M-52`,
- * con los mismos raw que
- * styles/tokens.css) y
- * el modo oscuro + un subconjunto de estilos del preview con reglas de salto de
- * página (CA5). KaTeX y highlight.js se cargan por CDN desde el backend.
- */
-export const PRINT_CSS = `
-[data-theme='bioluminiscencia'] {
-  --mic-raw-base: #085041; --mic-raw-base-deep: #04342C; --mic-raw-accent: #0F6E56;
-  --mic-raw-glow: #5DCAA5; --mic-raw-mist: #E1F5EE; --mic-raw-canvas: #F1EFE8;
-  --mic-raw-ink: #2C2C2A; --mic-raw-ink-muted: #5F5E5A; --mic-amber-icon: #C9821E;
-}
-[data-theme='cantarela'] {
-  --mic-raw-base: #633806; --mic-raw-base-deep: #412402; --mic-raw-accent: #854F0B;
-  --mic-raw-glow: #EF9F27; --mic-raw-mist: #FAEEDA; --mic-raw-canvas: #FAF6EE;
-  --mic-raw-ink: #2C2C2A; --mic-raw-ink-muted: #5F5E5A; --mic-amber-icon: #C9821E;
-}
-[data-theme='bioluminiscencia'][data-dark='true'] {
-  --mic-raw-base: #04090e; --mic-raw-base-deep: #0b1d27; --mic-raw-accent: #19e6ff;
-  --mic-raw-glow: #3dffc4; --mic-raw-canvas: #071219; --mic-raw-mist: #0a1a24;
-  --mic-raw-ink: #c6e7e1; --mic-raw-ink-muted: #6e9a99;
-}
-[data-theme='cantarela'][data-dark='true'] {
-  --mic-raw-base: #130d02; --mic-raw-base-deep: #2c200a; --mic-raw-accent: #c77f2e;
-  --mic-raw-glow: #ffc247; --mic-raw-canvas: #1b1305; --mic-raw-mist: #241a08;
-  --mic-raw-ink: #f6e8c8; --mic-raw-ink-muted: #ac9468;
-}
-[data-theme='arrecife'] {
-  --mic-raw-base: #F6F8FB; --mic-raw-base-deep: #1A212C; --mic-raw-accent: #2A6D82;
-  --mic-raw-glow: #7444E4; --mic-raw-mist: #FFFFFF; --mic-raw-canvas: #EEF1F6;
-  --mic-raw-ink: #1A212C; --mic-raw-ink-muted: #5C6672; --mic-amber-icon: #FFB300;
-}
-[data-theme='arrecife'][data-dark='true'] {
-  --mic-raw-base: #191D26; --mic-raw-base-deep: #0F1218; --mic-raw-accent: #3AB8D8;
-  --mic-raw-glow: #9B7AEB; --mic-raw-canvas: #14171E; --mic-raw-mist: #1D222C;
-  --mic-raw-ink: #F7F9FC; --mic-raw-ink-muted: #8A9095;
-}
-[data-theme='gsmart'] {
-  --mic-raw-base: #E8F0FB; --mic-raw-base-deep: #0D1E46; --mic-raw-accent: #1F6FD0;
-  --mic-raw-glow: #0B7D70; --mic-raw-mist: #FFFFFF; --mic-raw-canvas: #F5F8FC;
-  --mic-raw-ink: #0D1220; --mic-raw-ink-muted: #4A5468; --mic-amber-icon: #E0A63A;
-}
-[data-theme='gsmart'][data-dark='true'] {
-  --mic-raw-base: #0A1532; --mic-raw-base-deep: #040812; --mic-raw-accent: #6FB4FF;
-  --mic-raw-glow: #A3ECE2; --mic-raw-canvas: #060B18; --mic-raw-mist: #0E1730;
-  --mic-raw-ink: #EEF3FC; --mic-raw-ink-muted: #B3C0DA;
-}
-[data-theme='amethystina'] {
-  --mic-raw-base: #35195F; --mic-raw-base-deep: #2A1349; --mic-raw-accent: #6C3DBD;
-  --mic-raw-glow: #9860E8; --mic-raw-mist: #EFE6F9; --mic-raw-canvas: #F7F3FC;
-  --mic-raw-ink: #251E30; --mic-raw-ink-muted: #62577A; --mic-amber-icon: #C9821E;
-}
-[data-theme='amethystina'][data-dark='true'] {
-  --mic-raw-base: #0a0611; --mic-raw-base-deep: #1d1430; --mic-raw-accent: #b78cff;
-  --mic-raw-glow: #dcb6ff; --mic-raw-canvas: #120c1c; --mic-raw-mist: #1a1228;
-  --mic-raw-ink: #e8def5; --mic-raw-ink-muted: #9d8db4;
-}
-[data-theme='amanita'] {
-  --mic-raw-base: #561010; --mic-raw-base-deep: #4A0D0D; --mic-raw-accent: #B81F2D;
-  --mic-raw-glow: #D0602A; --mic-raw-mist: #F8E9E4; --mic-raw-canvas: #FCF6F3;
-  --mic-raw-ink: #2E2120; --mic-raw-ink-muted: #6F5652; --mic-amber-icon: #C9821E;
-}
-[data-theme='amanita'][data-dark='true'] {
-  --mic-raw-base: #0f0606; --mic-raw-base-deep: #2a1212; --mic-raw-accent: #ff6656;
-  --mic-raw-glow: #ffb59c; --mic-raw-canvas: #1a0c0b; --mic-raw-mist: #241211;
-  --mic-raw-ink: #f5e1dc; --mic-raw-ink-muted: #b38c86;
-}
-:root {
-  --mic-bg-canvas: var(--mic-raw-canvas); --mic-bg-surface: var(--mic-raw-mist);
-  --mic-bg-code: var(--mic-raw-base-deep); --mic-text-primary: var(--mic-raw-ink);
-  --mic-text-muted: var(--mic-raw-ink-muted); --mic-accent: var(--mic-raw-accent);
-  --mic-glow: var(--mic-raw-glow);
-}
-html, body { margin: 0; padding: 0; background: var(--mic-bg-canvas); color: var(--mic-text-primary); }
-.mic-preview {
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 16px; line-height: 1.7; color: var(--mic-text-primary);
-  background: var(--mic-bg-canvas); padding: 8px;
-}
-.mic-preview h1, .mic-preview h2, .mic-preview h3,
-.mic-preview h4, .mic-preview h5, .mic-preview h6 {
-  font-weight: 700; line-height: 1.25; margin: 1.2em 0 0.4em; page-break-after: avoid;
-}
-.mic-preview h1 { font-size: 1.9em; } .mic-preview h2 { font-size: 1.5em; }
-.mic-preview h3 { font-size: 1.25em; } .mic-preview h4 { font-size: 1.1em; }
-.mic-preview p { margin: 0.6em 0; }
-.mic-preview a { color: var(--mic-accent); }
-.mic-preview img, .mic-preview svg { max-width: 100%; height: auto; }
-.mic-preview ul, .mic-preview ol { padding-left: 1.4em; margin: 0.5em 0; }
-.mic-preview blockquote {
-  margin: 0.8em 0; padding: 0.3em 1em; border-left: 4px solid var(--mic-glow);
-  color: var(--mic-text-muted); page-break-inside: avoid;
-}
-.mic-preview pre {
-  background: var(--mic-bg-code); border-radius: 8px; padding: 0.8em 1em;
-  overflow: auto; page-break-inside: avoid;
-}
-.mic-preview code { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 0.88em; }
-.mic-preview :not(pre) > code {
-  background: color-mix(in srgb, var(--mic-glow) 15%, transparent);
-  padding: 0.1em 0.35em; border-radius: 4px;
-}
-.mic-preview table {
-  border-collapse: collapse; width: 100%; margin: 0.8em 0; page-break-inside: avoid;
-}
-.mic-preview th, .mic-preview td {
-  border: 1px solid color-mix(in srgb, var(--mic-raw-ink) 25%, transparent);
-  padding: 0.4em 0.6em; text-align: left;
-}
-.mic-preview th { background: var(--mic-bg-surface); }
-.mic-preview hr { border: none; border-top: 1px solid color-mix(in srgb, var(--mic-raw-ink) 20%, transparent); margin: 1.2em 0; }
-.mic-preview .mic-callout {
-  border-left: 4px solid var(--mic-glow); background: var(--mic-bg-surface);
-  border-radius: 6px; padding: 0.6em 0.9em; margin: 0.8em 0; page-break-inside: avoid;
-}
-.mic-preview .mic-excalidraw-block, .mic-preview .mermaid { page-break-inside: avoid; text-align: center; }
-.mic-preview .mic-wikilink { color: var(--mic-accent); text-decoration: none; }
-.mic-preview .mic-tag { color: var(--mic-glow); }
-.mic-preview mark.mic-resaltado { background: color-mix(in srgb, var(--mic-amber-icon, #C9821E) 38%, transparent); color: inherit; border-radius: 0.2em; }
-/* Tarjeta de propiedades del frontmatter (FUN-M-04): antes el bloque salía como
-   línea horizontal + título fantasma; ahora se imprime como tabla de metadatos. */
-.mic-preview .mic-props {
-  margin: 0 0 1.2em; padding: 0.5em 0.8em; border-radius: 6px;
-  background: var(--mic-bg-surface); font-size: 0.9em; page-break-inside: avoid;
-}
-.mic-preview .mic-prop { display: flex; gap: 0.8em; padding: 0.15em 0; }
-.mic-preview .mic-prop-clave { flex: 0 0 30%; color: var(--mic-text-muted); font-weight: 600; }
-.mic-preview .mic-prop-icono { display: inline-block; width: 1.2em; opacity: 0.7; }
-.mic-preview .mic-prop-pill, .mic-preview .mic-props .mic-tag-pill {
-  display: inline-block; padding: 0.05em 0.45em; border-radius: 999px;
-  background: color-mix(in srgb, var(--mic-glow) 15%, transparent); color: var(--mic-glow);
-}
-.mic-preview .mic-props-aviso { color: var(--mic-text-muted); font-style: italic; margin: 0 0 0.4em; }
-`;
-
 /** Opciones de exportación a PDF (DEF-024). */
 export type PdfPrintOpts = {
   /** Fondo blanco + texto negro (por defecto). Si es false, usa el fondo/tema de Mycelium. */
@@ -194,7 +57,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; color: #141414; }
  * Lo que hace falta para imprimir **encima de los estilos de la app** (`DEF-116`).
  *
  * El PDF se arma con el CSS real de la ventana —el mismo de la vista de lectura—,
- * no con la copia reducida de `PRINT_CSS`, que se había quedado atrás: sin los
+ * no con la copia reducida que había antes, que se había quedado atrás: sin los
  * colores de los títulos, los callouts por tipo ni las etiquetas en píldora. Así
  * el PDF se parece a lo que se ve, y no vuelve a desfasarse con el próximo
  * cambio de diseño.
@@ -231,15 +94,13 @@ html, body { height: auto !important; max-width: none !important; overflow: visi
 /**
  * CSS de impresión según las opciones (DEF-024).
  *
- * Con `conCssDeLaApp` (desktop, `DEF-116`) el documento ya trae el CSS real de la
- * ventana y el tema en sus atributos, y esto solo agrega lo del papel más las
- * capas de las opciones. Sin él —web, que imprime en el backend— se usa la copia
- * autocontenida `PRINT_CSS`.
+ * El documento ya trae el CSS real de la ventana y el tema en sus atributos
+ * (`DEF-116`): esto solo agrega lo del papel más las capas de las opciones.
  *
  * El `@page` va aparte, en quien arma el documento: `margin` da los márgenes por
  * página.
  */
-export function buildPrintCss(o: PdfPrintOpts, conCssDeLaApp = false): string {
+export function buildPrintCss(o: PdfPrintOpts): string {
   const partes: string[] = [
     // Imprimir los colores TAL CUAL (`DEF-116`). Sin esto, Chromium —el motor de
     // la ventana de Mycelium— imprime en modo ahorro: no dibuja ningún fondo y
@@ -250,12 +111,10 @@ export function buildPrintCss(o: PdfPrintOpts, conCssDeLaApp = false): string {
     // fondo» en el diálogo de impresión.
     "html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
   ];
-  const sobreApp = o.estilosMycelium && conCssDeLaApp;
-  if (conCssDeLaApp) partes.push(SOLTAR_ALTO_DE_LA_APP);
-  partes.push(!o.estilosMycelium ? PRINT_CSS_MINIMO : sobreApp ? PRINT_SOBRE_APP : PRINT_CSS);
+  partes.push(SOLTAR_ALTO_DE_LA_APP, o.estilosMycelium ? PRINT_SOBRE_APP : PRINT_CSS_MINIMO);
 
   if (o.fondoBlanco) {
-    if (sobreApp) {
+    if (o.estilosMycelium) {
       // El documento va con el tema CLARO (quien lo arma no pone `data-dark`):
       // el texto ya es oscuro y los estilos se leen sobre claro. Solo falta que el
       // papel sea blanco y no el crema del lienzo.
@@ -352,8 +211,8 @@ export function armarDocumentoImpresion(p: {
   return (
     `<!doctype html><html${attrs}><head><meta charset="utf-8">` +
     `<title>${escaparAtributo(p.titulo)}</title>` +
-    (p.css ? `<style>${cssParaHtml(p.css)}</style>` : "") +
-    `<style>@page { size: ${p.pageSize}; margin: 16mm; } ${buildPrintCss(p.opts, p.css !== "")}</style></head>` +
+    `<style>${cssParaHtml(p.css)}</style>` +
+    `<style>@page { size: ${p.pageSize}; margin: 16mm; } ${buildPrintCss(p.opts)}</style></head>` +
     `<body><div class="${["mic-preview", ...(p.clases ?? []).filter((c) => /^[A-Za-z0-9_-]+$/.test(c))].join(" ")}">${p.html}</div></body></html>`
   );
 }

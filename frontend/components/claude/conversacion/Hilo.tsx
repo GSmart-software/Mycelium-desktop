@@ -563,6 +563,31 @@ function Sistema({
           <SquareTerminal className={s.ico} aria-hidden="true" /> Claude te pregunta algo en la terminal
         </h3>
         <p>{el.texto}</p>
+        {el.sinLlegar && (
+          <>
+            {el.sinLlegar.preguntas.map((p) => (
+              <div key={p.pregunta}>
+                <p>
+                  <strong>{p.pregunta}</strong>
+                </p>
+                <ul>
+                  {p.opciones.map((o) => (
+                    <li key={o.etiqueta}>
+                      {o.etiqueta}
+                      {o.descripcion ? `: ${o.descripcion}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {!el.resuelto && (
+              <p>
+                Claude Code{el.sinLlegar.version ? ` ${el.sinLlegar.version}` : ""} no dejó responder aquí: respóndele en la terminal. Si te pasa siempre,
+                actualízalo con <code>claude update</code> y retoma la sesión.
+              </p>
+            )}
+          </>
+        )}
         {!el.resuelto && acciones.onTerminalCruda && (
           <div className={s.acc}>
             <button className={`${s.btn} ${s.prim}`} onClick={acciones.onTerminalCruda}>

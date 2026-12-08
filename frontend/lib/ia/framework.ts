@@ -225,6 +225,10 @@ import { RUTA_VERSION_IA } from "./instruccionesInstaladas";
  *   el rumbo y le vuelve al compactar o retomar la sesión). Cuándo usar cada una,
  *   en «El tablero de la sesión» de `mycelium-operar`.
  *   **Minor**: la IA gana operaciones nuevas.
+ * - 2.9.1 — `retirar` quita también las decisiones, anotaciones y propuestas
+ *   que dejó la IA (`DEF-242`): antes solo las comprobaciones, y lo demás solo lo
+ *   podía quitar el usuario.
+ *   **Patch**: completa una operación que ya existía.
  */
 // El número vive en `versionFramework.ts` (para que `mcpControl` lo use sin
 // cargar este módulo, `FUN-M-58`): al subir de versión, se cambia allá.

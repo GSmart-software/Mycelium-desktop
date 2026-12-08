@@ -31,6 +31,79 @@ body.mic-redimensionando * {
   user-select: none !important;
 }
 
+/* Los separadores que se arrastran (`FUN-S-55`): en reposo, una línea fina con un
+   trazo en el centro, para que se note que se puede agarrar; al pasar, enfocar o
+   arrastrar, el trazo crece desde el centro hasta las puntas y toma el color del
+   tema, y al salir se recoge. La espera corta evita que destelle al cruzarlo de
+   paso. Dónde va cada uno y cuánto mide (9px de agarre) lo dice su módulo; acá,
+   cómo se ve. */
+/* Cuánto se ven las puntas del trazo: enteras en reposo, desvanecidas al crecer.
+   Registrada, porque una máscara con degradado no se anima sola. */
+@property --separador-puntas {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+:where([data-separador]) {
+  position: relative;
+}
+[data-separador]::before,
+[data-separador]::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+[data-separador]::before {
+  background: var(--mic-separador);
+}
+[data-separador]::after {
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--mic-text-muted) 80%, var(--mic-bg-surface));
+  transition: height 200ms cubic-bezier(0.4, 0, 0.2, 1), width 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 160ms ease, --separador-puntas 160ms ease;
+}
+[data-separador]:is(:hover, :active, :focus-visible)::after {
+  --separador-puntas: 0;
+  background-color: var(--mic-separador-activo);
+  transition-duration: 270ms, 270ms, 160ms, 160ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1), cubic-bezier(0.16, 1, 0.3, 1), ease, ease;
+  transition-delay: 50ms;
+}
+[data-separador][aria-orientation='vertical']::before {
+  width: 1px;
+  height: 100%;
+}
+[data-separador][aria-orientation='vertical']::after {
+  width: 3px;
+  height: 36px;
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
+}
+[data-separador][aria-orientation='vertical']:is(:hover, :active, :focus-visible)::after {
+  height: 100%;
+}
+[data-separador][aria-orientation='horizontal']::before {
+  height: 1px;
+  width: 100%;
+}
+[data-separador][aria-orientation='horizontal']::after {
+  height: 3px;
+  width: 36px;
+  -webkit-mask-image: linear-gradient(to right, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
+  mask-image: linear-gradient(to right, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
+}
+[data-separador][aria-orientation='horizontal']:is(:hover, :active, :focus-visible)::after {
+  width: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-separador]::after {
+    transition: none !important;
+  }
+}
+
 /* La ventana que no se ve —minimizada u oculta— no anima nada
    (`DEF-174`, `components/ventana/ReposoVentana.tsx`). Una animación infinita
    obliga a componer cuadros sin parar; en pausa, no genera ninguno, y al volver

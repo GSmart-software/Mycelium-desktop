@@ -1377,7 +1377,8 @@ fn definicion_tablero() -> Value {
             solo el usuario puede verificar —probarlo en la app, mirarlo—: `pasos`, una lista de qué mirar y qué \
             debería pasar, y `titulo` opcional que los agrupa («Barra de consumo»); devuelve el id del grupo. El \
             usuario marca cada paso ✓ o ✗ con un comentario: NO te llega ningún mensaje, lo ves con `leer`); `retirar` \
-            (quita una comprobación tuya, o el grupo entero, por su `id`); `en_curso` (REEMPLAZA la única entrada \
+            (quita del tablero algo que dejaste tú, por su `id`: una decisión, una anotación, una propuesta, una \
+            comprobación o su grupo entero; hazlo si el usuario te lo pide o si ya no vale); `en_curso` (REEMPLAZA la única entrada \
             «En curso», arriba del tablero: en qué estás, qué quedó abierto y qué esperas del usuario, en pocas \
             líneas, con `texto`; te vuelve al compactar o retomar la sesión. Cámbiala cuando cambie el rumbo, no en \
             cada paso). Anota poco y lo que valga: \
@@ -1394,7 +1395,7 @@ fn definicion_tablero() -> Value {
                 "porque": { "type": "string", "description": "decidir: opcional, el motivo de la decisión." },
                 "ruta": { "type": "string", "description": "fijar, desfijar: la nota o archivo, relativo al vault (`docs/Plan.md`)." },
                 "motivo": { "type": "string", "description": "fijar: por qué el usuario debería mirarla, en una línea." },
-                "id": { "type": "string", "description": "completar: el id del pendiente; resolver: el de la decisión de «Por decidir»; retirar: el de una comprobación o el de su grupo. Como lo dio `leer` (o `preguntar`, `comprobar`)." },
+                "id": { "type": "string", "description": "completar: el id del pendiente; resolver: el de la decisión de «Por decidir»; retirar: el de la decisión, anotación, propuesta o comprobación (o el de su grupo). Como lo dio `leer` (o `preguntar`, `comprobar`)." },
                 "pregunta": { "type": "string", "description": "preguntar: la decisión, como pregunta corta («¿Publico la 2.9.2 hoy o espero el arreglo?»)." },
                 "contexto": { "type": "string", "description": "preguntar: opcional, por qué importa y qué depende de esto." },
                 "opciones": { "type": "array", "items": { "type": "string" }, "description": "preguntar: opcional, las opciones que propones (hasta 8, una línea cada una)." },

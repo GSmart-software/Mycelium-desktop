@@ -56,7 +56,12 @@ sesiones hay («Lista actualizada: 5 sesiones») o por qué no se pudo leer la l
   *Borrar sesión*.
 - **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
   se va a esa.
-- **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
+- **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña. Puedes
+  empezarla de dos maneras: **escribir su nombre** y pulsar **Crear sesión** (Enter), y después
+  escribirle, o escribir directamente el primer mensaje abajo. El nombre es el de la sesión de
+  Claude Code: es el mismo que ves en la terminal.
+- **Una sesión en la que no escribes nada no se guarda**: al terminarla, o al cerrar Mycelium,
+  desaparece de la lista con lo que hayas anotado en su tablero.
 
 El botón **◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión.
 
@@ -104,6 +109,11 @@ trabaja) y tus pendientes.
     terminal cruda, la tarjeta se cierra sola.
   - Si la pregunta la hace un subagente, la tarjeta va igual en la conversación de la sesión,
     con el nombre del subagente, y el bloque **Subagentes** dice que te hace una pregunta.
+  - Si estás viendo un subagente cuando llega una pregunta, una franja arriba te avisa: **Ir a la
+    sesión** te lleva a responderla.
+  - Si Claude Code no deja responder en el panel (puede pasar con una versión vieja), la pregunta
+    se lee igual en la conversación, con **Responder en la terminal**. Si te pasa siempre,
+    actualiza Claude Code con `claude update` y retoma la sesión.
 - **Aprobar un plan**: cuando Claude trabaja en modo plan y termina de planificar, la misma
   tarjeta muestra el plan con **Aprobar el plan** y **Seguir planificando**. Si sigues
   planificando, puedes escribir qué cambiar: Claude lo lee y sigue en modo plan. Al aprobarlo,
@@ -138,7 +148,10 @@ trabaja) y tus pendientes.
   conversación te avisa para que lo respondas allí. El modelo se cambia con el selector de la
   cabecera, no con `/model`.
 - **Adjuntar**: suelta en el campo una nota del explorador, una pestaña o un enlace, o escribe
-  `@` y elige una nota: queda como un chip y va con el mensaje. Con una **imagen** en el
+  `@` y elige una nota: queda como un chip y va con el mensaje. El título se puede escribir con
+  espacios (`@plan de riego`) o entre comillas (`@"plan de riego"`). En Windows también puedes
+  **arrastrar archivos desde fuera de Mycelium** (el Explorador, el escritorio) y soltarlos en
+  cualquier parte de la pestaña. Con una **imagen** en el
   portapapeles —una captura con **Win+Shift+S**, una imagen copiada de Paint o del navegador— o
   con **archivos copiados** en el Explorador de Windows, **Ctrl+V** los adjunta igual, y Claude
   los lee (una imagen la ve como imagen). Si la imagen es una captura que Windows acaba de
@@ -226,6 +239,9 @@ antes un comentario opcional («¿Qué pasó?»: **Enter** lo anota, **Esc** can
 anotado**: no se le manda ningún mensaje a Claude ni lo interrumpe, y lo ve cuando lee el tablero.
 Las que ya comprobaste se pliegan en «3 comprobadas»; ahí puedes **Comentar** o **Reabrir**
 una. La **×** (o **Supr** con el foco en el paso) descarta uno que ya no hace falta.
+
+**Quitar lo que anotó Claude**: pídeselo («quita esa decisión del tablero») y lo saca él; no hace
+falta llevarla antes al vault. Lo que escribiste tú en el tablero lo quitas tú.
 
 **El panel derecho se ensancha** (el tablero y la vista Mods): arrastra su borde izquierdo.
 Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho

@@ -22,7 +22,7 @@
 import { bashInvalido, esTextoBash, leerBash, salidaBash, textoDeMensaje } from "./bash.js";
 import { canjearToken, crearCanal, esperarOrdenes } from "./canal.js";
 import { aplicarEdicion, diferenciaDeTextos, normalizarFinales } from "./diferencias.js";
-import { conciliar, finDeAviso, listaDeTareas, tareaDeResultado, tareaDetenida } from "./fondo.js";
+import { conciliar, finDeAviso, finesEnTranscripcion, listaDeTareas, tareaDeResultado, tareaDetenida } from "./fondo.js";
 import { errorDeRecorrido, modoInvalido, recorrerModos } from "./modo.js";
 import { TOPE_PEDIDO, alcanceSiempre, cubre, describirRuta } from "./permisos.js";
 import {
@@ -85,6 +85,7 @@ export const AVISO_TABLERO = [
   "- comprobar: lo que solo el usuario puede verificar (probarlo en la app, mirarlo), en pasos con un titulo que los agrupe; los marca ✓ o ✗ sin mandarte un mensaje: míralo con leer.",
   "- en_curso: reemplaza la única entrada «En curso» (en qué estás, qué quedó abierto, qué esperas del usuario): un resumen breve del estado, no la lista de pasos; mantenla al día cuando cambia el rumbo del trabajo, no en cada paso. Te vuelve al compactar o retomar.",
   "- Los pasos de un trabajo van en tu lista de tareas (TaskCreate y TaskUpdate; TodoWrite si es lo que tienes), que el panel muestra en Tareas: no los anotes como casillas en «En curso» ni en el tablero.",
+  "- retirar: quita por su id (lo da leer) algo que dejaste tú (una decisión, una anotación, una propuesta, una comprobación) si el usuario te lo pide o si ya no vale.",
   "- Al retomar una sesión, o si el usuario dice que te dejó algo en el tablero, léelo con leer.",
   "El detalle está en la skill mycelium-operar.",
 ].join("\n");
@@ -114,6 +115,10 @@ const ESPERA_COMANDO_MS = 4_000;
 const COMANDOS_LENTOS = new Set(["compact"]);
 /** Cuánto después de correr un comando se reconoce el pedido que manda al modelo (un skill). */
 const VIGENCIA_COMANDO_MS = 15_000;
+/** Cada cuánto se mira la transcripción mientras hay tareas en segundo plano (`DEF-239`). */
+const INTERVALO_FONDO_MS = 2000;
+/** Lo más que se lee de la transcripción en cada pasada. */
+const TOPE_COLA_TRANSCRIPCION = 1024 * 1024;
 /** Lo mínimo entre dos lecturas de consumo seguidas. */
 const INTERVALO_CONSUMO_MS = 1000;
 /** Tope de lo que se lee de un archivo para la diferencia (el motor corta en 4 MiB). */
@@ -238,6 +243,10 @@ const st = {
   bashCorriendo: null,
   /** Las tareas en segundo plano (`fondo.js`, `FUN-M-64`): id → tarea. */
   fondo: new Map(),
+  /** La lectura de la transcripción mientras hay tareas (`vigilarFondo`): { ruta, hasta, resto }, o `null`. */
+  vigiaFondo: null,
+  /** La versión de Claude Code, si la dice. */
+  versionServicio: undefined,
   /** El modo de permisos de la sesión (`FUN-S-52`), como lo dice el motor; `undefined` si no lo informa. */
   modo: undefined,
   /** El último modo mandado en `modo_permisos`. */
@@ -895,6 +904,7 @@ async function arrancar($, e) {
   let versionServicio;
   try {
     versionServicio = (await $.session.version()).version;
+    st.versionServicio = versionServicio;
   } catch {
     versionServicio = undefined;
   }
@@ -1085,7 +1095,15 @@ async function prepararPaso($, e, herramienta) {
     // pregunta por otro lado), se sigue avisando que espera en la terminal.
     $.clock.after(ESPERA_PREGUNTA_MS, () => {
       if (paso.preguntada || !st.pasos.has(id)) return;
-      emitir({ tipo: "espera_terminal", detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta." });
+      // Con la pregunta, para que se lea en la pestaña aunque se responda en la terminal (`DEF-238`).
+      const preguntas = herramienta === "AskUserQuestion" ? preguntasDeEntrada(args) : null;
+      emitir({
+        tipo: "espera_terminal",
+        detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta.",
+        paso: id,
+        ...(preguntas ? { preguntas } : {}),
+        ...(st.versionServicio ? { version_servicio: st.versionServicio } : {}),
+      });
     });
   }
   return paso;
@@ -1130,6 +1148,7 @@ function observarFondo($, paso, r, ok) {
     if (nueva) {
       st.fondo.set(nueva.id, nueva);
       emitirFondo();
+      vigilarFondo($);
     }
     const detenida = tareaDetenida(paso.herramienta, paso.args, r);
     if (detenida && st.fondo.delete(detenida)) {
@@ -1139,6 +1158,52 @@ function observarFondo($, paso, r, ok) {
   } catch {
     // Observar.
   }
+}
+
+/**
+ * Mientras haya tareas en segundo plano, mira en la transcripción cuáles
+ * terminaron (`DEF-239`): el aviso del motor no llega a los hooks hasta que el
+ * turno sigue, y con la sesión detenida en una pregunta (o en un comando largo)
+ * la lista mostraba como corriendo lo que ya había terminado.
+ */
+function vigilarFondo($) {
+  if (st.vigiaFondo) return;
+  const vigia = { ruta: undefined, hasta: 0, resto: "" };
+  st.vigiaFondo = vigia;
+  const pasada = async () => {
+    try {
+      if (st.activo && st.fondo.size > 0) await mirarTranscripcion($, vigia);
+    } catch {
+      // Sin transcripción legible queda lo de antes: el aviso y la conciliación.
+    }
+    if (st.activo && st.fondo.size > 0) $.clock.after(INTERVALO_FONDO_MS, () => void pasada());
+    else st.vigiaFondo = null;
+  };
+  void pasada();
+}
+
+async function mirarTranscripcion($, vigia) {
+  const { transcriptPath: ruta } = await $.session.info();
+  if (!ruta) return;
+  const { size } = await $.fs.stat(ruta);
+  if (typeof size !== "number") return;
+  if (vigia.ruta !== ruta || size < vigia.hasta) {
+    vigia.ruta = ruta;
+    vigia.resto = "";
+    vigia.hasta = Math.max(0, size - TOPE_COLA_TRANSCRIPCION);
+  }
+  if (size === vigia.hasta) return;
+  const desde = Math.max(vigia.hasta, size - TOPE_COLA_TRANSCRIPCION);
+  // Si se saltó algo, lo que había quedado a medias ya no sirve.
+  if (desde > vigia.hasta) vigia.resto = "";
+  const nuevo = await $.fs.read(ruta, { offset: desde, length: size - desde });
+  vigia.hasta = size;
+  const { ids, resto } = finesEnTranscripcion(vigia.resto + nuevo);
+  vigia.resto = resto;
+  // Los agentes que esperaban no se dan por terminados acá: el aviso los despierta.
+  let cambio = false;
+  for (const id of ids) if (st.fondo.delete(id)) cambio = true;
+  if (cambio) emitirFondo();
 }
 
 /**
@@ -1565,7 +1630,8 @@ function textoAviso(texto) {
 
 /**
  * El texto con los adjuntos: las notas del vault (rutas relativas) como
- * menciones `@ruta`; lo pegado del portapapeles (`FUN-S-48`: una captura de la
+ * menciones `@ruta` (entre comillas si la ruta lleva espacios, para que se
+ * sepa dónde termina, `DEF-241`); lo pegado del portapapeles (`FUN-S-48`: una captura de la
  * carpeta de capturas, una copia en `.mycelium/pegados/`, archivos copiados en
  * el Explorador) llega con su ruta **absoluta**, que puede llevar espacios
  * («Capturas de pantalla») y una mención se partiría: va en una lista aparte
@@ -1579,7 +1645,7 @@ export function textoConAdjuntos(texto, adjuntos) {
   const absolutas = rutas.filter(absoluta);
   const partes = [];
   if (texto) partes.push(texto);
-  if (relativas.length) partes.push(relativas.map((a) => `@${a}`).join(" "));
+  if (relativas.length) partes.push(relativas.map((a) => (/\s/.test(a) ? `@"${a}"` : `@${a}`)).join(" "));
   if (absolutas.length) {
     partes.push(["Archivos adjuntos (léelos con Read; las imágenes se ven así):", ...absolutas.map((a) => `- ${a}`)].join("\n"));
   }

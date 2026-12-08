@@ -42,6 +42,7 @@ import {
   duplicarOtro,
   eliminarOtro,
   guardarCopiaOtro,
+  moverOtro,
   nombreSinExtension,
   renombrarOtro,
 } from "@/lib/accionesOtroArchivo";
@@ -74,7 +75,7 @@ type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
 /** Lo que «Mover a…» está por mover (`FUN-S-32`). */
 type MoverAState = {
-  tipo: "nota" | "carpeta";
+  tipo: "nota" | "carpeta" | "otro";
   id: string;
   nombre: string;
   actual: string | null;
@@ -156,6 +157,23 @@ export function useAccionesArchivo() {
     void vs()
       .moveCarpeta(carpetaId, destinoId)
       .then(avisarSiFallo(`mover «${carpeta.nombre}»`), avisarFallo(`mover «${carpeta.nombre}»`));
+  }
+
+  /**
+   * Lo mismo para una imagen, un PDF o cualquier archivo que no es nota
+   * (`FUN-S-56`): las notas que lo usan se actualizan.
+   */
+  function moverOtroArchivo(ruta: string, destinoId: string | null) {
+    const otro = vs().otros.find((o) => o.ruta === ruta);
+    if (!otro || !rutaVault) return;
+    void moverOtro(rutaVault, otro, destinoId).catch((e) =>
+      avisar(`No se pudo mover «${otro.nombre}»: ${(e as Error)?.message ?? e}`),
+    );
+  }
+
+  /** «Mover a…» de un archivo que no es nota. */
+  function pedirMoverOtro(otro: OtroArchivo) {
+    setMoverA({ tipo: "otro", id: otro.ruta, nombre: otro.nombre, actual: otro.carpetaId });
   }
 
   /** «Mover a…» de una nota: abre el diálogo para elegir la carpeta. */
@@ -464,6 +482,11 @@ export function useAccionesArchivo() {
         onClick: () => void duplicarOtro(vault, otro).catch(fallo("duplicar")),
       },
       {
+        label: "Mover a…",
+        icono: ico(FolderInput),
+        onClick: () => pedirMoverOtro(otro),
+      },
+      {
         label: "Guardar una copia…",
         icono: ico(FileDown),
         title: "Descargar el archivo tal cual, fuera del vault",
@@ -604,6 +627,7 @@ export function useAccionesArchivo() {
             const { tipo, id } = moverA;
             setMoverA(null);
             if (tipo === "nota") moverNota(id, destino);
+            else if (tipo === "otro") moverOtroArchivo(id, destino);
             else moverCarpeta(id, destino);
           }}
         />
@@ -628,6 +652,8 @@ export function useAccionesArchivo() {
     importarEn,
     moverNota,
     moverCarpeta,
+    moverOtroArchivo,
+    pedirMoverOtro,
     pedirMoverNota,
     pedirMoverCarpeta,
     eliminarNota,

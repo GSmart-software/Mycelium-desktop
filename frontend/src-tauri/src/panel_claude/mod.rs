@@ -719,6 +719,8 @@ pub struct OpcionesSesion {
     vault: String,
     retomar: Option<String>,
     modelo: Option<String>,
+    /// El nombre de una sesión nueva (`FUN-S-53`). Al retomar se ignora.
+    nombre: Option<String>,
 }
 
 /// Si una sesión se puede retomar desde una ventana del vault `vault`: con
@@ -835,6 +837,7 @@ pub async fn claude_sesion_crear(
     let claude = lanzar::ubicar_claude().ok_or("No se encontró Claude Code en este equipo.")?;
     let mod_claude = ruta_mod(&app).ok_or("No se encontró el complemento de Claude dentro de Mycelium (mod-claude).")?;
     let retomar = opciones.retomar.is_some();
+    let nombre = opciones.nombre.as_deref().filter(|_| !retomar).and_then(lanzar::nombre_limpio);
     let id = match opciones.retomar {
         Some(r) => r,
         None => uuid_v4()?,
@@ -848,6 +851,7 @@ pub async fn claude_sesion_crear(
 
     let (programa, mut args) = lanzar::programa(&claude);
     args.extend(lanzar::argumentos(&id, retomar, &mod_claude, modelo));
+    args.extend(nombre.as_deref().and_then(|n| lanzar::argumento_nombre(&programa, n)));
     let mut cmd = CommandBuilder::new(&programa);
     cmd.args(&args);
     cmd.cwd(&vault);
@@ -901,6 +905,8 @@ pub async fn claude_sesion_crear(
             let e = indice.sesiones.entry(id.clone()).or_insert_with(|| registro::Entrada {
                 vault: vault.clone(),
                 creada: ahora_ms(),
+                // El nombre elegido se recuerda: el primer mensaje no lo pisa.
+                titulo_auto: nombre,
                 ..Default::default()
             });
             let mut cambia = !e.panel;
@@ -1039,10 +1045,25 @@ fn terminada(app: &AppHandle, estado: &PanelState, id: &str, codigo: i64, compar
         let c = bloquear(compartido);
         (c.receptor.clone(), c.cruda.clone())
     };
-    emitir_a(app, &receptor, EVENTO_FIN, json!({ "sesion": id, "codigo": codigo }));
+    let descartada = descartar_si_no_se_uso(app, estado, id);
+    emitir_a(app, &receptor, EVENTO_FIN, json!({ "sesion": id, "codigo": codigo, "descartada": descartada }));
     if let Some(v) = cruda {
         let _ = app.emit_to(v.as_str(), "terminal-salida", json!({ "id": format!("{PREFIJO_TERMINAL}{id}") }));
     }
+}
+
+/// Una sesión que terminó sin que nadie escribiera nada no queda guardada
+/// (`FUN-S-53`): si Claude Code no la guardó, Mycelium tampoco. Devuelve si se
+/// descartó.
+fn descartar_si_no_se_uso(app: &AppHandle, estado: &PanelState, id: &str) -> bool {
+    let Ok(dir) = dir_datos(app) else { return false };
+    let Some(e) = bloquear(&estado.0.indice).leer(&dir).sesiones.get(id).cloned() else { return false };
+    let proyecto = proyectos::dir_proyecto(&e.vault);
+    if !registro::sin_usar(&dir, proyecto.as_deref(), &e.vault, id, &e) || registro::descartar(&dir, &e.vault, id).is_err() {
+        return false;
+    }
+    let _ = bloquear(&estado.0.indice).cambiar(&dir, |i| i.sesiones.remove(id).is_some());
+    true
 }
 
 /// Lo último que imprimió el PTY: los últimos [`TOPE_HISTORIAL`] bytes, en un
@@ -1237,11 +1258,36 @@ pub async fn claude_sesiones(ventana: tauri::Window, state: tauri::State<'_, Pan
                 true
             });
         }
+        descartar_sin_usar(&estado, &dir, proyecto.as_deref(), &vault);
         let indice = bloquear(&estado.0.indice).leer(&dir).clone();
         listar(&dir, proyecto.as_deref(), &vault, &indice, &vivas)
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Lo mínimo que tiene que tener una sesión sin proceso para darla por sin
+/// usar al listar: mientras se lanza ya está en el índice y todavía no en `vivas`.
+const EDAD_SIN_USAR_MS: i64 = 60_000;
+
+/// Las sesiones de este vault que quedaron sin usar porque Mycelium se cerró
+/// con ellas abiertas (`FUN-S-53`; las que terminan con la app abierta las
+/// descarta `terminada`).
+fn descartar_sin_usar(estado: &PanelState, dir: &Path, proyecto: Option<&Path>, vault: &str) {
+    let ahora = ahora_ms();
+    let indice = bloquear(&estado.0.indice).leer(dir).clone();
+    let vivas: std::collections::HashSet<String> = bloquear(&estado.0.vivas).keys().cloned().collect();
+    let salen: Vec<String> = indice
+        .sesiones
+        .iter()
+        .filter(|(id, e)| !vivas.contains(*id) && ahora - e.creada > EDAD_SIN_USAR_MS && mycelium_vault::rutas::misma_ruta(&e.vault, vault))
+        .filter(|(id, e)| !bloquear(&estado.0.creando).contains(*id) && registro::sin_usar(dir, proyecto, vault, id, e))
+        .filter(|(id, e)| registro::descartar(dir, &e.vault, id).is_ok())
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !salen.is_empty() {
+        let _ = bloquear(&estado.0.indice).cambiar(dir, |i| salen.iter().fold(false, |c, id| i.sesiones.remove(id).is_some() || c));
+    }
 }
 
 /// Lleva a la sesión de Claude Code los nombres que el panel guardaba aparte

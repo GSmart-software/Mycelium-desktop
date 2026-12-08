@@ -3,8 +3,9 @@
  * Ver un subagente (`FUN-XL-06`, spec § 4.11): su conversación reemplaza a la de
  * la sesión en el área central, en solo lectura. Cabecera con matiz de glow y
  * «← <sesión>», el encargo punteado, la hifa punteada, su línea de actividad y,
- * en lugar del compositor, «Solo lectura…». Si la sesión pide permiso mientras
- * tanto, una franja ámbar arriba; nunca se cambia de vista sola.
+ * en lugar del compositor, «Solo lectura…». Si la sesión pide permiso, hace una
+ * pregunta o espera algo en la terminal mientras tanto, una franja ámbar
+ * arriba; nunca se cambia de vista sola.
  *
  * La conversación sale de su transcripción (`panelClaude.agente`), que se vuelve
  * a leer cuando el agente da un paso o termina; sin transcripción, de lo que la
@@ -23,6 +24,22 @@ import { Hilo, type AccionesHilo } from "./Hilo";
 import { LineaActividad } from "./LineaActividad";
 import { FondoMicelio } from "./util";
 import s from "./Conversacion.module.css";
+
+/**
+ * Lo que la sesión espera de la persona, para la franja (`DEF-238`): cualquier
+ * pregunta pendiente —de Claude, de este subagente o de otro—, un plan o algo
+ * en la terminal. Todo se responde en la conversación de la sesión, que acá no
+ * se ve: sin la franja, la pregunta quedaba oculta.
+ */
+function avisoDeEspera(vista: VistaSesion): string | undefined {
+  const id = vista.preguntasPendientes?.[0];
+  const el = id ? vista.elementos.find((e) => e.tipo === "pregunta" && e.id === id) : undefined;
+  if (el?.tipo === "pregunta") {
+    const quien = (el.agente && vista.agentes[el.agente]?.tipoAgente) || "Claude";
+    return el.clase === "plan" ? `${quien} pide aprobar un plan: se responde en la sesión.` : `${quien} te hace una pregunta: se responde en la sesión.`;
+  }
+  return vista.esperaTerminal ? "La sesión espera una respuesta tuya en la terminal." : undefined;
+}
 
 export function VistaAgente({
   vista,
@@ -85,8 +102,7 @@ export function VistaAgente({
   const estado = trabaja ? "Trabajando" : a.estado === "error" ? "Falló" : `Terminó ${a.fin ? horaLarga(a.fin) : ""}`.trim();
   const pendiente = vista.permisosPendientes[0];
   const pedido = pendiente ? vista.elementos.find((e) => e.tipo === "permiso" && e.id === pendiente) : undefined;
-  // La pregunta de este subagente se responde en la conversación de la sesión (`DEF-229`).
-  const preguntaSuya = (vista.preguntasPendientes ?? []).some((id) => vista.elementos.some((e) => e.tipo === "pregunta" && e.id === id && e.agente === agente));
+  const espera = pedido ? undefined : avisoDeEspera(vista);
   const actividad = a.actividad ?? { verbo: trabaja ? "Trabajando" : "Terminó", desde: a.inicio, tono: "quieta" as const };
 
   return (
@@ -122,10 +138,10 @@ export function VistaAgente({
           </button>
         </div>
       )}
-      {!pedido && preguntaSuya && (
+      {espera && (
         <div className={s.franja} role="alert">
           <MessageCircleQuestion className={s.ico} aria-hidden="true" />
-          <span>{a.tipoAgente} te hace una pregunta: se responde en la sesión.</span>
+          <span>{espera}</span>
           <button className={`${s.btn} ${s.chico}`} onClick={onVolver}>
             Ir a la sesión
           </button>

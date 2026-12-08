@@ -270,6 +270,7 @@ button.lin:hover { background: var(--mic-bg-hover); }
 .sistema h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; display: flex; gap: 6px; align-items: center; justify-content: center; }
 .sistema p { margin: 0 0 8px; font-size: 13px; }
 .sistema p:last-child { margin-bottom: 0; }
+.sistema ul { margin: 0 0 8px; padding-left: 20px; text-align: left; font-size: 13px; }
 .sistema .acc { justify-content: center; }
 .sistema details { font-size: 12px; color: var(--cv-tenue); margin: 0 0 8px; }
 .sistemaAviso { border-color: color-mix(in srgb, var(--cv-aviso) 55%, var(--mic-border)); background: color-mix(in srgb, var(--cv-aviso) 7%, var(--mic-bg-surface)); }
@@ -291,7 +292,6 @@ button.lin:hover { background: var(--mic-bg-hover); }
 
 /* ── Tareas: plan de Claude + pendientes, sobre la línea de actividad ── */
 .tareas { flex: none; position: relative; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-height: 44%; overflow: auto; background: var(--mic-bg-surface); border-top: 1px solid var(--mic-border); }
-.tareasSola { grid-template-columns: minmax(0, 1fr); }
 .tpCol { padding: 10px 14px; min-width: 0; }
 .tpCol + .tpCol { border-left: 1px solid var(--mic-border); }
 .tpCol h3 { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -455,7 +455,7 @@ button.lin:hover { background: var(--mic-bg-hover); }
 
 /* Chinchetas (FUN-XL-06 § 5.5): aparecen al pasar o con el foco. */
 .chincheta { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--mic-text-muted); cursor: pointer; opacity: 0; }
-.chincheta:hover { background: var(--mic-bg-hover); color: var(--mic-text); }
+.chincheta:hover { background: var(--mic-bg-hover); color: var(--mic-text-primary); }
 .chincheta:focus-visible { opacity: 1; outline: 2px solid var(--mic-accent); outline-offset: 1px; }
 .globo:hover > .chincheta, .globo:focus-within > .chincheta, .paso:hover > .chincheta, .sub:hover > .chincheta { opacity: 1; }
 .chinchetaFija { opacity: 1; color: var(--mic-enlace); }

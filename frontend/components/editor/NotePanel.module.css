@@ -17,18 +17,13 @@
 /* Handle de redimensionado en el borde izquierdo del panel. */
 .resize {
   position: absolute;
-  left: -3px;
+  left: -5px;
   top: 0;
   bottom: 0;
-  width: 7px;
+  width: 9px;
   cursor: col-resize;
   z-index: 5;
   touch-action: none;
-}
-
-.resize:hover,
-.resize:focus-visible {
-  background: color-mix(in srgb, var(--mic-glow) 35%, transparent);
 }
 
 .resize:focus-visible {
@@ -114,7 +109,7 @@
   flex: 0 0 auto;
   height: 300px;
   border-radius: 8px;
-  background: var(--mic-raw-base-deep);
+  background: var(--mic-grafo-fondo);
   overflow: hidden;
 }
 

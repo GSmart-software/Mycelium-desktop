@@ -195,7 +195,6 @@ type TabsState = {
   destinoHistorial: (paneId: string, delta: -1 | 1) => string | null;
   activateTab: (paneId: string, tabId: string) => void;
   closeTab: (paneId: string, tabId: string) => void;
-  closeActiveTab: () => void;
   reopenLastClosed: () => void;
   reorderTab: (paneId: string, fromIndex: number, toIndex: number) => void;
   moveTabToPane: (srcPaneId: string, tabId: string, dstPaneId: string) => void;
@@ -608,12 +607,6 @@ export const useTabsStore = create<TabsState>()(
     });
   },
 
-  closeActiveTab() {
-    const { activePaneId, root } = get();
-    const leaf = findLeaf(root, activePaneId);
-    if (leaf?.activeTabId) get().closeTab(activePaneId, leaf.activeTabId);
-  },
-
   reopenLastClosed() {
     const [last, ...rest] = get().closedHistory;
     if (!last) return;
@@ -867,12 +860,14 @@ export const useTabsStore = create<TabsState>()(
 
   remapCarpeta(oldPrefix, newPrefix) {
     if (oldPrefix === newPrefix) return;
-    const map = (id: string) =>
-      id === oldPrefix
-        ? newPrefix
-        : id.startsWith(`${oldPrefix}/`)
-          ? newPrefix + id.slice(oldPrefix.length)
-          : id;
+    const map = (id: string) => {
+      if (id === oldPrefix) return newPrefix;
+      // Las pestañas de imágenes, PDF… llevan `archivo:` delante de la ruta (`DEF-247`).
+      const previo = id.startsWith("archivo:") ? "archivo:" : "";
+      return id.startsWith(`${previo}${oldPrefix}/`)
+        ? previo + newPrefix + id.slice(previo.length + oldPrefix.length)
+        : id;
+    };
     set({
       root: mapTree(get().root, (leaf) => ({
         ...leaf,

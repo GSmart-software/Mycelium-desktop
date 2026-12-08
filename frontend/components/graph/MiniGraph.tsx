@@ -202,6 +202,8 @@ export function MiniGraph({
   // layout se conserva). Sin esto había que cerrar y reabrir el grafo.
   const tema = usePreferencesStore((s) => s.tema);
   const modoOscuro = usePreferencesStore((s) => s.modoOscuro);
+  // En claro el fondo del grafo depende también de la atmósfera (`DEF-244`).
+  const atmosfera = usePreferencesStore((s) => (s.modoOscuro ? s.prefs.atmosferaOscuro : s.prefs.atmosferaClaro));
   // Indicador de dirección y brillo de hover: en refs para NO reiniciar la
   // simulación (ni relayoutear) al cambiarlos. Un efecto aparte despierta el
   // bucle cuando cambian (para arrancar la animación o redibujar).
@@ -274,24 +276,27 @@ export function MiniGraph({
     const guardarPosiciones = onPositionsRef.current;
     const guardarVista = onViewRef.current;
 
-    // El grafo se dibuja sobre un lienzo oscuro (estilo Obsidian) en cualquier
-    // tema; los nodos usan el glow del tema y las etiquetas un gris claro.
+    // Sobre lienzo oscuro, los nodos usan el glow del tema y las etiquetas un gris
+    // claro. En modo claro el lienzo es el de la nota (`DEF-244`): los nodos van en
+    // el acento, que se lee sobre claro, y lo demás sale de la tinta.
     const styles = getComputedStyle(canvas);
-    const colGlow = styles.getPropertyValue("--mic-glow").trim() || "#5DCAA5";
+    const token = (nombre: string) => styles.getPropertyValue(nombre).trim();
+    const tintaAl = (pct: number) => `color-mix(in srgb, ${token("--mic-raw-ink") || "#222222"} ${pct}%, transparent)`;
+    const colGlow = token(modoOscuro ? "--mic-glow" : "--mic-accent") || "#5DCAA5";
     const colNode = colGlow;
-    const colCenter = "#eafff8";
+    const colCenter = modoOscuro ? "#eafff8" : token("--mic-raw-ink") || "#222222";
     // Segundo color: nodos que REFERENCIAN al nodo en foco (centro u hover).
-    const colAccent = styles.getPropertyValue("--mic-accent").trim() || "#19E6FF";
+    const colAccent = token(modoOscuro ? "--mic-accent" : "--mic-glow") || "#19E6FF";
     // El anillo del nodo elegido con el teclado (`FUN-XL-04`, Parte 7): el mismo
     // color que el anillo de foco del resto de la app.
     const colFoco = styles.getPropertyValue("--mic-focus").trim() || "#ffd27a";
-    const colEdge = "rgba(160, 224, 208, 0.22)";
+    const colEdge = modoOscuro ? "rgba(160, 224, 208, 0.22)" : tintaAl(24);
     const colEdgeLit = colGlow;
-    const colText = "rgba(206, 232, 224, 0.82)";
-    const colText2 = "rgba(245, 255, 252, 0.96)";
+    const colText = modoOscuro ? "rgba(206, 232, 224, 0.82)" : tintaAl(82);
+    const colText2 = modoOscuro ? "rgba(245, 255, 252, 0.96)" : tintaAl(100);
     // Halo de los nombres (`DEF-149`): el color del fondo del grafo, para que un
     // nombre se lea aunque cruce aristas u otro nombre.
-    const colHalo = styles.getPropertyValue("--mic-raw-base-deep").trim() || "#0b1412";
+    const colHalo = token("--mic-grafo-fondo") || "#0b1412";
     // La fuente de las etiquetas se lee COMPUTADA del canvas (hereda la de body,
     // `var(--mic-font-sans)`): `ctx.font` no resuelve variables CSS, así que
     // pasarle `var(--mic-font-sans)` hacía que cayera siempre al sans-serif del
@@ -1912,7 +1917,7 @@ export function MiniGraph({
       canvas.removeEventListener("pointerleave", alSalirPuntero);
       ro.disconnect();
     };
-  }, [nodes, edges, centerId, continuousSim, tema, modoOscuro]);
+  }, [nodes, edges, centerId, continuousSim, tema, modoOscuro, atmosfera]);
 
   return (
     <>

@@ -8,7 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { conciliar, finDeAviso, listaDeTareas, tareaDeResultado, tareaDetenida } from "../hooks/fondo.js";
+import { conciliar, finDeAviso, finesEnTranscripcion, listaDeTareas, tareaDeResultado, tareaDetenida } from "../hooks/fondo.js";
 
 const VAULT = "C:\\Vault";
 
@@ -35,6 +35,25 @@ test("el aviso de fin y TaskStop dicen qué tarea terminó; el evento de un moni
   assert.equal(tareaDetenida("KillShell", { shell_id: "b8" }, {}), "b8");
   assert.equal(tareaDetenida("TaskStop", { task_id: "b7" }, { isError: true }), null);
   assert.equal(tareaDetenida("Bash", { task_id: "b7" }, {}), null);
+});
+
+const encolado = (id, estado, extra = {}) =>
+  JSON.stringify({ type: "queue-operation", operation: "enqueue", content: `<task-notification>\n<task-id>${id}</task-id>\n<status>${estado}</status>\n</task-notification>`, ...extra });
+
+test("la transcripción dice qué terminó aunque el turno esté detenido (DEF-239)", () => {
+  const t = [
+    encolado("b1", "completed"),
+    encolado("b2", "running"),
+    encolado("b3", "completed", { operation: "remove" }),
+    JSON.stringify({ type: "user", message: { content: encolado("b4", "completed") } }),
+    '{"type":"queue-operation","content":"<task-notification> cortada',
+    encolado("b5", "failed"),
+    encolado("b6", "completed"),
+  ].join("\n");
+  const r = finesEnTranscripcion(t);
+  assert.deepEqual(r.ids, ["b1", "b5"], "ni lo que sigue, ni lo que sale de la cola, ni lo que solo lo cita");
+  assert.equal(r.resto, encolado("b6", "completed"), "la línea sin terminar espera");
+  assert.deepEqual(finesEnTranscripcion(r.resto + "\n").ids, ["b6"]);
 });
 
 test("conciliar con background_tasks: lo que no está terminó, lo nuevo entra, los subagentes no", () => {

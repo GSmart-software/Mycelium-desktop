@@ -437,6 +437,33 @@ test("retirar: un paso o el grupo entero, no un resultado sin leer", () => {
   codigo(() => ia(vacio(), { accion: "retirar", id: "" }), "NO_ENCONTRADO");
 });
 
+test("retirar: la IA quita sus decisiones, anotaciones y propuestas, no lo del usuario (DEF-242)", () => {
+  const vivos = (l) => l.filter((x) => x.descartado === undefined);
+  const d = ia(vacio(), { accion: "decidir", texto: "Usar X" });
+  const n = ia(d.tablero, { accion: "anotar", texto: "Dato" });
+  const p = ia(n.tablero, { accion: "proponer", sobre: d.resultado.id, destino: "Nota", texto: "Dura" });
+  const sinDecision = ia(p.tablero, { accion: "retirar", id: d.resultado.id });
+  assert.equal(vivos(sinDecision.tablero.decisiones).length, 0);
+  assert.equal(sinDecision.tablero.decisiones.length, 1, "queda en el historial");
+  assert.equal(vivos(sinDecision.tablero.propuestas).length, 0, "su propuesta también");
+  assert.match(sinDecision.resultado.efecto, /Decisión quitada/);
+  codigo(() => ia(sinDecision.tablero, { accion: "retirar", id: d.resultado.id }), "NO_ENCONTRADO");
+  const sinNota = ia(p.tablero, { accion: "retirar", id: n.resultado.id });
+  assert.equal(vivos(sinNota.tablero.anotaciones).length, 0);
+  assert.equal(vivos(sinNota.tablero.decisiones).length, 1);
+  const sinProp = ia(p.tablero, { accion: "retirar", id: p.resultado.id });
+  assert.equal(vivos(sinProp.tablero.propuestas).length, 0);
+  // Lo que escribió el usuario, no.
+  const ctx = { ahora: 1, id: () => "u1" };
+  const suya = L.agregarNota(vacio(), "decision", "Mía", "usuario", ctx).tablero;
+  codigo(() => ia(suya, { accion: "retirar", id: "u1" }), "DEL_USUARIO");
+  // La que salió de responder una pregunta de la IA, sí.
+  const q = ia(vacio(), { accion: "preguntar", pregunta: "¿X o Y?" });
+  const resp = L.responderPorDecidir(q.tablero, q.resultado.id, "X", { ahora: 2, id: () => "r1" }).tablero;
+  assert.equal(vivos(ia(resp, { accion: "retirar", id: "r1" }).tablero.decisiones).length, 0);
+  codigo(() => ia(q.tablero, { accion: "retirar", id: q.resultado.id }), "INVALIDO");
+});
+
 test("accionDeArgs arma comprobar y retirar; no hay acción para marcar por el usuario", () => {
   assert.deepEqual(L.accionDeArgs({ accion: "comprobar", pasos: ["a"], titulo: "T" }), { accion: "comprobar", pasos: ["a"], titulo: "T" });
   assert.deepEqual(L.accionDeArgs({ accion: "retirar", id: "g1" }), { accion: "retirar", id: "g1" });

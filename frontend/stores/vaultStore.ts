@@ -2,6 +2,9 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api } from "@/lib/api";
 import { avisarCambioDeRuta } from "@/lib/seguirRutas";
+import { vaciarGuardadosPendientes } from "@/lib/guardadoPendiente";
+import { rutasMovidas } from "@/lib/referenciasArchivo";
+import { repararReferenciasEnVault } from "@/lib/repararReferencias";
 import { EVENTO_ALIAS, avisarRecarga } from "@/lib/eventos";
 import {
   SIN_REPARACION,
@@ -97,7 +100,9 @@ type RawPapeleraItem = {
 
 type LastMove =
   | { type: "nota"; id: string; prevParentId: string | null }
-  | { type: "carpeta"; id: string; prevParentId: string | null };
+  | { type: "carpeta"; id: string; prevParentId: string | null }
+  /** Una imagen, un PDF…: su `id` es la ruta (`FUN-S-56`). */
+  | { type: "otro"; id: string; prevParentId: string | null };
 
 /** Lo que devuelve renombrar: el id (ruta) nuevo y qué pasó con los enlaces entrantes. */
 export type ResultadoRenombrar = Reparacion & { id: string };
@@ -293,6 +298,55 @@ async function repararNueva(previa: Previa, nueva: NotaRuta & { tipo: NotaTipo }
   avisarReescritas(r);
 }
 
+/** Las rutas del vault antes de un cambio, para `repararArchivos`. */
+type RutasAntes = { notas: string[]; otros: string[] };
+
+/**
+ * Guarda lo que se esté escribiendo —si no, una nota abierta guardaría después
+ * su texto viejo encima de la reparación— y anota las rutas del vault.
+ */
+async function anotarRutas(): Promise<RutasAntes> {
+  await vaciarGuardadosPendientes();
+  const { notas, otros } = useVaultStore.getState();
+  return { notas: notas.map((n) => n.id), otros: otros.map((o) => o.ruta) };
+}
+
+/**
+ * Después de que `de` pasó a `a` (una nota, o una carpeta con todo lo suyo):
+ * los archivos que no son notas siguen a su carpeta en el árbol y las notas y
+ * los lienzos que usan algo de lo movido se actualizan (`DEF-247`). Suma lo que
+ * reescribió a `reparacion`. No lanza: el cambio ya está hecho.
+ */
+async function repararArchivos(de: string, a: string, antes: RutasAntes, reparacion: Reparacion): Promise<Reparacion> {
+  if (de === a) return reparacion;
+  const movidos = rutasMovidas(de, a, [...antes.notas, ...antes.otros]);
+  const { otros, setOtros } = useVaultStore.getState();
+  // El watcher también lo avisa; así lo abierto ya los encuentra.
+  if (otros.some((o) => movidos.has(o.ruta))) {
+    setOtros(
+      otros.map((o) => {
+        const ruta = movidos.get(o.ruta);
+        return ruta === undefined ? o : { ...o, ruta, carpetaId: carpetaDeRuta(ruta) || null };
+      }),
+    );
+  }
+  try {
+    const r = await repararReferenciasEnVault(movidos, antes.notas, antes.otros);
+    if (r.fallidas.length > 0) {
+      avisar(`No se pudieron actualizar las rutas de archivos en ${r.fallidas.length === 1 ? "1 nota" : `${r.fallidas.length} notas`}.`);
+    }
+    return {
+      ...reparacion,
+      reescritas: [...new Set([...reparacion.reescritas, ...r.reescritas])],
+      fallidas: [...new Set([...reparacion.fallidas, ...r.fallidas])],
+    };
+  } catch (e) {
+    console.warn("[referencias] no se pudieron revisar las notas:", e);
+    avisar("No se pudieron revisar las notas que usan los archivos movidos.");
+    return reparacion;
+  }
+}
+
 /**
  * Mueve una nota o una carpeta y repara los enlaces entrantes que el
  * movimiento rompe: los que llevan pista de carpeta (`[[Carpeta/Nota]]`); los
@@ -311,6 +365,7 @@ async function moverConReparacion(
   notas: readonly TreeNota[],
   vaultId: string,
 ): Promise<Reparacion & { id: string }> {
+  const rutas = await anotarRutas();
   const afectadas = tipo === "nota" ? [id] : notas.filter((n) => n.id.startsWith(`${id}/`)).map((n) => n.id);
   const antes = comoRutas(notas);
   const titulos = antes.filter((n) => afectadas.includes(n.id)).map((n) => n.titulo);
@@ -339,7 +394,7 @@ async function moverConReparacion(
       : movidosPorCarpeta(notas, id, res.id);
   const reparacion = await repararTrasOperacion(previa, movidos, [], token());
   avisarCoincidencias(despuesDe(previa.antes, movidos), movidos.map((m) => m.idNuevo), reparacion, false);
-  return { id: res.id, ...reparacion };
+  return { id: res.id, ...(await repararArchivos(id, res.id, rutas, reparacion)) };
 }
 
 export const useVaultStore = create<VaultState>()(
@@ -474,6 +529,7 @@ export const useVaultStore = create<VaultState>()(
         // Las notas de la carpeta cambian de ruta: los enlaces con pista de
         // carpeta (`[[Vieja/Nota]]`) dejan de resolver. Se leen sus
         // retroenlaces ANTES (`FUN-L-09`, Parte 3).
+        const rutas = await anotarRutas();
         const notas = get().notas;
         const afectadas = notas.filter((n) => n.id.startsWith(`${id}/`));
         const previa = await leerPrevia(
@@ -498,6 +554,7 @@ export const useVaultStore = create<VaultState>()(
           const movidos = movidosPorCarpeta(notas, id, res.id);
           reparacion = await repararTrasOperacion(previa, movidos, [], token());
           avisarCoincidencias(despuesDe(previa.antes, movidos), movidos.map((m) => m.idNuevo), reparacion, false);
+          reparacion = await repararArchivos(id, res.id, rutas, reparacion);
         }
         await get().loadTree(get().vaultId!);
         refreshAllLiveViews(); // la ruta cambió: refrescar wikilinks por ruta
@@ -586,6 +643,7 @@ export const useVaultStore = create<VaultState>()(
         // título nuevo. Si la renombrada queda más cerca de la raíz que ellas,
         // sus `[[Título]]` sin ruta pasarían a llevar a la renombrada: después
         // del renombrado se escriben con la ruta de la nota a la que iban.
+        const rutas = await anotarRutas();
         const anterior = get().notas.find((n) => n.id === id)?.titulo ?? null;
         const antes = comoRutas(get().notas);
         const previa =
@@ -627,6 +685,7 @@ export const useVaultStore = create<VaultState>()(
         if (res.id !== id) {
           useTabsStore.getState().remapNota(id, res.id);
           seguirLienzosBloqueados("nota", id, res.id);
+          reparacion = await repararArchivos(id, res.id, rutas, reparacion);
         }
         await get().loadTree(get().vaultId!);
         markGraphStale();
@@ -771,6 +830,15 @@ export const useVaultStore = create<VaultState>()(
         const move = get().lastMove;
         if (!move) return;
         set({ lastMove: null });
+        if (move.type === "otro") {
+          const otro = get().otros.find((o) => o.ruta === move.id);
+          if (!otro) return;
+          // Perezoso: ese módulo importa este store.
+          const { moverOtro } = await import("@/lib/accionesOtroArchivo");
+          const { getVaultActual } = await import("@/lib/db/vaultContext");
+          await moverOtro(getVaultActual(), otro, move.prevParentId, false);
+          return;
+        }
         // Con la misma reparación que el movimiento: si no, los enlaces que se
         // pasaron a la ruta nueva quedarían apuntando a donde ya no está.
         const r = await moverConReparacion(move.type, move.id, move.prevParentId, get().notas, get().vaultId!);

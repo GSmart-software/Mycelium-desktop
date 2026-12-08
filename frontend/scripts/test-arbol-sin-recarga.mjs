@@ -59,7 +59,9 @@ const STUB = {
     export const leerPrevia = () => {}; export const movidosPorCarpeta = () => []; export const repararTrasOperacion = () => {};
     export const tituloDeRuta = () => ""; export const coincidencias = () => []; export const textoAviso = () => null;
     export const trasTraslados = () => []; export const avisoCaracteresReemplazados = () => null; export const sanearNombre = (x) => x;
-    export const avisar = () => {}; export const TITULO_POR_DEFECTO = {};`),
+    export const avisar = () => {}; export const TITULO_POR_DEFECTO = {};
+    export const vaciarGuardadosPendientes = async () => {}; export const rutasMovidas = () => new Map();
+    export const repararReferenciasEnVault = async () => ({ reescritas: [], fallidas: [] });`),
   // La Bandeja (`FUN-L-33`): la protección y la preferencia, que acá no importan.
   bandeja: aUrl(`export const rutaTrasMoverCarpeta = () => null;
     export const protegerBandeja = () => {}; export const protegerCarpetaConBandeja = () => {};
@@ -98,12 +100,18 @@ const ZUSTAND_CREATE = aUrl(`import { createStore } from "${ZUSTAND}"; export co
 
 const EVENTOS = await fuente("../lib/eventos.ts");
 const ARBOL_VIVO = await fuente("../lib/arbolVivo.ts");
+// Avisar un cambio de ruta (`FUN-XL-06`): el de verdad, no tiene dependencias.
+const SEGUIR_RUTAS = await fuente("../lib/seguirRutas.ts");
 const VAULT_STORE = await fuente("../stores/vaultStore.ts", {
+  "@/lib/seguirRutas": SEGUIR_RUTAS,
   zustand: ZUSTAND_CREATE,
   "zustand/middleware": ZUSTAND_MW,
   "@/lib/api": STUB.api,
   "@/lib/eventos": EVENTOS,
   "@/lib/repararEnlaces": STUB.vacio,
+  "@/lib/guardadoPendiente": STUB.vacio,
+  "@/lib/referenciasArchivo": STUB.vacio,
+  "@/lib/repararReferencias": STUB.vacio,
   "@/lib/homonimos": STUB.vacio,
   "@/lib/db/nombres": STUB.vacio,
   "@/stores/avisosStore": STUB.vacio,

@@ -13,7 +13,6 @@
   --mic-claude-hifa: color-mix(in srgb, var(--mic-glow) 55%, var(--mic-accent));
   /* Tinta tenue que sigue en ≥ 4,5:1 (no por opacidad). */
   --mic-claude-tenue: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
-  --mic-claude-paso: color-mix(in srgb, var(--mic-text-muted) 55%, var(--mic-text-primary));
   --mic-claude-tinta: 68%;
   --mic-claude-aviso-texto: color-mix(
     in srgb,
@@ -181,7 +180,7 @@
 }
 
 /* El divisor del borde izquierdo del panel derecho: una franja de 9px sobre
-   el borde, que se ilumina al pasar o al enfocarla. Sin transiciones. */
+   el borde. Cómo se ve está en app/globals.css (`FUN-S-55`). */
 .divisorDer {
   position: absolute;
   top: 0;
@@ -194,19 +193,6 @@
 }
 .columnaTablero > .divisorDer {
   flex: none;
-}
-.divisorDer::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 1px;
-  background: transparent;
-}
-.divisorDer:hover::before,
-.divisorDer:focus-visible::before {
-  background: var(--mic-glow);
 }
 .divisorDer:focus-visible {
   outline: 2px solid var(--mic-focus);
@@ -515,6 +501,34 @@
 }
 .hueco[data-punteado] {
   border-style: dashed;
+}
+
+/* El nombre de la sesión nueva, para crearla sin mensaje (`FUN-S-53`). */
+.nombreNueva {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+}
+.nombreNueva input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  color: var(--mic-text-primary);
+  background: var(--mic-bg-surface);
+  border: 1px solid var(--mic-border);
+  border-radius: 18px;
+  padding: 7px 14px;
+}
+.nombreNueva input::placeholder {
+  color: var(--mic-claude-tenue);
+}
+.nombreNueva button:disabled {
+  background: var(--mic-claude-tinta-suave) !important;
+  color: var(--mic-claude-tenue) !important;
+  border-color: transparent;
+  cursor: default;
 }
 
 /* El compositor mínimo de la sesión nueva (antes de que exista la sesión). */

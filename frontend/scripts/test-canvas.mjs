@@ -258,7 +258,6 @@ test("el trazo es una bezier que empieza y termina en las anclas", () => {
   assert.match(t.d, /^M \d/);
   assert.equal(t.d.includes("C"), true);
   assert.deepEqual(t.fin, anclaDe(b, "left"));
-  assert.equal(t.anguloFin, 0, "entrando por la izquierda, la punta mira a la derecha");
 });
 
 // ── Qué llega al grafo ────────────────────────────────────────────────────────

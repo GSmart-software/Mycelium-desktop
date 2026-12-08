@@ -87,8 +87,6 @@ type Estado = {
 
   /** Aplica también eventos locales de la pestaña (avisos, «Enviar ahora»). */
   aplicarLocal: (sesion: IdSesion, eventos: EventoReductor[]) => void;
-  /** Vuelve a dibujar una sesión desde su registro de eventos (al reabrir la pestaña). */
-  redibujar: (sesion: IdSesion) => Promise<void>;
   /** Carga la sesión de demostración (`demo.ts`) con este id. */
   cargarDemo: (sesion: IdSesion) => void;
 
@@ -443,16 +441,6 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
       }));
     },
 
-    redibujar: async (sesion) => {
-      const eventos = await panelClaude.registro(sesion);
-      set((s) => {
-        // Redibujar es lineal: los eventos se aplican sobre un borrador y sale una sola vista.
-        const v = reducirTodos(vistaVacia(sesion, Date.now()), eventos);
-        return { sesiones: { ...s.sesiones, [sesion]: v } };
-      });
-      despuesDeCambiar(sesion);
-    },
-
     cargarDemo: (sesion) => {
       set((s) => {
         const v = reducirTodos(vistaVacia(sesion, Date.now()), sesionDemo(sesion));
@@ -797,8 +785,14 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
       }
       useClaudeUi.getState().setTituloResumen(payload.sesion, payload.titulo);
     });
-    await ventana.listen<{ sesion: IdSesion; codigo?: number | null } & ConClave>(EVENTO_TAURI_FIN, ({ payload }) => {
+    await ventana.listen<{ sesion: IdSesion; codigo?: number | null; descartada?: boolean } & ConClave>(EVENTO_TAURI_FIN, ({ payload }) => {
       if (payload?.clave !== clave || !payload.sesion) return;
+      // Nadie escribió nada en ella: no queda guardada (`FUN-S-53`).
+      if (payload.descartada) {
+        const { sesion } = payload;
+        void import("@/lib/claude/acciones").then((a) => a.olvidarSinUsar(sesion));
+        return;
+      }
       const v = usePanelClaude.getState().sesiones[payload.sesion];
       if (v?.estado === "terminada") return;
       const motivo = payload.codigo === undefined || payload.codigo === null ? undefined : `Claude Code se cerró (código ${payload.codigo}).`;
