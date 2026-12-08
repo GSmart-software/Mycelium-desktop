@@ -520,6 +520,7 @@
      los raw de la marca quedaba gris entre paneles blancos puros. */
   --mic-bg-canvas:      #EFF2F7;
   --mic-bg-surface:     #E1E6EE;
+  --mic-callout-tinta:  44%;   /* el verde de la marca no llegaba a 4.5:1 sobre el panel */
   --mic-bg-sidebar:     #D0D7E2;
   --mic-accent:         #235E71;
   --mic-text-muted:     #4E5763;

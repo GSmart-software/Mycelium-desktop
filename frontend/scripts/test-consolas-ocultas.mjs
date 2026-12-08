@@ -21,7 +21,7 @@ const aUrl = (codigo) => `data:text/javascript,${encodeURIComponent(codigo)}`;
 // ── Entorno mínimo ───────────────────────────────────────────────────────────
 const alSalir = [];
 globalThis.window = { addEventListener: (tipo, f) => tipo === "beforeunload" && alSalir.push(f) };
-globalThis.document = { documentElement: {}, body: { appendChild() {} }, createElement: () => ({ style: {} }) };
+globalThis.document = { documentElement: { dataset: {} }, body: { appendChild() {} }, createElement: () => ({ style: {} }) };
 globalThis.MutationObserver = class { observe() {} };
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => "", color: "" });
 
