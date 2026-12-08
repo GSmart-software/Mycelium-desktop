@@ -378,8 +378,10 @@ export default function PestanaClaude({ sesion, tabId, paneId, ventanaPropia = f
   else if (deteccion === "error" || !deteccion.instalado) fase = "sinclaude";
   else if (deteccion.sesionIniciada === false) fase = "sinlogin";
   else if (esBorrador(sesion)) fase = "nueva";
-  else if (!hayVista) fase = "cargando";
+  // Antes que `cargando`: una sesión recién lanzada que no saludó (Claude Code
+  // espera algo en su terminal) no tiene vista y quedaría en blanco (`DEF-240`).
   else if (esperandoHola || (estado === "arrancando" && !!lanzada)) fase = sinRespuesta ? "norespondio" : "arrancando";
+  else if (!hayVista) fase = "cargando";
   else fase = "sesion";
 
   const conTablero = fase === "sesion" && hayVista;
