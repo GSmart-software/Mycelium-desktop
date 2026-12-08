@@ -242,6 +242,22 @@ test("una entrada que no se sabe mostrar va a la terminal, como antes", async ()
   await a.cerrar();
 });
 
+test("si la pregunta no llega al hook del permiso, se avisa con la pregunta y la versión (DEF-238)", async () => {
+  const a = await arrancar();
+  let soltar;
+  const llamada = a.hooks["tool.call"](a.$, { tool: "AskUserQuestion", tool_use_id: "tu1", ...UNA }, () => new Promise((r) => (soltar = r)));
+  const avisos = () => a.eventos.filter((e) => e.tipo === "espera_terminal");
+  await a.esperar(() => avisos().length === 1);
+  const [ev] = avisos();
+  assert.equal(ev.paso, "tu1");
+  assert.equal(ev.version_servicio, "t");
+  assert.equal(ev.preguntas[0].pregunta, UNA.questions[0].question);
+  assert.equal(a.preguntas().length, 0);
+  soltar({ text: "ok" });
+  await llamada;
+  await a.cerrar();
+});
+
 // ── Aprobar un plan (ExitPlanMode) ───────────────────────────────────────────
 
 const pedirPlan = (a, tool_input) => {

@@ -191,6 +191,8 @@ export type Elemento =
       vuelve?: string;
       /** Ya no pide nada (la espera en la terminal se resolvió). */
       resuelto?: boolean;
+      /** La pregunta o el plan que no llegó al complemento (`DEF-238`): se lee acá y se responde en la terminal. */
+      sinLlegar?: { preguntas: PreguntaClaude[]; version?: string };
     };
 
 /** La línea de actividad (spec § 4.3): el presente, armado con eventos. */
@@ -331,7 +333,8 @@ export type VistaSesion = {
   ultimoDia?: string;
   /** El turno terminó interrumpido (hasta el próximo mensaje). */
   interrumpido?: number;
-  esperaTerminal?: { desde: number; detalle?: string };
+  /** `paso`: la pregunta o el plan que espera; mientras ese paso siga, la espera sigue. */
+  esperaTerminal?: { desde: number; detalle?: string; paso?: IdPaso };
   reintento?: { intento: number; maximo?: number; aLas?: number; motivo?: string; desde: number; paso: IdPaso };
   error?: { mensaje: string; codigo?: string; ts: number };
   limite?: { ventana: string; vuelve?: string; ts: number };
