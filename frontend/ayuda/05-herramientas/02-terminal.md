@@ -111,3 +111,7 @@ Los cambios se ven al instante en las consolas abiertas.
 > [!tip] F1 abre la ayuda también desde la terminal
 > Aunque la consola tenga el foco, **F1** abre esta ayuda en vez de llegarle al programa
 > que corre ahí.
+
+> [!tip] Claude Code en modo claro
+> Si ves zonas oscuras, escribe `/theme` en Claude Code y elige **Auto**: usará los colores del modo
+> en que estaba Mycelium al abrir la consola. Si cambias de modo, abre una consola nueva.

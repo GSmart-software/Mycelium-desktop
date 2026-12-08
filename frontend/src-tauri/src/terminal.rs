@@ -204,6 +204,7 @@ pub fn terminal_abrir(
     cwd: Option<String>,
     cols: u16,
     rows: u16,
+    oscuro: Option<bool>,
 ) -> Result<(), String> {
     // El PTY oculto de una sesión del panel de Claude (`FUN-XL-06`): no se
     // lanza nada, se adjunta. Ver `panel_claude` § «Ver la terminal cruda».
@@ -227,6 +228,10 @@ pub fn terminal_abrir(
 
     let mut cmd = CommandBuilder::new(&ejecutable);
     cmd.env("TERM", "xterm-256color");
+    // Si el fondo es claro u oscuro (`DEF-245`), como «texto;fondo» de la paleta.
+    // Un programa lo pregunta con OSC 11, pero ConPTY no deja pasar la pregunta y
+    // Claude Code, con su tema «Auto», se quedaba en oscuro sobre fondo claro.
+    cmd.env("COLORFGBG", if oscuro.unwrap_or(true) { "15;0" } else { "0;15" });
     cmd.cwd(dir);
 
     let child = par
