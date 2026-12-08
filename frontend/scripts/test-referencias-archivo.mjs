@@ -18,15 +18,14 @@ async function fuente(ruta, mapa = {}) {
 }
 const IMAGENES = await fuente("../lib/imagenes.ts");
 const { indexarArchivos, resolverEmbedImagen, resolverRutaImagen } = await import(IMAGENES);
-const { repararReferencias, repararLienzo } = await import(
+const { crearTraslado, porRevisar, repararArchivo, repararReferencias, rutasMovidas } = await import(
   await fuente("../lib/referenciasArchivo.ts", { "./imagenes": IMAGENES })
 );
 
 /** Mueve `de` a `a` en un vault con `otros` archivos y repara `texto`. */
 function mover(texto, de, a, { carpeta = null, otros = [] } = {}) {
-  const rutas = [de, ...otros];
-  const t = { de, a, antes: indexarArchivos(rutas), despues: indexarArchivos([a, ...otros]) };
-  return { ...repararReferencias(texto, carpeta, t), despues: t.despues };
+  const t = crearTraslado(new Map([[de, a]]), [de, ...otros], []);
+  return { ...repararReferencias(texto, carpeta, carpeta, t), despues: t.wiki.despues };
 }
 
 test("por nombre, mover no toca nada; renombrar sí, y conserva el tamaño", () => {
@@ -98,11 +97,58 @@ test("mover y volver deja el texto como estaba", () => {
   }
 });
 
+/** Mueve `de` (archivo o carpeta) a `a` y repara el texto de `id`. */
+function mudar(id, texto, de, a, { notas = [], otros = [] } = {}) {
+  const todas = [...new Set([id, ...notas])];
+  const movidos = rutasMovidas(de, a, [...todas, ...otros]);
+  return repararArchivo(id, texto, crearTraslado(movidos, otros, todas));
+}
+
 test("un `.canvas` cambia solo la tarjeta de ese archivo, sin tocar el formato", () => {
   const c = '{\n\t"nodes":[\n\t\t{"type":"file","file":"V/a \\"b\\".png"},\n\t\t{"file" : "V/c.png"}\n\t]\n}';
-  const r = repararLienzo(c, "V/c.png", "W/c.png");
+  const r = mudar("x.canvas", c, "V/c.png", "W/c.png", { otros: ["V/c.png"] });
   assert.equal(r.cambios, 1);
   assert.equal(r.texto, c.replace("V/c.png", "W/c.png"));
-  assert.equal(repararLienzo(c, 'V/a "b".png', "W/d.png").cambios, 1);
-  assert.equal(repararLienzo(c, "V/z.png", "W/z.png").cambios, 0);
+  assert.equal(mudar("x.canvas", c, 'V/a "b".png', "W/d.png", { otros: ['V/a "b".png'] }).cambios, 1);
+  assert.equal(mudar("x.canvas", c, "V/z.png", "W/z.png", { otros: ["V/z.png"] }).cambios, 0);
+});
+
+test("un lienzo sigue a las notas y a los archivos de una carpeta, y a lo que muestra su texto", () => {
+  const c = JSON.stringify({ nodes: [{ file: "V/n.md" }, { file: "V/S/d.drawio" }, { file: "Vx/n.md" }, { type: "text", text: "a\n![[V/a.png]]" }] });
+  const r = mudar("x.canvas", c, "V", "W/V", { notas: ["V/n.md", "V/S/d.drawio", "Vx/n.md"], otros: ["V/a.png"] });
+  assert.deepEqual(JSON.parse(r.texto).nodes, [
+    { file: "W/V/n.md" }, { file: "W/V/S/d.drawio" }, { file: "Vx/n.md" }, { type: "text", text: "a\n![[V/a.png]]" },
+  ]);
+  const s = mudar("x.canvas", c, "V", "Z", { notas: ["V/n.md"], otros: ["V/a.png"] });
+  assert.equal(JSON.parse(s.texto).nodes[3].text, "a\n![[Z/a.png]]");
+});
+
+test("mover una nota: sus rutas relativas siguen llevando al mismo archivo", () => {
+  const otros = ["A/img/f.png", "A/doc/i.pdf"];
+  const t = "![](img/f.png) [p](doc/i.pdf#page=3) [d](./d.drawio) ![[f.png]] [w](https://x.com/i.pdf)";
+  const r = mudar("A/n.md", t, "A/n.md", "B/C/n.md", { notas: ["A/d.drawio"], otros });
+  assert.equal(r.texto, "![](../../A/img/f.png) [p](../../A/doc/i.pdf#page=3) [d](../../A/d.drawio) ![[f.png]] [w](https://x.com/i.pdf)");
+  // Un nombre suelto que ya se encuentra por nombre no se toca.
+  assert.equal(mudar("A/n.md", "![](f.png)", "A/n.md", "B/n.md", { otros: ["A/f.png"] }).cambios, 0);
+});
+
+test("mover una carpeta: lo que va junto no cambia; lo de afuera, en los dos sentidos, sí", () => {
+  const otros = ["A/img/f.png", "Fuera/g.png"];
+  const dentro = mudar("A/n.md", "![](img/f.png) ![](../Fuera/g.png)", "A", "B/A", { otros });
+  assert.equal(dentro.texto, "![](img/f.png) ![](../../Fuera/g.png)");
+  const fuera = mudar("z.md", "![](A/img/f.png) ![[A/img/f.png]] ![](Fuera/g.png)", "A", "B/Otra", { otros });
+  assert.equal(fuera.texto, "![](B/Otra/img/f.png) ![[B/Otra/img/f.png]] ![](Fuera/g.png)");
+  // `AB` no es parte de `A`.
+  assert.deepEqual([...rutasMovidas("A", "B", ["A/x", "AB/x", "A"])], [["A/x", "B/x"], ["A", "B"]]);
+});
+
+test("renombrar un diagrama actualiza los enlaces con ruta", () => {
+  assert.equal(mudar("n.md", "[d](D/v.drawio)", "D/v.drawio", "D/n u.drawio", { notas: ["D/v.drawio"] }).texto, "[d](D/n%20u.drawio)");
+});
+
+test("mover solo notas no obliga a leer el vault entero", () => {
+  const notas = ["a.md", "b.md", "c.canvas", "d.drawio"];
+  assert.deepEqual(porRevisar(new Map([["a.md", "X/a.md"]]), notas), ["a.md", "c.canvas"]);
+  assert.deepEqual(porRevisar(new Map([["f.png", "X/f.png"]]), notas), ["a.md", "b.md", "c.canvas"]);
+  assert.deepEqual(porRevisar(new Map([["d.drawio", "X/d.drawio"]]), notas), ["a.md", "b.md", "c.canvas"]);
 });

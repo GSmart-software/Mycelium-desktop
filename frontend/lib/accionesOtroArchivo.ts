@@ -18,6 +18,7 @@ import {
   unir,
 } from "@/lib/db/vaultFs";
 import { avisoCaracteresReemplazados } from "@/lib/db/nombres";
+import { avisarRecarga } from "@/lib/eventos";
 import { refreshAllLiveViews } from "@/lib/editor/refrescoVivo";
 import { exportarArchivo } from "@/lib/exportarConAviso";
 import { vaciarGuardadosPendientes } from "@/lib/guardadoPendiente";
@@ -55,7 +56,8 @@ async function trasladar(vault: string, otro: OtroArchivo, destino: string): Pro
   // Lo que se está escribiendo se guarda antes: si no, la nota abierta que usa
   // el archivo guardaría después su texto viejo.
   await vaciarGuardadosPendientes();
-  const rutasAntes = useVaultStore.getState().otros.map((o) => o.ruta);
+  const otrosAntes = useVaultStore.getState().otros.map((o) => o.ruta);
+  const notasAntes = useVaultStore.getState().notas.map((n) => n.id);
   await moverRuta(vault, otro.ruta, destino);
   useTabsStore.getState().remapNota(tabIdDeArchivo(otro.ruta), tabIdDeArchivo(destino));
   const corte = destino.lastIndexOf("/");
@@ -72,7 +74,8 @@ async function trasladar(vault: string, otro: OtroArchivo, destino: string): Pro
   let fallidas = 0;
   let reescritas = 0;
   try {
-    const r = await repararReferenciasEnVault(vault, otro.ruta, destino, rutasAntes);
+    const r = await repararReferenciasEnVault(new Map([[otro.ruta, destino]]), notasAntes, otrosAntes);
+    avisarRecarga(r.reescritas);
     fallidas = r.fallidas.length;
     reescritas = r.reescritas.length;
   } catch (e) {

@@ -174,3 +174,11 @@ test("desde una consola, la pestaña nueva arranca su propia línea", () => {
   estado().abrirEnPestanaNueva("b.md", { foco: true, origen: { paneId: pane.id, tabId: pane.tabs[0].id } });
   assert.equal(estado().destinoHistorial(hojas()[0].id, -1), null);
 });
+
+test("al mover una carpeta, la siguen las pestañas de sus notas y de sus demás archivos (`DEF-247`)", () => {
+  conNotas("A/n.md");
+  for (const id of ["archivo:A/S/f.png", "archivo:AB/g.png"]) estado().openNote(id);
+  estado().remapCarpeta("A", "Z/A");
+  const ids = hojas().flatMap((h) => h.tabs.flatMap((t) => t.historial ?? [t.notaId]));
+  assert.ok(ids.includes("archivo:Z/A/S/f.png") && ids.includes("archivo:AB/g.png") && !ids.some((i) => i.startsWith("archivo:A/")));
+});
