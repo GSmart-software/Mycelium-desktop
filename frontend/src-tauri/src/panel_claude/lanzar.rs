@@ -104,6 +104,23 @@ pub fn argumentos(id: &str, retomar: bool, ruta_mod: &Path, modelo: Option<&str>
     a
 }
 
+/// El nombre con que se crea una sesión (`FUN-S-53`): en una línea, sin
+/// caracteres de control y de hasta 200. `None` si queda vacío.
+pub fn nombre_limpio(n: &str) -> Option<String> {
+    let n: String = n.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let n = n.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!n.is_empty()).then(|| n.chars().take(200).collect())
+}
+
+/// El argumento con el nombre de la sesión. Va pegado con `=` para que un
+/// nombre que empieza con `-` no se lea como otra opción. Si Claude Code se
+/// lanza a través de `cmd.exe` (ver [`programa`]) no se pasa: `cmd`
+/// interpretaría lo que trae.
+pub fn argumento_nombre(programa: &Path, nombre: &str) -> Option<String> {
+    let por_cmd = programa.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cmd.exe"));
+    (!por_cmd).then(|| format!("--name={nombre}"))
+}
+
 /// Un nombre de modelo aceptable: corto y sin nada que una shell interprete
 /// (`claude-opus-4-1`, `opus`, `sonnet[1m]`).
 pub fn modelo_valido(m: &str) -> bool {
@@ -217,6 +234,15 @@ mod tests {
         );
         let a = argumentos("x", true, Path::new("/m"), None);
         assert_eq!(a, ["--resume", "x", "--plugin-dir", "/m"]);
+    }
+
+    #[test]
+    fn el_nombre_de_una_sesion_nueva() {
+        assert_eq!(nombre_limpio("  Spec \n del\tcalendario\u{7} ").as_deref(), Some("Spec del calendario"));
+        assert_eq!(nombre_limpio(" \u{1b} "), None);
+        assert_eq!(nombre_limpio(&"á".repeat(300)).unwrap().chars().count(), 200);
+        assert_eq!(argumento_nombre(Path::new("/x/claude.exe"), "-p hola").as_deref(), Some("--name=-p hola"));
+        assert_eq!(argumento_nombre(Path::new("cmd.exe"), "a & b"), None);
     }
 
     #[test]

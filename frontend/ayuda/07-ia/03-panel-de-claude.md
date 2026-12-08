@@ -56,7 +56,12 @@ sesiones hay («Lista actualizada: 5 sesiones») o por qué no se pudo leer la l
   *Borrar sesión*.
 - **La misma sesión no se abre dos veces**: si ya está en otra pestaña («en otra pestaña»),
   se va a esa.
-- **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña.
+- **+** (o **Ctrl+N** con el foco en la pestaña) empieza una sesión nueva en esta pestaña. Puedes
+  empezarla de dos maneras: **escribir su nombre** y pulsar **Crear sesión** (Enter), y después
+  escribirle, o escribir directamente el primer mensaje abajo. El nombre es el de la sesión de
+  Claude Code: es el mismo que ves en la terminal.
+- **Una sesión en la que no escribes nada no se guarda**: al terminarla, o al cerrar Mycelium,
+  desaparece de la lista con lo que hayas anotado en su tablero.
 
 El botón **◂** (o **Ctrl+Shift+E**) oculta el panel en una tira con un nodo por sesión.
 

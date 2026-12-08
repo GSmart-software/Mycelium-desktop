@@ -124,7 +124,34 @@ export async function asegurarVista(sesion: IdSesion): Promise<void> {
   // transcripción (`DEF-215`); si ni eso se pudo leer, se dibuja vacía. Lo que
   // llega en vivo mientras tanto va después del registro (`DEF-228`).
   await rehacerDesdeRegistro(sesion, "si_falta");
+  // Una pestaña recordada de una sesión que no llegó a usarse: al pedir la
+  // lista, Rust la descarta (puede ser después de haber leído su registro).
+  if (!usePanelClaude.getState().sesiones[sesion]?.elementos.some((e) => e.tipo === "usuario") && !sesionViva(sesion)) {
+    const lista = await refrescarSesiones();
+    if (lista.ok && !useClaudeUi.getState().resumenes.some((r) => r.id === sesion)) {
+      olvidarSinUsar(sesion);
+      return;
+    }
+  }
   await marcarSiTermino(sesion, !useClaudeUi.getState().resumenes.length);
+}
+
+/**
+ * Una sesión que terminó sin que nadie escribiera nada no queda guardada
+ * (`FUN-S-53`; la descarta Rust): sus pestañas vuelven a la pantalla de sesión
+ * nueva y sale de la lista.
+ */
+export function olvidarSinUsar(sesion: IdSesion) {
+  useTablero.getState().olvidarSesion(sesion);
+  reapuntar(sesion, nuevoBorrador());
+  // La URL que la nombraba la reabriría al recargar la ventana.
+  if (new URLSearchParams(window.location.search).get("note") === tabIdDeSesion(sesion)) {
+    sincronizar((url) => window.history.replaceState(null, "", url));
+  }
+  usePanelClaude.getState().olvidarCola(sesion);
+  usePanelClaude.getState().olvidar(sesion);
+  rehidratadas.delete(sesion);
+  void refrescarSesiones();
 }
 
 /**
@@ -241,20 +268,24 @@ function reapuntar(de: IdSesion, a: IdSesion) {
  * Lanza Claude Code para una pestaña de sesión nueva (spec § 7, «Arrancando»).
  * El primer mensaje es un mensaje más de la cola: sale solo cuando la sesión
  * queda quieta y puede escribir, y si falla vuelve al compositor con el error
- * al pie, como cualquier otro.
+ * al pie, como cualquier otro. Con `nombre` (`FUN-S-53`), la sesión nace con
+ * él y puede ir sin mensaje.
  */
-export async function lanzarSesion(borrador: IdSesion, texto: string, adjuntos: string[] = [], navegar?: Navegar) {
+export async function lanzarSesion(borrador: IdSesion, texto: string, adjuntos: string[] = [], navegar?: Navegar, nombre = "") {
   const vault = vaultActual();
   if (!vault) return;
   try {
-    const sesion = await panelClaude.crear({ vault });
+    const titulo = nombre.trim();
+    const sesion = await panelClaude.crear({ vault, ...(titulo ? { nombre: titulo } : {}) });
     const ui = useClaudeUi.getState();
     ui.marcarLanzada(sesion);
     const panel = usePanelClaude.getState();
-    panel.aplicar(sesion, []);
+    panel.aplicar(sesion, titulo ? [{ tipo: "titulo", sesion, ts: Date.now(), titulo }] : []);
     if (texto.trim() || adjuntos.length) panel.encolar(sesion, texto.trim(), adjuntos);
     reapuntar(borrador, sesion);
     sincronizar(navegar);
+    // Creada solo con su nombre: lo que sigue es escribirle.
+    if (!texto.trim() && !adjuntos.length) enfocarAlArrancar(sesion);
     void refrescarSesiones();
   } catch (e) {
     avisarFallo("iniciar la sesión de Claude")(e);
@@ -488,12 +519,29 @@ export function enfocarCompositor() {
   const intentar = (n: number) => {
     const activa = useTabsStore.getState().activeNotaId();
     const raiz = activa ? document.querySelector<HTMLElement>(`[data-pestana-claude="${CSS.escape(activa)}"]`) : null;
-    const campo = raiz?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
+    const campo = raiz?.querySelector<HTMLElement>("[data-nombre-sesion]") ?? raiz?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
     if (campo) campo.focus();
     else if (raiz && n === 0) raiz.focus();
     else if (n > 0) requestAnimationFrame(() => intentar(n - 1));
   };
   requestAnimationFrame(() => intentar(10));
+}
+
+/**
+ * Lleva el foco al compositor de una sesión recién creada cuando termina de
+ * arrancar. Si mientras tanto la persona se fue a otra parte, no se lo quita.
+ */
+function enfocarAlArrancar(sesion: IdSesion) {
+  const hasta = Date.now() + 30_000;
+  const reloj = setInterval(() => {
+    const raiz = document.querySelector<HTMLElement>(`[data-pestana-claude="${CSS.escape(tabIdDeSesion(sesion))}"]`);
+    const foco = document.activeElement;
+    // Escribiendo en otro campo; el foco en un panel o en el cuerpo no cuenta.
+    const enOtraParte = !!raiz && !!foco && !raiz.contains(foco) && foco.matches("input, textarea, [contenteditable='true']");
+    const campo = raiz?.querySelector<HTMLElement>("textarea");
+    if (campo && !enOtraParte) campo.focus();
+    if (campo || enOtraParte || Date.now() > hasta) clearInterval(reloj);
+  }, 250);
 }
 
 /** Modo desarrollo: carga la sesión de ejemplo en esta pestaña. */
