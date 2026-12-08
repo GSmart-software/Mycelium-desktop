@@ -240,6 +240,9 @@ anotado**: no se le manda ningún mensaje a Claude ni lo interrumpe, y lo ve cua
 Las que ya comprobaste se pliegan en «3 comprobadas»; ahí puedes **Comentar** o **Reabrir**
 una. La **×** (o **Supr** con el foco en el paso) descarta uno que ya no hace falta.
 
+**Quitar lo que anotó Claude**: pídeselo («quita esa decisión del tablero») y lo saca él; no hace
+falta llevarla antes al vault. Lo que escribiste tú en el tablero lo quitas tú.
+
 **El panel derecho se ensancha** (el tablero y la vista Mods): arrastra su borde izquierdo.
 Con el foco en ese borde, **←** y **→** lo mueven de a poco, **Inicio** lo deja en su ancho
 mínimo y **Fin** en el máximo; un **doble clic** lo devuelve al ancho de siempre. Nunca deja la

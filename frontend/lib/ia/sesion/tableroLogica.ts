@@ -513,6 +513,30 @@ export function comprobar(
 }
 
 /**
+ * La IA quita algo suyo del tablero (`DEF-242`): una decisión, una anotación,
+ * una propuesta, o una comprobación (ver [`retirarComprobacion`]). Queda en el
+ * historial (descartado). También una decisión que salió de responder una
+ * pregunta suya de «Por decidir»: la planteó ella. Lo demás que escribió el
+ * usuario no lo quita.
+ */
+export function retirar(t: TableroSesion, id: string, ahora: number): { tablero: TableroSesion; efecto: string } {
+  const item = [...t.decisiones, ...t.anotaciones, ...t.propuestas].find((x) => x.id === id && vivo(x));
+  if (!item) {
+    if (t.fijados.some((f) => f.id === id && vivo(f))) throw new ErrorTablero("INVALIDO", "Lo fijado se quita con `desfijar` y su `ruta`.");
+    if (porDecidirDe(t).some((p) => p.id === id)) throw new ErrorTablero("INVALIDO", "Lo de «Por decidir» se cierra con `resolver`.");
+    const r = retirarComprobacion(t, id, ahora);
+    return { tablero: r.tablero, efecto: r.cuantas === 1 ? "Quitada de «Para comprobar»." : `Quitadas ${r.cuantas} de «Para comprobar».` };
+  }
+  const suya = item.autor === "ia" || (item.tipo === "decision" && !!item.pregunta);
+  if (!suya) throw new ErrorTablero("DEL_USUARIO", "Eso lo escribió el usuario en el tablero: lo quita él desde ahí.");
+  const sinItem = descartar(t, id, ahora);
+  // Una propuesta sobre lo que se quitó ya no propone nada.
+  const propuestas = sinItem.propuestas.map((p) => (p.sobre === id && vivo(p) ? { ...p, descartado: ahora, visto: true } : p));
+  const que = { decision: "Decisión quitada", anotacion: "Anotación quitada", propuesta: "Propuesta retirada" }[item.tipo];
+  return { tablero: { ...sinItem, propuestas }, efecto: `${que} del tablero.` };
+}
+
+/**
  * La IA quita una comprobación suya, o el grupo entero si `id` es el de un
  * grupo. Queda en el historial (descartada). Un resultado del usuario que la IA
  * todavía no leyó no se quita: primero se lee.
@@ -520,7 +544,7 @@ export function comprobar(
 export function retirarComprobacion(t: TableroSesion, id: string, ahora: number): { tablero: TableroSesion; cuantas: number } {
   const blanco = id ? comprobacionesDe(t).filter((c) => vivo(c) && (c.id === id || c.grupo === id)) : [];
   if (blanco.length === 0) {
-    throw new ErrorTablero("NO_ENCONTRADO", `No hay ninguna comprobación (ni grupo) con id «${id}» en este tablero. Léelo con \`leer\` para ver los ids.`);
+    throw new ErrorTablero("NO_ENCONTRADO", `No hay nada que quitar con id «${id}» en este tablero. Léelo con \`leer\` para ver los ids.`);
   }
   if (blanco.some((c) => c.autor !== "ia")) throw new ErrorTablero("INVALIDO", "Solo quitas las comprobaciones que dejaste tú.");
   if (blanco.some((c) => c.marcadaEn !== undefined && !c.leidoPorIa)) {
@@ -728,8 +752,8 @@ export function aplicarIa(
       return { tablero: r.tablero, pendientes, resultado: { id: r.grupo, efecto } };
     }
     case "retirar": {
-      const r = retirarComprobacion(t, typeof accion.id === "string" ? accion.id : "", ctx.ahora);
-      return { tablero: r.tablero, pendientes, resultado: { efecto: r.cuantas === 1 ? "Quitada de «Para comprobar»." : `Quitadas ${r.cuantas} de «Para comprobar».` } };
+      const r = retirar(t, typeof accion.id === "string" ? accion.id : "", ctx.ahora);
+      return { tablero: r.tablero, pendientes, resultado: { efecto: r.efecto } };
     }
     case "en_curso": {
       const r = ponerEnCurso(t, accion.texto, ctx.ahora);
