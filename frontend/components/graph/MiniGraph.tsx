@@ -202,6 +202,8 @@ export function MiniGraph({
   // layout se conserva). Sin esto había que cerrar y reabrir el grafo.
   const tema = usePreferencesStore((s) => s.tema);
   const modoOscuro = usePreferencesStore((s) => s.modoOscuro);
+  // En claro el fondo del grafo depende también de la atmósfera (`DEF-244`).
+  const atmosfera = usePreferencesStore((s) => (s.modoOscuro ? s.prefs.atmosferaOscuro : s.prefs.atmosferaClaro));
   // Indicador de dirección y brillo de hover: en refs para NO reiniciar la
   // simulación (ni relayoutear) al cambiarlos. Un efecto aparte despierta el
   // bucle cuando cambian (para arrancar la animación o redibujar).
@@ -294,7 +296,7 @@ export function MiniGraph({
     const colText2 = modoOscuro ? "rgba(245, 255, 252, 0.96)" : tintaAl(100);
     // Halo de los nombres (`DEF-149`): el color del fondo del grafo, para que un
     // nombre se lea aunque cruce aristas u otro nombre.
-    const colHalo = token(modoOscuro ? "--mic-raw-base-deep" : "--mic-raw-canvas") || "#0b1412";
+    const colHalo = token("--mic-grafo-fondo") || "#0b1412";
     // La fuente de las etiquetas se lee COMPUTADA del canvas (hereda la de body,
     // `var(--mic-font-sans)`): `ctx.font` no resuelve variables CSS, así que
     // pasarle `var(--mic-font-sans)` hacía que cayera siempre al sans-serif del
@@ -1915,7 +1917,7 @@ export function MiniGraph({
       canvas.removeEventListener("pointerleave", alSalirPuntero);
       ro.disconnect();
     };
-  }, [nodes, edges, centerId, continuousSim, tema, modoOscuro]);
+  }, [nodes, edges, centerId, continuousSim, tema, modoOscuro, atmosfera]);
 
   return (
     <>
