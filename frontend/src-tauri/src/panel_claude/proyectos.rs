@@ -162,21 +162,32 @@ pub struct Anterior {
 /// La misma carpeta, escrita con otras barras o (en Windows) otras mayúsculas,
 /// con el prefijo `\\?\` o a la manera de Git Bash (`/c/Users/…`).
 fn misma_carpeta(a: &str, b: &str) -> bool {
-    let norm = |s: &str| {
-        let s = s.strip_prefix(r"\\?\").unwrap_or(s).replace('\\', "/");
-        let mut s = s.trim_end_matches('/').to_string();
-        if cfg!(windows) {
-            // `/c/Users/…` → `c:/Users/…`.
-            let b = s.as_bytes();
-            if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
-                s = format!("{}:{}", b[1] as char, &s[2..]);
-            }
-            s.to_lowercase()
-        } else {
-            s
+    normalizar(a) == normalizar(b)
+}
+
+/// Una ruta escrita de una sola forma, para compararla: barras `/`, sin la
+/// barra final ni el prefijo `\\?\`, y en Windows en minúsculas y con
+/// `/c/Users/…` (Git Bash) pasado a `c:/Users/…`.
+fn normalizar(s: &str) -> String {
+    let s = s.strip_prefix(r"\\?\").unwrap_or(s).replace('\\', "/");
+    let mut s = s.trim_end_matches('/').to_string();
+    if cfg!(windows) {
+        let b = s.as_bytes();
+        if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
+            s = format!("{}:{}", b[1] as char, &s[2..]);
         }
-    };
-    norm(a) == norm(b)
+        s.to_lowercase()
+    } else {
+        s
+    }
+}
+
+/// Si `cwd` es la carpeta `vault` o una carpeta dentro de ella (`DEF-237`).
+/// Se compara por componentes: `C:\a b\x` no está dentro de `C:\a-b`, aunque
+/// las dos compartan la carpeta de `~/.claude/projects/`.
+fn dentro_de(cwd: &str, vault: &str) -> bool {
+    let (c, v) = (normalizar(cwd), normalizar(vault));
+    !v.is_empty() && (c == v || c.strip_prefix(&v).is_some_and(|r| r.starts_with('/')))
 }
 
 /// Hasta dónde se busca el primer `cwd` de una transcripción (`DEF-235`).
@@ -235,15 +246,53 @@ pub fn cwd_de(ruta: &Path) -> Option<String> {
     }
 }
 
-/// Si la transcripción `ruta` es de una sesión que corrió en `vault`: el
-/// primer `cwd` que traen sus líneas (Claude Code lo escribe en cada mensaje).
+/// Hasta dónde se busca, desde el final, el último `cwd` de una transcripción.
+/// La cola de una sesión puede ser una respuesta larga o el resultado de una
+/// herramienta; 4 MB alcanzan sin leer transcripciones de cientos de MB.
+const LIMITE_ULTIMO_CWD: u64 = 4 * 1024 * 1024;
+
+/// El último `cwd` de una transcripción: el de la carpeta donde la sesión
+/// siguió por última vez (`DEF-237`). Lee solo la cola del archivo.
+pub fn ultimo_cwd_de(ruta: &Path) -> Option<String> {
+    let mut f = File::open(ruta).ok()?;
+    let largo = f.metadata().ok()?.len();
+    let desde = largo.saturating_sub(LIMITE_ULTIMO_CWD);
+    f.seek(SeekFrom::Start(desde)).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    let marca = b"\"cwd\":";
+    let mut hasta = buf.len();
+    while let Some(i) = buf[..hasta].windows(marca.len()).rposition(|w| w == marca) {
+        let mut j = i + marca.len();
+        while buf.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
+            j += 1;
+        }
+        if buf.get(j) == Some(&b'"') {
+            if let Some(Ok(cwd)) = serde_json::Deserializer::from_slice(&buf[j..]).into_iter::<String>().next() {
+                return Some(cwd);
+            }
+        }
+        hasta = i;
+    }
+    None
+}
+
+/// Si la transcripción `ruta` es de una sesión de `vault`: su primer **o** su
+/// último `cwd` (Claude Code lo escribe en cada mensaje) es el vault o una
+/// carpeta dentro de él.
 ///
-/// Hace falta porque la carpeta del proyecto se nombra cambiando por `-` todo
-/// lo que no es letra o dígito ASCII: dos carpetas cuyas rutas solo difieren en
-/// esos caracteres (`Educación` y `Educaci-n`, `a b` y `a-b`) comparten la
-/// carpeta de `~/.claude/projects/`. Sin `cwd` legible, no se da por suya.
+/// El `cwd` hace falta porque la carpeta del proyecto se nombra cambiando por
+/// `-` todo lo que no es letra o dígito ASCII: dos carpetas cuyas rutas solo
+/// difieren en esos caracteres (`Educación` y `Educaci-n`, `a b` y `a-b`)
+/// comparten la carpeta de `~/.claude/projects/`. Sin `cwd` legible, no se da
+/// por suya.
+///
+/// No alcanza con que el primero sea idéntico (`DEF-237`): una sesión puede
+/// empezar en otra carpeta y retomarse en el vault (Claude Code la guarda en
+/// la carpeta del vault con las líneas viejas, del `cwd` viejo), o empezar ya
+/// en una subcarpeta.
 pub fn es_del_vault(ruta: &Path, vault: &str) -> bool {
-    cwd_de(ruta).is_some_and(|cwd| misma_carpeta(&cwd, vault))
+    cwd_de(ruta).is_some_and(|cwd| dentro_de(&cwd, vault)) || ultimo_cwd_de(ruta).is_some_and(|cwd| dentro_de(&cwd, vault))
 }
 
 /// Las sesiones (`<uuid>.jsonl`) de la carpeta de un proyecto que corrieron en
@@ -1151,6 +1200,53 @@ mod tests {
         assert!(!es_del_vault(&r, r"C:\Notas\Educación"), "sin cwd no se da por suya");
         assert!(!es_del_vault(&d.join("no-existe.jsonl"), r"C:\Notas"));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// `DEF-237`: tres sesiones reales de un vault que no aparecían. Una empezó
+    /// en otra carpeta y se retomó en el vault; las otras dos empiezan en una
+    /// subcarpeta.
+    #[test]
+    fn una_sesion_retomada_o_en_una_subcarpeta_es_del_vault() {
+        let d = temporal("cwd-def-237");
+        let r = d.join("s.jsonl");
+        let linea = |cwd: &str| format!("{{\"type\":\"user\",\"cwd\":{}}}\n", serde_json::to_string(cwd).unwrap());
+        let vault = r"C:\Users\ana\Documents\ASDD-Modular";
+
+        // Empezó en `ASDD` y siguió en el vault (y en sus subcarpetas, con Git Bash).
+        let mut t = linea(r"C:\Users\ana\Documents\ASDD").repeat(3);
+        t.push_str(&linea(r"C:\Users\ana\Documents\ASDD\rearquitectura"));
+        t.push_str(&linea(vault));
+        t.push_str(&linea("/c/Users/ana/Documents/ASDD-Modular/cli"));
+        std::fs::write(&r, &t).unwrap();
+        assert_eq!(cwd_de(&r).as_deref(), Some(r"C:\Users\ana\Documents\ASDD"));
+        assert_eq!(ultimo_cwd_de(&r).as_deref(), Some("/c/Users/ana/Documents/ASDD-Modular/cli"));
+        assert!(!cfg!(windows) || es_del_vault(&r, vault), "retomada en el vault");
+        assert!(!es_del_vault(&r, r"C:\Users\ana\Documents\Otro"));
+
+        // Empieza en una subcarpeta del vault.
+        std::fs::write(&r, linea(r"C:\Users\ana\Documents\ASDD-Modular\project-structure-modular\documentation\decisions")).unwrap();
+        assert!(es_del_vault(&r, vault));
+        assert!(es_del_vault(&r, r"C:\Users\ana\Documents\ASDD-Modular\"));
+
+        // El último `cwd` se encuentra aunque la cola tenga líneas largas sin `cwd`.
+        let mut t = linea(r"C:\Otra");
+        t.push_str(&linea(vault));
+        t.push_str(&format!("{{\"type\":\"assistant\",\"x\":\"{}\"}}\n", "a".repeat(300_000)));
+        std::fs::write(&r, &t).unwrap();
+        assert!(es_del_vault(&r, vault));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn dentro_de_compara_por_componentes() {
+        assert!(dentro_de(r"C:\Notas\Educación", r"C:\Notas\Educación"));
+        assert!(dentro_de(r"C:\Notas\Educación\sub\x", r"C:\Notas\Educación"));
+        assert!(!dentro_de(r"C:\Notas\Educación", r"C:\Notas\Educaci-n"), "comparten carpeta de proyecto");
+        assert!(!dentro_de(r"C:\a b\x", r"C:\a-b"));
+        assert!(!dentro_de(r"C:\Notas\EducaciónVieja", r"C:\Notas\Educación"), "prefijo sin separador");
+        assert!(!dentro_de(r"C:\Users\ana\Documents\ASDD", r"C:\Users\ana\Documents\ASDD-Modular"));
+        assert!(!dentro_de(r"C:\Notas", ""));
+        assert!(!cfg!(windows) || dentro_de("/c/Notas/Educación/sub", r"C:\Notas\Educación"));
     }
 
     /// `DEF-235`: una sesión de la terminal cuyo primer `cwd` queda lejos del
