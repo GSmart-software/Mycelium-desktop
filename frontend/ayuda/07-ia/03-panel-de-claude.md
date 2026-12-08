@@ -104,6 +104,8 @@ trabaja) y tus pendientes.
     terminal cruda, la tarjeta se cierra sola.
   - Si la pregunta la hace un subagente, la tarjeta va igual en la conversación de la sesión,
     con el nombre del subagente, y el bloque **Subagentes** dice que te hace una pregunta.
+  - Si estás viendo un subagente cuando llega una pregunta, una franja arriba te avisa: **Ir a la
+    sesión** te lleva a responderla.
 - **Aprobar un plan**: cuando Claude trabaja en modo plan y termina de planificar, la misma
   tarjeta muestra el plan con **Aprobar el plan** y **Seguir planificando**. Si sigues
   planificando, puedes escribir qué cambiar: Claude lo lee y sigue en modo plan. Al aprobarlo,
