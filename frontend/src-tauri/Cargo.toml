@@ -153,6 +153,8 @@ windows = { version = "0.62", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_LibraryLoader",
   "Win32_UI_Input_KeyboardAndMouse",
+  # Vigilar el arrastre de la ventana (src/arrastre.rs): `SetWindowSubclass`.
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
 # El toast de un recordatorio con manejador de clic (`FUN-L-22`, src/recordatorios.rs).

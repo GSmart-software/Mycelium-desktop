@@ -27,6 +27,7 @@ mod recordatorios_personales;
 mod reposo;
 mod tablero_claude;
 mod rutas_soltadas;
+mod arrastre;
 mod terminal;
 mod vault_config;
 mod vault_fs;
@@ -180,6 +181,7 @@ pub fn run() {
         // Soltar archivos de fuera de la app sobre una consola escribe su ruta
         // (`FUN-S-43`): en Windows, WebView2 la da por `WebMessageReceived`.
         .plugin(rutas_soltadas::init())
+        .plugin(arrastre::init())
         // Autoactualización (FUN-L-14). El plugin se registra SIEMPRE: la
         // decisión de si se puede actualizar o no la toma `actualizador.rs`
         // leyendo la config compilada, así que sin claves la app arranca igual
