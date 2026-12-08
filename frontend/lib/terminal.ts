@@ -376,6 +376,8 @@ export async function abrirPty(termId: string): Promise<void> {
       cwd,
       cols: inst.term.cols,
       rows: inst.term.rows,
+      // Para que Claude Code, con su tema «Auto», use el del modo (`DEF-245`).
+      oscuro: document.documentElement.dataset.dark === "true",
     });
   } catch (error) {
     escribir(inst, `\x1b[31m${String(error)}\x1b[0m\r\n`);
