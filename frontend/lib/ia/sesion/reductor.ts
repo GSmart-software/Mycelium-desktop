@@ -341,6 +341,17 @@ function esVacio(v: VistaSesion, evento: EventoReductor): boolean {
   return !!a && trabaja(a) && a.actividad?.clase === "pensando";
 }
 
+/**
+ * La pregunta que espera en la terminal sigue sin responder (`DEF-238`): su
+ * paso está en curso y el evento es de otra cosa (otro paso del mismo turno que
+ * termina). Lo que cierra el paso o el turno, o un mensaje nuevo, sí la termina.
+ */
+function sigueEsperando(b: Borrador, evento: EventoReductor): boolean {
+  const paso = b.esperaTerminal?.paso;
+  if (!paso || pasoDe(b.pasos, paso)?.estado !== "en_curso") return false;
+  return (evento.tipo === "paso_inicio" || evento.tipo === "paso_fin") && evento.paso !== paso;
+}
+
 function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
   b.actualizada = evento.ts;
   // Un evento que esta pestaña no conoce (un adaptador más nuevo): se ignora.
@@ -350,7 +361,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
   if (!INFORMATIVOS.has(evento.tipo) && !evento.tipo.startsWith("local_")) b.ultimaNovedad = evento.ts;
 
   // La espera en la terminal termina en cuanto la sesión hace otra cosa.
-  if (b.esperaTerminal && !INFORMATIVOS.has(evento.tipo) && evento.tipo !== "espera_terminal" && !agente) {
+  if (b.esperaTerminal && !INFORMATIVOS.has(evento.tipo) && evento.tipo !== "espera_terminal" && !agente && !sigueEsperando(b, evento)) {
     b.esperaTerminal = undefined;
     resolverSistemas(b, c, "terminal");
   }
@@ -739,7 +750,11 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
     case "espera_terminal":
       // Con una pregunta en la pestaña, el aviso del motor es el de ese mismo diálogo.
       if (pendientesDePregunta(b).length > 0) break;
-      b.esperaTerminal = { desde: evento.ts, detalle: evento.detalle };
+      // Con la pregunta ya a la vista, el aviso genérico del motor es el de ella;
+      // si llegó antes, la pregunta lo reemplaza (`DEF-238`).
+      if (b.esperaTerminal?.paso && !evento.paso) break;
+      if (b.esperaTerminal && evento.paso) resolverSistemas(b, c, "terminal");
+      b.esperaTerminal = { desde: evento.ts, detalle: evento.detalle, ...(evento.paso ? { paso: evento.paso } : {}) };
       cerrarTextosAbiertos(b, c);
       agregarElemento(b, c, {
         tipo: "sistema",
@@ -749,6 +764,7 @@ function aplicar(b: Borrador, c: Ctx, evento: EventoReductor) {
         texto:
           evento.detalle ??
           "Es una pregunta que esta pestaña todavía no sabe mostrar. Respóndela en la terminal y vuelve: la sesión sigue aquí.",
+        ...(evento.paso ? { sinLlegar: { preguntas: evento.preguntas ?? [], ...(evento.version_servicio ? { version: evento.version_servicio } : {}) } } : {}),
         ts: evento.ts,
       });
       break;

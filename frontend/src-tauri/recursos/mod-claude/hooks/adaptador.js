@@ -244,6 +244,8 @@ const st = {
   fondo: new Map(),
   /** La lectura de la transcripción mientras hay tareas (`vigilarFondo`): { ruta, hasta, resto }, o `null`. */
   vigiaFondo: null,
+  /** La versión de Claude Code, si la dice. */
+  versionServicio: undefined,
   /** El modo de permisos de la sesión (`FUN-S-52`), como lo dice el motor; `undefined` si no lo informa. */
   modo: undefined,
   /** El último modo mandado en `modo_permisos`. */
@@ -901,6 +903,7 @@ async function arrancar($, e) {
   let versionServicio;
   try {
     versionServicio = (await $.session.version()).version;
+    st.versionServicio = versionServicio;
   } catch {
     versionServicio = undefined;
   }
@@ -1091,7 +1094,15 @@ async function prepararPaso($, e, herramienta) {
     // pregunta por otro lado), se sigue avisando que espera en la terminal.
     $.clock.after(ESPERA_PREGUNTA_MS, () => {
       if (paso.preguntada || !st.pasos.has(id)) return;
-      emitir({ tipo: "espera_terminal", detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta." });
+      // Con la pregunta, para que se lea en la pestaña aunque se responda en la terminal (`DEF-238`).
+      const preguntas = herramienta === "AskUserQuestion" ? preguntasDeEntrada(args) : null;
+      emitir({
+        tipo: "espera_terminal",
+        detalle: herramienta === "ExitPlanMode" ? "Claude pide aprobar un plan." : "Claude te hace una pregunta.",
+        paso: id,
+        ...(preguntas ? { preguntas } : {}),
+        ...(st.versionServicio ? { version_servicio: st.versionServicio } : {}),
+      });
     });
   }
   return paso;

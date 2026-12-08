@@ -320,8 +320,12 @@ export type EventoSesion =
       plan?: DecisionPlan;
       motivo?: string;
     })
-  /** Claude espera algo que no pasa por los hooks: se responde en la terminal cruda. */
-  | (Base & { tipo: "espera_terminal"; detalle?: string })
+  /**
+   * Claude espera algo que no pasa por los hooks: se responde en la terminal
+   * cruda. Si es una pregunta o un plan que no llegó al complemento
+   * (`DEF-238`), trae su paso, las preguntas y la versión del servicio.
+   */
+  | (Base & { tipo: "espera_terminal"; detalle?: string; paso?: IdPaso; preguntas?: PreguntaClaude[]; version_servicio?: string })
   | (Base & {
       tipo: "agente_inicio";
       agente: IdAgente;

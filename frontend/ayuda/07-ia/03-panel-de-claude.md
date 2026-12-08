@@ -106,6 +106,9 @@ trabaja) y tus pendientes.
     con el nombre del subagente, y el bloque **Subagentes** dice que te hace una pregunta.
   - Si estás viendo un subagente cuando llega una pregunta, una franja arriba te avisa: **Ir a la
     sesión** te lleva a responderla.
+  - Si Claude Code no deja responder en el panel (puede pasar con una versión vieja), la pregunta
+    se lee igual en la conversación, con **Responder en la terminal**. Si te pasa siempre,
+    actualiza Claude Code con `claude update` y retoma la sesión.
 - **Aprobar un plan**: cuando Claude trabaja en modo plan y termina de planificar, la misma
   tarjeta muestra el plan con **Aprobar el plan** y **Seguir planificando**. Si sigues
   planificando, puedes escribir qué cambiar: Claude lo lee y sigue en modo plan. Al aprobarlo,
