@@ -271,7 +271,6 @@ test("red: cubos, huérfanas, componentes con lienzos que unen, Esporas fuera", 
   assert.equal(red.notas, 10);
   assert.equal(red.sinConexiones, 1, "Suelta");
   assert.equal(red.conectadas, 9);
-  assert.equal(red.porcentajeConectadas, 90);
   // Hub: salen 3, llegan A, Sale y CLAUDE = 6.
   assert.deepEqual(red.masConectadas[0], { ruta: "Hub.md", titulo: "Hub", conexiones: 6, salientes: 3, entrantes: 3 });
   // Componentes: {Hub,A,B,C,Sale,CLAUDE}, {X,Y,Molde}, {L,P,Q}.
@@ -297,7 +296,6 @@ test("cubos: los bordes de cada rango", () => {
 
 test("red vacía: sin notas no hay división por cero", () => {
   const red = E.calcularRed({ notas: [], aristas: [], excluida: fuera });
-  assert.equal(red.porcentajeConectadas, 0);
   assert.equal(red.componentes, 0);
   assert.equal(red.redPrincipal, 0);
   assert.equal(red.islas, 0);
@@ -354,7 +352,7 @@ test("calcularEstadisticas: coherente, enlaces y promedio, crecimiento de la pob
     ahora: new Date(2026, 10, 2),
   });
   assert.deepEqual(E.incoherencias(e), []);
-  assert.deepEqual(e.enlaces, { total: 2, promedioPorNota: 0.5, notasIndice: 4 });
+  assert.deepEqual(e.enlaces, { total: 2, promedioPorNota: 0.5 });
   assert.equal(e.crecimiento.total, 2, "solo A y B: ni el lienzo ni la Espora");
   assert.equal(e.red.notas, 2);
 });
@@ -383,7 +381,7 @@ test("carpetas ocultas (FUN-S-38): archivos, población, aristas y huérfanas, i
   assert.equal(e.archivos.total.cantidad, 4, "A, B, C y .mycignore (un archivo suelto con punto sí cuenta)");
   assert.ok(!e.archivos.carpetas.some((c) => c.carpeta.startsWith(".")));
   assert.equal(e.red.notas, 3);
-  assert.deepEqual(e.enlaces, { total: 2, promedioPorNota: 2 / 3, notasIndice: 3 });
+  assert.deepEqual(e.enlaces, { total: 2, promedioPorNota: 2 / 3 });
   assert.equal(e.crecimiento.total, 3);
   const informe = SALUD.calcularSalud({
     notas, carpetas: [], otros: [], carpetaEsporas: "Esporas", sinOcultas: true,

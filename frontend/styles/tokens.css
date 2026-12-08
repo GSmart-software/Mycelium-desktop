@@ -604,7 +604,6 @@
   --mic-callout-error-border:     #E5484D;
   --mic-callout-danger-border:    #E5484D;
   --mic-callout-question-border:  #B07CE8;
-  --mic-callout-bg:               var(--mic-raw-mist);
 }
 
 /* ── Estados de tarea (FUN-S-01) ──────────────────────────────── */
@@ -695,14 +694,13 @@
 }
 
 /* ── Arrecife en los dos modos (`FUN-M-51`) ──────────────────────
-   Sus bordes, su hover y sus semánticos. Va al FINAL del archivo a propósito:
+   Su hover y sus semánticos. Va al FINAL del archivo a propósito:
    los callouts y los estados de sync se definen en :root más arriba, con el
-   mismo peso que este selector, y gana el último. Los valores de oscuro
-   (borde y hover) están junto a su paleta y pesan más. Los colores de los
+   mismo peso que este selector, y gana el último. Los bordes de cada
+   modo y el hover de oscuro están junto a su paleta y pesan más. Los colores de los
    callouts que Arrecife no tiene (info, question, caution) quedan los de
    Mycelium. */
 [data-theme='arrecife'] {
-  --mic-border:                   #D9DFE9;
   --mic-bg-hover:                 rgba(26, 33, 44, 0.06);
   --mic-callout-success-border:   #3ECF8E;
   --mic-callout-error-border:     #E5484D;
@@ -716,7 +714,6 @@
    de la marca, iguales en claro y en oscuro; los callouts que la marca no define
    (info, question, caution) quedan los de Mycelium. */
 [data-theme='gsmart'] {
-  --mic-border:                   #E1E7F0;   /* línea de la marca */
   --mic-bg-hover:                 rgba(13, 18, 32, 0.06);
   --mic-callout-success-border:   #34C38F;
   --mic-callout-error-border:     #E5534B;

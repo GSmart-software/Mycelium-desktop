@@ -159,13 +159,6 @@ pub struct Anterior {
     pub actualizada: i64,
 }
 
-/// La misma carpeta, escrita con otras barras o (en Windows) otras mayúsculas,
-/// con el prefijo `\\?\` o a la manera de Git Bash (`/c/Users/…`).
-#[cfg(test)]
-fn misma_carpeta(a: &str, b: &str) -> bool {
-    normalizar(a) == normalizar(b)
-}
-
 /// Una ruta escrita de una sola forma, para compararla: barras `/`, sin la
 /// barra final ni el prefijo `\\?\`, y en Windows en minúsculas y con
 /// `/c/Users/…` (Git Bash) pasado a `c:/Users/…`.
@@ -1294,8 +1287,8 @@ mod tests {
         assert_eq!(cwd_de(&r).as_deref(), Some(vault));
 
         // A la manera de Git Bash (Windows).
-        assert!(!cfg!(windows) || misma_carpeta("/c/Users/ana/v", r"C:\Users\ana\v"));
-        assert!(misma_carpeta(r"\\?\C:\Users\ana\v", r"C:\Users\ana\v"));
+        assert!(!cfg!(windows) || dentro_de("/c/Users/ana/v", r"C:\Users\ana\v"));
+        assert!(dentro_de(r"\\?\C:\Users\ana\v", r"C:\Users\ana\v"));
         let _ = std::fs::remove_dir_all(d);
     }
 

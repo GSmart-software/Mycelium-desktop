@@ -292,7 +292,6 @@ button.lin:hover { background: var(--mic-bg-hover); }
 
 /* ── Tareas: plan de Claude + pendientes, sobre la línea de actividad ── */
 .tareas { flex: none; position: relative; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-height: 44%; overflow: auto; background: var(--mic-bg-surface); border-top: 1px solid var(--mic-border); }
-.tareasSola { grid-template-columns: minmax(0, 1fr); }
 .tpCol { padding: 10px 14px; min-width: 0; }
 .tpCol + .tpCol { border-left: 1px solid var(--mic-border); }
 .tpCol h3 { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; white-space: nowrap; }

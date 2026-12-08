@@ -30,8 +30,6 @@ type Estado = {
   /** Vault de este registro; `null` = ninguno abierto. */
   ruta: string | null;
   entradas: Entrada[];
-  /** El canal de esta ventana está escuchando. */
-  canalAbierto: boolean;
   /** Por qué no se pudo abrir el canal, si falló. */
   errorCanal: string | null;
   /** Cuándo llegó el último pedido del servidor (ms). */
@@ -41,7 +39,7 @@ type Estado = {
   /** Agrega una entrada y la guarda. Devuelve la entrada (con id y momento). */
   registrar: (datos: Omit<Entrada, "v" | "id" | "momento">) => Entrada;
   /** Lo llama `lib/mcpControl.ts` al abrir, cerrar o fallar el canal. */
-  fijarCanal: (abierto: boolean, error?: string | null) => void;
+  fijarErrorCanal: (error: string | null) => void;
   /** Lo llama `lib/mcpControl.ts` con cada pedido que llega. */
   pedidoRecibido: () => void;
 };
@@ -59,7 +57,6 @@ const renglones = new Map<string, number>();
 export const useActividadIaStore = create<Estado>((set, get) => ({
   ruta: null,
   entradas: [],
-  canalAbierto: false,
   errorCanal: null,
   ultimoPedido: null,
 
@@ -68,7 +65,7 @@ export const useActividadIaStore = create<Estado>((set, get) => ({
     const carga = ++cargaVigente;
     set({ ruta: null, entradas: [], ultimoPedido: null });
     if (ruta === null) {
-      set({ canalAbierto: false, errorCanal: null });
+      set({ errorCanal: null });
       return;
     }
     let entradas: Entrada[] = [];
@@ -126,8 +123,8 @@ export const useActividadIaStore = create<Estado>((set, get) => ({
     return entrada;
   },
 
-  fijarCanal(abierto, error = null) {
-    set({ canalAbierto: abierto, errorCanal: error });
+  fijarErrorCanal(error) {
+    set({ errorCanal: error });
   },
 
   pedidoRecibido() {

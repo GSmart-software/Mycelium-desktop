@@ -324,7 +324,6 @@ export type Candidata = {
   origen: "backticks" | "identificador" | "titulo" | "enlace-markdown";
   /** Nota del vault a la que parece apuntar, si se encontró una. */
   destino: string | null;
-  destinoTitulo: string | null;
   /** Un fragmento real donde aparece, para poder decidir mirándolo. */
   ejemplo: string;
 };
@@ -514,7 +513,6 @@ export function candidatasDe(
         documentos: c.docs.size,
         origen: c.origen,
         destino: destino?.id ?? null,
-        destinoTitulo: destino?.titulo ?? null,
         ejemplo: c.ejemplo,
       };
     })
@@ -634,36 +632,13 @@ function zonasDeCodigo(texto: string): Rango[] {
 const RE_ENLACE_PARTIDO = /(!?)\[\[([^\[\]\n]+)\]\]/g;
 
 /**
- * Cambia el destino de los `[[enlaces]]` que apuntaban a `viejo` para que
- * apunten a `nuevo` (`FUN-M-08`).
- *
- * Conserva **todo** lo demás del enlace: el `!` de un embed, el alias tras la
- * barra, y el ancla de sección (`#`) o de bloque (`^`). Solo se toca el tramo
- * del destino, que es lo único que el renombrado invalida.
- *
- * La comparación **no distingue mayúsculas**, igual que la resolución de
- * wikilinks: `[[mi nota]]` y `[[Mi Nota]]` apuntan a la misma.
- *
- * El frontmatter **sí** se reescribe: un wikilink en una propiedad es una
- * referencia de verdad, y romperlo sería tan malo como romper uno del cuerpo.
- *
- * Puro y sin imports, como el resto del módulo.
- */
-export function reescribirEnlaces(
-  texto: string,
-  viejo: string,
-  nuevo: string,
-): { texto: string; cambios: number } {
-  const buscado = viejo.trim().toLowerCase();
-  if (buscado === "" || viejo.trim() === nuevo.trim()) return { texto, cambios: 0 };
-  return cambiarDestinos(texto, (destino) => (destino.toLowerCase() === buscado ? nuevo.trim() : null));
-}
-
-/**
  * Recorre los `[[enlaces]]` fuera de los bloques de código y le pregunta a
  * `nuevoDestino` por cada destino (ya sin espacios alrededor, sin ancla ni
  * alias): `null` lo deja como está; un texto lo reemplaza. Conserva el `!` de un
  * embed, el ancla (`#`, `^`), el alias y el espaciado del destino.
+ *
+ * El frontmatter **sí** se reescribe: un wikilink en una propiedad es una
+ * referencia de verdad, y romperlo sería tan malo como romper uno del cuerpo.
  */
 export function cambiarDestinos(
   texto: string,
@@ -722,7 +697,7 @@ export type CambioDeRuta = {
 
 /**
  * Reescribe los enlaces que apuntaban a un archivo que se renombró o se movió
- * (`FUN-L-09`, Parte 3). Es `reescribirEnlaces` más **las pistas de carpeta**:
+ * (`FUN-L-09`, Parte 3). Es `cambiarDestinos` por título más **las pistas de carpeta**:
  *
  * - `[[Título]]` (sin pista) solo cambia si cambió el título: mover no rompe un
  *   enlace por título, así que no se toca.
