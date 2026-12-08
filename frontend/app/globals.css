@@ -31,10 +31,12 @@ body.mic-redimensionando * {
   user-select: none !important;
 }
 
-/* Los separadores que se arrastran (`FUN-S-55`): en reposo, una línea fina que se
-   engrosa en el centro, para que se note que se puede agarrar; al pasar, enfocar
-   o arrastrar, la línea entera se enciende y se apaga hacia las puntas. Dónde va
-   cada uno y cuánto mide (9px de agarre) lo dice su módulo; acá, cómo se ve. */
+/* Los separadores que se arrastran (`FUN-S-55`): en reposo, una línea fina con un
+   trazo en el centro, para que se note que se puede agarrar; al pasar, enfocar o
+   arrastrar, el trazo crece desde el centro hasta las puntas y toma el color del
+   tema, y al salir se recoge. La espera corta evita que destelle al cruzarlo de
+   paso. Dónde va cada uno y cuánto mide (9px de agarre) lo dice su módulo; acá,
+   cómo se ve. */
 :where([data-separador]) {
   position: relative;
 }
@@ -52,10 +54,15 @@ body.mic-redimensionando * {
 }
 [data-separador]::after {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--mic-text-muted) 60%, var(--mic-bg-surface));
+  background-color: color-mix(in srgb, var(--mic-text-muted) 60%, var(--mic-bg-surface));
+  transition: height 260ms cubic-bezier(0.4, 0, 0.2, 1), width 260ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 200ms ease;
 }
 [data-separador]:is(:hover, :active, :focus-visible)::after {
-  opacity: 0;
+  background-color: var(--mic-separador-activo);
+  transition-duration: 340ms, 340ms, 200ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1), cubic-bezier(0.16, 1, 0.3, 1), ease;
+  transition-delay: 70ms;
 }
 [data-separador][aria-orientation='vertical']::before {
   width: 1px;
@@ -63,11 +70,12 @@ body.mic-redimensionando * {
 }
 [data-separador][aria-orientation='vertical']::after {
   width: 3px;
-  height: 30px;
+  height: 36px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
 }
-[data-separador][aria-orientation='vertical']:is(:hover, :active, :focus-visible)::before {
-  width: 3px;
-  background: linear-gradient(to bottom, transparent, var(--mic-separador-activo) 30%, var(--mic-separador-activo) 70%, transparent);
+[data-separador][aria-orientation='vertical']:is(:hover, :active, :focus-visible)::after {
+  height: 100%;
 }
 [data-separador][aria-orientation='horizontal']::before {
   height: 1px;
@@ -75,11 +83,17 @@ body.mic-redimensionando * {
 }
 [data-separador][aria-orientation='horizontal']::after {
   height: 3px;
-  width: 30px;
+  width: 36px;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 30%, #000 70%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 30%, #000 70%, transparent);
 }
-[data-separador][aria-orientation='horizontal']:is(:hover, :active, :focus-visible)::before {
-  height: 3px;
-  background: linear-gradient(to right, transparent, var(--mic-separador-activo) 30%, var(--mic-separador-activo) 70%, transparent);
+[data-separador][aria-orientation='horizontal']:is(:hover, :active, :focus-visible)::after {
+  width: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-separador]::after {
+    transition: none !important;
+  }
 }
 
 /* La ventana que no se ve —minimizada u oculta— no anima nada
