@@ -244,7 +244,8 @@
  *   mencionar notas con espacios (`DEF-241`), arrastrar archivos de fuera (`FUN-S-54`), la IA
  *   quita lo suyo del tablero (`DEF-242`; framework de IA `2.9.1`), `DEF-237` a `DEF-240`, la
  *   ventana que no se dejaba arrastrar (`DEF-243`), el modo claro rehecho (`DEF-244`, `DEF-245`) y
- *   los separadores entre paneles (`FUN-S-55`).
+ *   los separadores entre paneles (`FUN-S-55`) y mover
+ *   archivos que no son notas (`FUN-S-56`).
  *
  *   **Patch**: corrige y completa lo que existe. Ver `docs/estado/Version 2.11.1.md`.
  *
