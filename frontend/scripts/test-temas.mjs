@@ -139,11 +139,11 @@ const gsOscuro = rawsDe(tokens, "[data-theme='gsmart'][data-dark='true']");
 // Nacieron detrás del modo dev y son públicos desde el 2026-10-24.
 const NORMALES_NUEVOS = {
   amethystina: {
-    claro: { base: "#35195F", "base-deep": "#2A1349", accent: "#6C3DBD", glow: "#9860E8", canvas: "#F7F3FC", mist: "#EFE6F9", ink: "#251E30", "ink-muted": "#62577A" },
+    claro: { base: "#33264F", "base-deep": "#281D40", accent: "#6C3DBD", glow: "#9860E8", canvas: "#F1EFF5", mist: "#E4DFEB", ink: "#251E30", "ink-muted": "#574D6C" },
     oscuro: { base: "#0A0611", "base-deep": "#1D1430", accent: "#B78CFF", glow: "#DCB6FF", canvas: "#120C1C", mist: "#1A1228", ink: "#E8DEF5", "ink-muted": "#9D8DB4" },
   },
   amanita: {
-    claro: { base: "#561010", "base-deep": "#4A0D0D", accent: "#B81F2D", glow: "#D0602A", canvas: "#FCF6F3", mist: "#F8E9E4", ink: "#2E2120", "ink-muted": "#6F5652" },
+    claro: { base: "#431D1F", "base-deep": "#3D1A1C", accent: "#A8323A", glow: "#C4561F", canvas: "#F5F0EE", mist: "#EAE0DC", ink: "#2E2120", "ink-muted": "#644E4A" },
     oscuro: { base: "#0F0606", "base-deep": "#2A1212", accent: "#FF6656", glow: "#FFB59C", canvas: "#1A0C0B", mist: "#241211", ink: "#F5E1DC", "ink-muted": "#B38C86" },
   },
 };

@@ -48,9 +48,9 @@ export const PRINT_CSS = `
   --mic-raw-ink: #EEF3FC; --mic-raw-ink-muted: #B3C0DA;
 }
 [data-theme='amethystina'] {
-  --mic-raw-base: #35195F; --mic-raw-base-deep: #2A1349; --mic-raw-accent: #6C3DBD;
-  --mic-raw-glow: #9860E8; --mic-raw-mist: #EFE6F9; --mic-raw-canvas: #F7F3FC;
-  --mic-raw-ink: #251E30; --mic-raw-ink-muted: #62577A; --mic-amber-icon: #C9821E;
+  --mic-raw-base: #33264F; --mic-raw-base-deep: #281D40; --mic-raw-accent: #6C3DBD;
+  --mic-raw-glow: #9860E8; --mic-raw-mist: #E4DFEB; --mic-raw-canvas: #F1EFF5;
+  --mic-raw-ink: #251E30; --mic-raw-ink-muted: #574D6C; --mic-amber-icon: #C9821E;
 }
 [data-theme='amethystina'][data-dark='true'] {
   --mic-raw-base: #0a0611; --mic-raw-base-deep: #1d1430; --mic-raw-accent: #b78cff;
@@ -58,9 +58,9 @@ export const PRINT_CSS = `
   --mic-raw-ink: #e8def5; --mic-raw-ink-muted: #9d8db4;
 }
 [data-theme='amanita'] {
-  --mic-raw-base: #561010; --mic-raw-base-deep: #4A0D0D; --mic-raw-accent: #B81F2D;
-  --mic-raw-glow: #D0602A; --mic-raw-mist: #F8E9E4; --mic-raw-canvas: #FCF6F3;
-  --mic-raw-ink: #2E2120; --mic-raw-ink-muted: #6F5652; --mic-amber-icon: #C9821E;
+  --mic-raw-base: #431D1F; --mic-raw-base-deep: #3D1A1C; --mic-raw-accent: #A8323A;
+  --mic-raw-glow: #C4561F; --mic-raw-mist: #EAE0DC; --mic-raw-canvas: #F5F0EE;
+  --mic-raw-ink: #2E2120; --mic-raw-ink-muted: #644E4A; --mic-amber-icon: #C9821E;
 }
 [data-theme='amanita'][data-dark='true'] {
   --mic-raw-base: #0f0606; --mic-raw-base-deep: #2a1212; --mic-raw-accent: #ff6656;

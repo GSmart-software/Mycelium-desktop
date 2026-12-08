@@ -210,6 +210,15 @@ function opcionesDeEstilo() {
       };
 }
 
+/**
+ * En claro, xterm acerca a la tinta los colores que no se leen sobre el fondo
+ * (`DEF-244`): el amarillo de PowerShell era invisible. Con los efectos no hace
+ * falta: su paleta ya se hunde en la tinta.
+ */
+function contrasteMinimo() {
+  return document.documentElement.dataset.dark === "true" || conColores() ? 1 : 4.5;
+}
+
 /** Instancia xterm de una terminal (se crea una única vez por sesión). */
 export function getInstancia(termId: string): Instancia {
   let inst = instancias.get(termId);
@@ -225,6 +234,7 @@ export function getInstancia(termId: string): Instancia {
     allowTransparency: true,
     scrollback: 5000,
     theme: temaXterm(),
+    minimumContrastRatio: contrasteMinimo(),
     // `term.unicode` es API «propuesta» en xterm: sin esto, fijar el ancho de
     // los caracteres (abajo) tira una excepción.
     allowProposedApi: true,
@@ -605,6 +615,7 @@ function ensureInfra() {
   const observerTema = new MutationObserver(() => {
     const tema = temaXterm();
     for (const inst of instancias.values()) {
+      inst.term.options.minimumContrastRatio = contrasteMinimo();
       inst.term.options.theme = tema;
     }
   });
@@ -626,6 +637,7 @@ function ensureInfra() {
     const opciones = opcionesDeEstilo();
     for (const inst of instancias.values()) {
       Object.assign(inst.term.options, opciones);
+      inst.term.options.minimumContrastRatio = contrasteMinimo();
       inst.term.options.theme = tema;
     }
   });

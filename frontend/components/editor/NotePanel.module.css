@@ -114,7 +114,7 @@
   flex: 0 0 auto;
   height: 300px;
   border-radius: 8px;
-  background: var(--mic-raw-base-deep);
+  background: var(--mic-grafo-fondo);
   overflow: hidden;
 }
 

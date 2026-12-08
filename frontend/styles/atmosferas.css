@@ -48,12 +48,12 @@
 }
 
 [data-atmosfera='niebla']:not([data-dark='true']) {
-  --mic-bg-sidebar:   color-mix(in srgb, var(--mic-raw-accent) 5%, #e8ebed);
-  --mic-bg-surface:   color-mix(in srgb, var(--mic-raw-accent) 3%, #f1f3f4);
-  --mic-bg-canvas:    color-mix(in srgb, var(--mic-raw-accent) 1%, #fcfcfd);
-  --mic-bg-base:      color-mix(in srgb, var(--mic-raw-accent) 2%, #f6f7f8);
-  --mic-callout-bg:   color-mix(in srgb, var(--mic-raw-accent) 3%, #f3f5f6);
-  --mic-border:       color-mix(in srgb, var(--mic-raw-ink) 11%, transparent);
+  --mic-bg-sidebar:   color-mix(in srgb, var(--mic-raw-mist) 30%, #d2d5d8);
+  --mic-bg-surface:   color-mix(in srgb, var(--mic-raw-mist) 30%, #e2e4e6);
+  --mic-bg-canvas:    color-mix(in srgb, var(--mic-raw-canvas) 30%, #f0f1f2);
+  --mic-bg-base:      color-mix(in srgb, var(--mic-raw-canvas) 30%, #f5f6f6);
+  --mic-callout-bg:   color-mix(in srgb, var(--mic-raw-mist) 30%, #e6e8ea);
+  --mic-border:       color-mix(in srgb, var(--mic-raw-ink) 17%, transparent);
   --mic-bg-hover:     color-mix(in srgb, var(--mic-raw-ink) 6%, transparent);
   /* Marco claro: los íconos y el logo pasan a tinta teñida, no a Brote aclarado. */
   --mic-marco-glow:   color-mix(in srgb, var(--mic-raw-accent) 70%, var(--mic-raw-ink));
@@ -67,6 +67,8 @@
   --mic-h4: var(--mic-text-primary);
   --mic-h5: var(--mic-text-primary);
   --mic-h6: var(--mic-text-muted);
+
+  --mic-marco-aviso: color-mix(in srgb, #A8620A 60%, var(--mic-raw-ink));
 }
 
 /* ── Bosque: el color en los bordes, la nota en calma ──────────────
@@ -93,17 +95,18 @@
 }
 
 [data-atmosfera='bosque']:not([data-dark='true']) {
-  /* Marco en el acento del tema oscurecido: color con cuerpo, no casi negro. */
-  --mic-bg-sidebar:   color-mix(in srgb, var(--mic-raw-accent) 75%, #041a1e);
-  --mic-bg-surface:   color-mix(in srgb, var(--mic-raw-glow) 9%, #f3f6f6);
-  --mic-bg-canvas:    color-mix(in srgb, var(--mic-raw-glow) 2%, #fdfdfc);
-  --mic-bg-base:      color-mix(in srgb, var(--mic-raw-glow) 5%, #f7f9f9);
-  --mic-callout-bg:   color-mix(in srgb, var(--mic-raw-glow) 8%, #f5f8f8);
-  --mic-border:       color-mix(in srgb, var(--mic-raw-accent) 16%, transparent);
+  /* Marco CLARO en el color del tema (`DEF-244`). Era el acento oscurecido con un
+     verde fijo: saturado en todos los temas y sucio en los que no son verdes. */
+  --mic-bg-sidebar:   color-mix(in srgb, var(--mic-raw-accent) 13%, var(--mic-raw-mist));
+  --mic-bg-surface:   color-mix(in srgb, var(--mic-raw-accent) 2%, var(--mic-raw-mist));
+  --mic-bg-canvas:    var(--mic-raw-canvas);
+  --mic-bg-base:      color-mix(in srgb, #ffffff 40%, var(--mic-raw-canvas));
+  --mic-callout-bg:   var(--mic-raw-mist);
+  --mic-border:       color-mix(in srgb, var(--mic-raw-accent) 26%, transparent);
   --mic-bg-hover:     color-mix(in srgb, var(--mic-raw-accent) 9%, transparent);
-  --mic-marco-glow:   color-mix(in srgb, var(--mic-raw-mist) 88%, var(--mic-raw-glow));
-  --mic-marco-acento: color-mix(in srgb, var(--mic-raw-glow) 55%, #ffffff);
-  --mic-marco-texto:  color-mix(in srgb, var(--mic-raw-mist) 92%, var(--mic-bg-sidebar));
+  --mic-marco-glow:   color-mix(in srgb, var(--mic-raw-accent) 78%, var(--mic-raw-ink));
+  --mic-marco-acento: var(--mic-raw-accent);
+  --mic-marco-texto:  color-mix(in srgb, var(--mic-raw-ink-muted) 50%, var(--mic-raw-ink));
   --mic-marco-inactivo: 0.8;
 
   --mic-h1: color-mix(in srgb, var(--mic-accent) 90%, var(--mic-text-primary));
@@ -112,6 +115,8 @@
   --mic-h4: var(--mic-text-primary);
   --mic-h5: var(--mic-text-primary);
   --mic-h6: var(--mic-text-muted);
+
+  --mic-marco-aviso: color-mix(in srgb, #A8620A 60%, var(--mic-raw-ink));
 }
 
 /* ── Papel: editorial y cálido ──────────────────────────────────────
@@ -141,14 +146,14 @@
 }
 
 [data-atmosfera='papel']:not([data-dark='true']) {
-  --mic-bg-sidebar:   color-mix(in srgb, var(--mic-raw-accent) 3%, #ebe7de);
-  --mic-bg-surface:   color-mix(in srgb, var(--mic-raw-accent) 2%, #f4f1ea);
-  --mic-bg-canvas:    color-mix(in srgb, var(--mic-raw-accent) 1%, #fbf9f4);
-  --mic-bg-base:      color-mix(in srgb, var(--mic-raw-accent) 2%, #f6f3ec);
-  --mic-callout-bg:   color-mix(in srgb, var(--mic-raw-accent) 3%, #f2eee5);
+  --mic-bg-sidebar:   #dad0bd;
+  --mic-bg-surface:   #e9e2d3;
+  --mic-bg-canvas:    #f5f0e5;
+  --mic-bg-base:      #f9f5ec;
+  --mic-callout-bg:   #ece5d6;
   --mic-text-primary: color-mix(in srgb, var(--mic-raw-ink) 40%, #2b2824);
-  --mic-text-muted:   color-mix(in srgb, var(--mic-raw-ink-muted) 40%, #6d665b);
-  --mic-border:       color-mix(in srgb, #3a3226 13%, transparent);
+  --mic-text-muted:   color-mix(in srgb, var(--mic-raw-ink-muted) 40%, #5c554a);
+  --mic-border:       color-mix(in srgb, #3a3226 20%, transparent);
   --mic-bg-hover:     color-mix(in srgb, #3a3226 6%, transparent);
   --mic-marco-glow:   color-mix(in srgb, var(--mic-raw-accent) 65%, #2b2824);
   --mic-marco-acento: var(--mic-raw-accent);
@@ -161,4 +166,6 @@
   --mic-h4: var(--mic-text-primary);
   --mic-h5: var(--mic-text-primary);
   --mic-h6: var(--mic-text-muted);
+
+  --mic-marco-aviso: color-mix(in srgb, #A8620A 60%, var(--mic-raw-ink));
 }

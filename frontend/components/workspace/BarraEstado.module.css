@@ -69,6 +69,11 @@ button.item[aria-pressed="true"] {
   color: var(--mic-diagnostico);
 }
 
+/* En claro el color de aviso lo decide el marco (`DEF-244`). */
+:global(:root:not([data-dark='true'])) :is(.avisos, .alerta, .grabando) {
+  color: var(--mic-marco-aviso);
+}
+
 /* Grabando una macro (`FUN-XL-04`, Parte 6): a la izquierda y en el color de
    alerta, con un punto que late, para que no se olvide encendida. Pulsarla la
    detiene. */

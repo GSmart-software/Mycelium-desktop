@@ -2,8 +2,8 @@
   position: relative;
   height: 100%;
   width: 100%;
-  /* Lienzo oscuro estilo Obsidian, en cualquier tema */
-  background: var(--mic-raw-base-deep);
+  /* Oscuro en oscuro y claro en claro (`DEF-244`) */
+  background: var(--mic-grafo-fondo);
   overflow: hidden;
 }
 
@@ -16,7 +16,7 @@
   justify-content: center;
   gap: 0.4rem;
   text-align: center;
-  color: color-mix(in srgb, var(--mic-raw-mist) 80%, white);
+  color: var(--grafo-texto);
   font-size: 0.9rem;
 }
 
@@ -59,8 +59,8 @@
   font-size: 1.3rem;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: color-mix(in srgb, var(--mic-raw-mist) 90%, white);
-  background: color-mix(in srgb, var(--mic-raw-base-deep) 70%, transparent);
+  color: var(--grafo-texto);
+  background: color-mix(in srgb, var(--mic-grafo-fondo) 70%, transparent);
   border-radius: var(--mic-radius-md);
   backdrop-filter: blur(4px);
   pointer-events: none;
@@ -73,4 +73,12 @@
 
 .hint code {
   font-family: var(--mic-font-mono, monospace);
+}
+
+/* El texto sobre el lienzo del grafo, según el modo. */
+.view {
+  --grafo-texto: color-mix(in srgb, var(--mic-raw-mist) 85%, white);
+}
+:global(:root:not([data-dark='true'])) .view {
+  --grafo-texto: var(--mic-text-primary);
 }
