@@ -161,6 +161,7 @@ pub struct Anterior {
 
 /// La misma carpeta, escrita con otras barras o (en Windows) otras mayúsculas,
 /// con el prefijo `\\?\` o a la manera de Git Bash (`/c/Users/…`).
+#[cfg(test)]
 fn misma_carpeta(a: &str, b: &str) -> bool {
     normalizar(a) == normalizar(b)
 }
