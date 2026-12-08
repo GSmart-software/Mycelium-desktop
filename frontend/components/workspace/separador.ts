@@ -16,6 +16,8 @@ export function propsDeSeparador(
 ): React.HTMLAttributes<HTMLDivElement> & { role: "separator"; tabIndex: number } {
   return {
     role: "separator",
+    // El aspecto, común a todos (`FUN-S-55`): app/globals.css.
+    ...{ "data-separador": "" },
     tabIndex: 0,
     "aria-orientation": s.orientacion,
     "aria-label": s.etiqueta,

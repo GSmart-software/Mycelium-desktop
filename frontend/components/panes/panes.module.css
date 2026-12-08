@@ -55,30 +55,21 @@
 .dividerV,
 .dividerH {
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--mic-text-muted) 18%, transparent);
+  background: var(--mic-bg-surface);
   touch-action: none;
 }
 
 .dividerV {
-  width: 4px;
+  width: 9px;
   cursor: col-resize;
 }
 
 .dividerH {
-  height: 4px;
+  height: 9px;
   cursor: row-resize;
 }
 
-.dividerV:hover,
-.dividerH:hover,
-.dividerV:active,
-.dividerH:active,
-.dividerV:focus-visible,
-.dividerH:focus-visible {
-  background: color-mix(in srgb, var(--mic-glow) 40%, transparent);
-}
-
-/* Con el teclado (`FUN-XL-04`): la barra mide 4 px, el anillo va hacia adentro. */
+/* Con el teclado (`FUN-XL-04`): la barra es fina, el anillo va hacia adentro. */
 .dividerV:focus-visible,
 .dividerH:focus-visible {
   outline-offset: -2px;

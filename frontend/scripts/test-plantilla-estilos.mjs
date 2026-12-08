@@ -48,7 +48,6 @@ const EXCLUIDOS = new Map([
   ["--mic-rail-width", "estructura de la ventana"],
   ["--mic-gap-inferior", "estructura de la ventana"],
   ["--mic-panel-left-width", "estructura de la ventana (lo fija el arrastre)"],
-  ["--mic-panel-handle-width", "estructura de la ventana"],
   ["--mic-panel-min-width", "estructura de la ventana"],
   ["--mic-panel-transition", "estructura de la ventana"],
   ["--mic-editor-min-width", "estructura de la ventana"],

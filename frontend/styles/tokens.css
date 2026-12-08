@@ -216,6 +216,9 @@
    - marco-aviso: los avisos de la barra de estado sobre el marco. Solo lo usa el
      modo claro; las atmósferas de marco claro lo oscurecen. */
 :root {
+  /* Los separadores que se arrastran (`FUN-S-55`): en reposo y al usarlos. */
+  --mic-separador:        color-mix(in srgb, var(--mic-text-muted) 48%, var(--mic-bg-surface));
+  --mic-separador-activo: var(--mic-focus);
   --mic-grafo-fondo:      var(--mic-raw-base-deep);
   --mic-titulo-degradado: linear-gradient(90deg, var(--mic-glow), var(--mic-accent));
   --mic-marco-aviso:      var(--mic-diagnostico);
@@ -682,7 +685,6 @@
 
   /* Paneles laterales (los valores de runtime se inyectan como inline style) */
   --mic-panel-left-width:   240px;  /* fallback; sobreescrito por panelLayoutStore */
-  --mic-panel-handle-width: 4px;    /* columna del resize handle en el grid */
   --mic-panel-min-width:    160px;
   --mic-panel-transition:   160ms ease;
   /* Lo mínimo que se le deja a la nota en una ventana angosta: por debajo de

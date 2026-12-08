@@ -204,6 +204,8 @@
      --mic-marco-aviso     avisos de la barra de estado, en modo claro
      --mic-titulo-degradado  el degradado del título de la nota
      --mic-grafo-fondo     el fondo del grafo
+     --mic-separador       los separadores que se arrastran entre paneles
+     --mic-separador-activo  los mismos, al pasar el puntero o arrastrarlos
      --mic-marco-inactivo  opacidad de un ícono del marco en reposo (0 a 1)
    ========================================================================== */
 

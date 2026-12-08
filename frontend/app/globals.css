@@ -31,6 +31,60 @@ body.mic-redimensionando * {
   user-select: none !important;
 }
 
+/* Los separadores que se arrastran (`FUN-S-55`): una línea fina con una píldora
+   en el centro, que dice que se puede agarrar. Al pasar, enfocar o arrastrar se
+   iluminan. Nació en el panel de Claude, entre sesiones y subagentes. Dónde va
+   cada uno y cuánto mide (9px de agarre) lo dice su módulo; acá, cómo se ve. */
+:where([data-separador]) {
+  position: relative;
+}
+[data-separador]::before,
+[data-separador]::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+[data-separador]::before {
+  background: var(--mic-separador);
+}
+[data-separador]::after {
+  border: 1px solid var(--mic-separador);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mic-separador) 40%, var(--mic-bg-surface));
+}
+[data-separador][aria-orientation='vertical']::before {
+  width: 1px;
+  height: 100%;
+}
+[data-separador][aria-orientation='vertical']::after {
+  width: 7px;
+  height: 34px;
+}
+[data-separador][aria-orientation='horizontal']::before {
+  width: 100%;
+  height: 1px;
+}
+[data-separador][aria-orientation='horizontal']::after {
+  width: 34px;
+  height: 7px;
+}
+[data-separador]:is(:hover, :active, :focus-visible)::before {
+  background: var(--mic-separador-activo);
+}
+[data-separador]:is(:hover, :active, :focus-visible)::after {
+  border-color: var(--mic-separador-activo);
+  background: var(--mic-separador-activo);
+}
+[data-separador][aria-orientation='vertical']:is(:hover, :active, :focus-visible)::before {
+  width: 2px;
+}
+[data-separador][aria-orientation='horizontal']:is(:hover, :active, :focus-visible)::before {
+  height: 2px;
+}
+
 /* La ventana que no se ve —minimizada u oculta— no anima nada
    (`DEF-174`, `components/ventana/ReposoVentana.tsx`). Una animación infinita
    obliga a componer cuadros sin parar; en pausa, no genera ninguno, y al volver

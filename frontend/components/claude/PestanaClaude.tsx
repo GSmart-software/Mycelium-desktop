@@ -151,6 +151,7 @@ function DivisorDerecho({ valor, maximo }: { valor: number; maximo: number }) {
   };
   return (
     <div
+      data-separador=""
       className={styles.divisorDer}
       role="separator"
       tabIndex={0}
