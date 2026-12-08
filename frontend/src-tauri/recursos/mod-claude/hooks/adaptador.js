@@ -1629,7 +1629,8 @@ function textoAviso(texto) {
 
 /**
  * El texto con los adjuntos: las notas del vault (rutas relativas) como
- * menciones `@ruta`; lo pegado del portapapeles (`FUN-S-48`: una captura de la
+ * menciones `@ruta` (entre comillas si la ruta lleva espacios: si no, Claude
+ * Code la corta en el primero, `DEF-241`); lo pegado del portapapeles (`FUN-S-48`: una captura de la
  * carpeta de capturas, una copia en `.mycelium/pegados/`, archivos copiados en
  * el Explorador) llega con su ruta **absoluta**, que puede llevar espacios
  * («Capturas de pantalla») y una mención se partiría: va en una lista aparte
@@ -1643,7 +1644,7 @@ export function textoConAdjuntos(texto, adjuntos) {
   const absolutas = rutas.filter(absoluta);
   const partes = [];
   if (texto) partes.push(texto);
-  if (relativas.length) partes.push(relativas.map((a) => `@${a}`).join(" "));
+  if (relativas.length) partes.push(relativas.map((a) => (/\s/.test(a) ? `@"${a}"` : `@${a}`)).join(" "));
   if (absolutas.length) {
     partes.push(["Archivos adjuntos (léelos con Read; las imágenes se ven así):", ...absolutas.map((a) => `- ${a}`)].join("\n"));
   }

@@ -10,8 +10,8 @@
  *   como comando, no como mensaje; su salida se ve en la conversación); `@` abre los títulos del vault (la misma fuente del autocompletado
  *   de `[[`) y elegir uno agrega el chip. Es un `listbox`: ↑↓ eligen, Enter o
  *   Tab completan, Esc cierra.
- * - Se le sueltan notas del árbol, pestañas, archivos y enlaces: «Suelta para
- *   adjuntar» y un chip. Al enviar, los chips van en `adjuntos`.
+ * - Se le sueltan notas del árbol, pestañas, archivos (también de fuera de
+ *   Mycelium) y enlaces: «Suelta para adjuntar» y un chip. Al enviar, los chips van en `adjuntos`.
  * - Ctrl+V con una imagen o con archivos copiados (sin texto) los adjunta
  *   igual (`FUN-S-48`, `lib/pegarPortapapeles.ts`).
  */
@@ -21,9 +21,11 @@ import type { ComandoDisponible, IdSesion } from "@/lib/ia/sesion/protocolo";
 import type { VistaSesion } from "@/lib/ia/sesion/modelo";
 import { estaOcupada, horaEnPalabras, nombreVentana, tituloDeRuta } from "@/lib/ia/sesion/formato";
 import { ATRIBUTO_SOLTAR, useClaudeDestino } from "@/lib/ia/sesion/soltar";
-import { rutaDeArrastreInterno } from "@/lib/consolaSoltar";
+import { mencionEn } from "@/lib/ia/sesion/mencion";
+import { puedeSoltarExternos, rutaDeArrastreInterno, rutasDeArchivosExternos } from "@/lib/consolaSoltar";
 import { esRutaDeImagen, rutasDelPegado } from "@/lib/pegarPortapapeles";
-import { avisarFallo } from "@/stores/avisosStore";
+import { avisar, avisarFallo } from "@/stores/avisosStore";
+import { vaultActual } from "@/lib/claude/acciones";
 import { opcionesWikilink } from "@/lib/wikilinks";
 import { usePanelClaude, useVistaPor } from "@/stores/panelClaudeStore";
 import { useVaultStore } from "@/stores/vaultStore";
@@ -108,11 +110,11 @@ function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefC
       })).filter((g) => g.opciones.length);
       return { marca: "/", consulta: barra[1], desde: 0, grupos };
     }
-    const arroba = /(^|\s)@([^\s@]*)$/.exec(antes);
-    if (arroba) {
-      const desde = antes.length - arroba[2].length - 1;
+    const mencion = mencionEn(antes);
+    if (mencion) {
+      const { consulta, desde } = mencion;
       const { notas, carpetas } = useVaultStore.getState();
-      const opciones = opcionesWikilink(arroba[2], notas, carpetas, 30)
+      const opciones = opcionesWikilink(consulta, notas, carpetas, 30)
         .filter((o) => o.alias === undefined)
         .map<Opcion>((o) => ({
           clave: `@${o.id}`,
@@ -123,7 +125,9 @@ function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefC
             if (o.id) st().adjuntar(sesion, o.id);
           },
         }));
-      return { marca: "@", consulta: arroba[2], desde, grupos: opciones.length ? [{ titulo: "Notas del vault", opciones }] : [] };
+      // De corrido y sin coincidencias: es el resto de la frase, no un título.
+      if (mencion.dudosa && !opciones.length) return null;
+      return { marca: "@", consulta, desde, grupos: opciones.length ? [{ titulo: "Notas del vault", opciones }] : [] };
     }
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -221,6 +225,45 @@ function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefC
     e.preventDefault();
     st().adjuntar(sesion, ruta);
   };
+
+  // ── Soltar archivos de fuera de Mycelium (`FUN-S-54`) ──
+  // En toda la pestaña, no solo en el campo. Solo Windows (ver `consolaSoltar.ts`).
+  useEffect(() => {
+    const zona = ref.current?.closest<HTMLElement>("[data-pestana-claude]");
+    if (!zona || deshabilitado || !puedeSoltarExternos()) return;
+    const traeArchivos = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const sobre = (e: DragEvent) => {
+      if (!traeArchivos(e) || !e.dataTransfer) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      setArrastrando(true);
+    };
+    const fuera = (e: DragEvent) => {
+      if (traeArchivos(e) && !zona.contains(e.relatedTarget as Node | null)) setArrastrando(false);
+    };
+    const soltar = (e: DragEvent) => {
+      if (!traeArchivos(e) || !e.dataTransfer) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setArrastrando(false);
+      void rutasDeArchivosExternos([...e.dataTransfer.files])
+        .then((rutas) => {
+          if (!rutas.length) avisar("No se pudo saber dónde está ese archivo: cópialo y pégalo con Ctrl+V.");
+          for (const r of rutas) usePanelClaude.getState().adjuntar(sesion, enElVault(r));
+          if (rutas.length) ref.current?.focus();
+        })
+        .catch(avisarFallo("adjuntar el archivo"));
+    };
+    zona.addEventListener("dragover", sobre);
+    zona.addEventListener("dragleave", fuera);
+    zona.addEventListener("drop", soltar);
+    return () => {
+      zona.removeEventListener("dragover", sobre);
+      zona.removeEventListener("dragleave", fuera);
+      zona.removeEventListener("drop", soltar);
+    };
+  }, [sesion, deshabilitado, ref]);
 
   // ── Pegar una imagen o archivos (`FUN-S-48`) ──
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -394,6 +437,13 @@ function CompositorDe({ vista, campoRef }: { vista: VistaSesion; campoRef?: RefC
       {(arrastrando || desdeArbol) && <div className={s.soltar}>Suelta para adjuntar</div>}
     </div>
   );
+}
+
+/** Un archivo soltado que está dentro del vault, por su ruta relativa (como una nota del explorador). */
+function enElVault(ruta: string): string {
+  const vault = vaultActual()?.replace(/\\/g, "/").replace(/\/+$/, "");
+  const r = ruta.replace(/\\/g, "/");
+  return vault && r.toLowerCase().startsWith(`${vault.toLowerCase()}/`) ? r.slice(vault.length + 1) : ruta;
 }
 
 /** La parte que coincide, resaltada (el filtro busca en todo el nombre). */
