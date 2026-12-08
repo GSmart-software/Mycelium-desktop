@@ -153,8 +153,6 @@ export type RedVault = {
   notas: number;
   /** Notas de la población con al menos una conexión. */
   conectadas: number;
-  /** `conectadas / notas`, de 0 a 100 (0 si no hay notas). */
-  porcentajeConectadas: number;
   /**
    * Grupos de notas unidas entre sí por enlaces (en cualquier sentido) que
    * tienen al menos una nota de la población. Las notas sin conexiones NO son
@@ -206,10 +204,8 @@ export type EtiquetasVault = {
 export type EnlacesVault = {
   /** Aristas del grafo: pares `(desde, destino)` distintos entre notas del índice. */
   total: number;
-  /** `total / notasIndice`: enlaces que salen por nota, en promedio. */
+  /** Enlaces que salen por nota del índice (fuera de la papelera), en promedio. */
   promedioPorNota: number;
-  /** Notas del índice fuera de la papelera, de todos los tipos (el divisor). */
-  notasIndice: number;
 };
 
 export type EstadisticasVault = {
@@ -439,7 +435,6 @@ export function calcularRed({ notas, aristas, excluida }: EntradaRed): RedVault 
   return {
     notas: poblacion.length,
     conectadas,
-    porcentajeConectadas: poblacion.length === 0 ? 0 : (conectadas / poblacion.length) * 100,
     componentes,
     redPrincipal: componentes === 0 ? 0 : Math.max(...tamanos),
     islas: Math.max(0, componentes - 1),
@@ -535,7 +530,6 @@ export function calcularEstadisticas(e: EntradaEstadisticas): EstadisticasVault 
     enlaces: {
       total: aristas.length,
       promedioPorNota: visibles === 0 ? 0 : aristas.length / visibles,
-      notasIndice: visibles,
     },
   };
 }

@@ -982,7 +982,7 @@ async function abrirCanal(vault: string): Promise<void> {
     await asegurarEscucha();
     await invoke<string>("mcp_control_encender", { ruta: vault });
     canalAbierto = true;
-    actividad.fijarCanal(true);
+    actividad.fijarErrorCanal(null);
     // Reencender corta las sesiones del canal anterior; las que sigan vivas se
     // vuelven a anunciar en segundos (`mcp-sesiones`). Se parte de lo que haya.
     const sesiones = useSesionesIaStore.getState();
@@ -991,7 +991,7 @@ async function abrirCanal(vault: string): Promise<void> {
   } catch (e) {
     canalAbierto = false;
     await soltarEscucha();
-    actividad.fijarCanal(false, String((e as Error)?.message ?? e));
+    actividad.fijarErrorCanal(String((e as Error)?.message ?? e));
     throw e;
   }
 }
@@ -1002,7 +1002,7 @@ async function cerrarCanal(): Promise<void> {
   canalAbierto = false;
   await soltarEscucha();
   await invoke("mcp_control_apagar");
-  useActividadIaStore.getState().fijarCanal(false);
+  useActividadIaStore.getState().fijarErrorCanal(null);
   useSesionesIaStore.getState().vaciar();
 }
 

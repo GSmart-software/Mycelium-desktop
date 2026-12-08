@@ -35,10 +35,6 @@ const TOKENS = readFileSync(join(FRONTEND, "styles/tokens.css"), "utf8");
  * su motivo: si un token nuevo cae acá, que sea por una decisión y no por olvido.
  */
 const EXCLUIDOS = new Map([
-  // Lo definen tokens.css y las atmósferas, pero hoy ningún componente lo lee
-  // (el fondo de un callout sale de --mic-callout-color). Ofrecerlo sería
-  // prometer un cambio que no se ve.
-  ["--mic-callout-bg", "sin uso en la interfaz"],
   // Estructura de la ventana: medidas que el layout usa en cálculos cruzados
   // (alturas de las barras, el rail, los paneles). Cambiarlas desde un snippet
   // desarma la ventana, y el ancho del panel lo pisa el arrastre del usuario.

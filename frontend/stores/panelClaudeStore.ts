@@ -87,8 +87,6 @@ type Estado = {
 
   /** Aplica también eventos locales de la pestaña (avisos, «Enviar ahora»). */
   aplicarLocal: (sesion: IdSesion, eventos: EventoReductor[]) => void;
-  /** Vuelve a dibujar una sesión desde su registro de eventos (al reabrir la pestaña). */
-  redibujar: (sesion: IdSesion) => Promise<void>;
   /** Carga la sesión de demostración (`demo.ts`) con este id. */
   cargarDemo: (sesion: IdSesion) => void;
 
@@ -441,16 +439,6 @@ export const usePanelClaude = create<Estado>()((setCrudo, get) => {
         errores: sin(s.errores, sesion),
         demos: sin(s.demos, sesion),
       }));
-    },
-
-    redibujar: async (sesion) => {
-      const eventos = await panelClaude.registro(sesion);
-      set((s) => {
-        // Redibujar es lineal: los eventos se aplican sobre un borrador y sale una sola vista.
-        const v = reducirTodos(vistaVacia(sesion, Date.now()), eventos);
-        return { sesiones: { ...s.sesiones, [sesion]: v } };
-      });
-      despuesDeCambiar(sesion);
     },
 
     cargarDemo: (sesion) => {

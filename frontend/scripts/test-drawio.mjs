@@ -29,7 +29,6 @@ const {
   embedDrawioRe,
   esDiagramaDrawio,
   esMensajeDeDrawio,
-  EXTENSION_DRAWIO,
   huellaXml,
   leerEvento,
   origenDeBase,
@@ -39,10 +38,6 @@ const {
   urlDelEditor,
   urlDelRenderizador,
 } = await import(`data:text/javascript,${encodeURIComponent(outputText)}`);
-
-test("la extensión es .drawio", () => {
-  assert.equal(EXTENSION_DRAWIO, ".drawio");
-});
 
 test("un diagrama nuevo es un mxfile válido con una página vacía", () => {
   const xml = diagramaInicial();

@@ -13,7 +13,6 @@
   --mic-claude-hifa: color-mix(in srgb, var(--mic-glow) 55%, var(--mic-accent));
   /* Tinta tenue que sigue en ≥ 4,5:1 (no por opacidad). */
   --mic-claude-tenue: color-mix(in srgb, var(--mic-text-muted) 70%, var(--mic-text-primary));
-  --mic-claude-paso: color-mix(in srgb, var(--mic-text-muted) 55%, var(--mic-text-primary));
   --mic-claude-tinta: 68%;
   --mic-claude-aviso-texto: color-mix(
     in srgb,

@@ -45,9 +45,6 @@ export type NodoDibujo =
   | { k: "codigo"; texto: string }
   | { k: "desconocido"; tipo: string };
 
-/** Los tipos que la pestaña sabe mostrar (los demás se avisan). */
-export const TIPOS_CONOCIDOS = new Set(["Box", "Text", "Button", "Link", "Markdown", "Code", "engine"]);
-
 const LINEA = "var(--mods-linea)";
 
 /** Pasos con nombre de un espacio de Ink: a lo ancho y a lo alto, en celdas. */

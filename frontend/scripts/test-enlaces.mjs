@@ -24,7 +24,7 @@ const {
   diagnosticar,
   escribirLexico,
   leerLexico,
-  reescribirEnlaces,
+  cambiarDestinos,
   reescribirEnlacesMovidos,
   zonasProtegidas,
 } = await import(`data:text/javascript,${encodeURIComponent(outputText)}`);
@@ -55,6 +55,12 @@ const NOTAS = [
 ];
 
 // ── Reescritura: los tres casos de la spec ────────────────────────────────────
+
+/** Cambiar un destino por otro, sin distinguir mayúsculas: el caso simple de `cambiarDestinos`. */
+const reescribirEnlaces = (texto, viejo, nuevo) =>
+  viejo === nuevo
+    ? { texto, cambios: 0 }
+    : cambiarDestinos(texto, (d) => (d.toLowerCase() === viejo.toLowerCase() ? nuevo : null));
 
 test("`HU-009` entre backticks pierde los backticks", () => {
   assert.equal(aplicar("Ver `HU-009` para el login."), "Ver [[HU-009]] para el login.");
@@ -253,7 +259,6 @@ test("descubre las formas y cuenta apariciones y documentos", () => {
   assert.equal(hu.apariciones, 4, "3 en Indice (2 backticks + 1 enlace) y 1 en Notas");
   assert.equal(hu.documentos, 2);
   assert.equal(hu.destino, "HU/HU-009 Gestion de usuarios.md");
-  assert.equal(hu.destinoTitulo, "HU-009 Gestion de usuarios");
 });
 
 test("el destino se deduce de un título que EMPIEZA por la forma", () => {

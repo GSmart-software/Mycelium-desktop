@@ -242,17 +242,6 @@
   border-color: var(--mic-accent);
 }
 
-.crudo {
-  margin: 0 0.9rem 0.9rem;
-  padding: 0.6rem 0.8rem;
-  border-radius: var(--mic-radius-md);
-  background: var(--mic-bg-surface);
-  color: var(--mic-text-muted);
-  font-family: var(--mic-font-mono);
-  font-size: 0.8rem;
-  overflow: auto;
-}
-
 /* ── Controles de la cabecera (filtros, columnas, fuente) ─────────────────── */
 
 .controles {

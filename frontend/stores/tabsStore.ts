@@ -195,7 +195,6 @@ type TabsState = {
   destinoHistorial: (paneId: string, delta: -1 | 1) => string | null;
   activateTab: (paneId: string, tabId: string) => void;
   closeTab: (paneId: string, tabId: string) => void;
-  closeActiveTab: () => void;
   reopenLastClosed: () => void;
   reorderTab: (paneId: string, fromIndex: number, toIndex: number) => void;
   moveTabToPane: (srcPaneId: string, tabId: string, dstPaneId: string) => void;
@@ -606,12 +605,6 @@ export const useTabsStore = create<TabsState>()(
       activePaneId: activeStillExists ? get().activePaneId : firstLeaf(root).id,
       closedHistory: [closed.notaId, ...get().closedHistory].slice(0, 10),
     });
-  },
-
-  closeActiveTab() {
-    const { activePaneId, root } = get();
-    const leaf = findLeaf(root, activePaneId);
-    if (leaf?.activeTabId) get().closeTab(activePaneId, leaf.activeTabId);
   },
 
   reopenLastClosed() {

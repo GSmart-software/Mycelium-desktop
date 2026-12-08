@@ -470,7 +470,7 @@ export function trazoArista(
   ladoA: Lado,
   b: Nodo,
   ladoB: Lado,
-): { d: string; fin: Punto; anguloFin: number } {
+): { d: string; fin: Punto } {
   const p1 = anclaDe(a, ladoA);
   const p2 = anclaDe(b, ladoB);
   const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
@@ -482,10 +482,6 @@ export function trazoArista(
   return {
     d: `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`,
     fin: p2,
-    // La punta mira hacia adentro del nodo destino, o sea contra su normal.
-    // El `+ 0` normaliza el `-0` que devuelve `atan2` con normales negativas: no
-    // cambia el dibujo, pero evita que un `rotate(-0)` acabe en el DOM.
-    anguloFin: (Math.atan2(-n2.y, -n2.x) * 180) / Math.PI + 0,
   };
 }
 

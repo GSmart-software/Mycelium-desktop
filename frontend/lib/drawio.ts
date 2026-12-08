@@ -20,8 +20,6 @@
  * > que `lib/canvas.ts`, `lib/frontmatter.ts`, `lib/bases.ts` y `lib/enlaces.ts`.
  */
 
-export const EXTENSION_DRAWIO = ".drawio";
-
 /** El esquema del protocolo propio de draw.io (`drawio_origen.rs::ESQUEMA`). */
 export const ESQUEMA_DRAWIO = "drawio";
 
