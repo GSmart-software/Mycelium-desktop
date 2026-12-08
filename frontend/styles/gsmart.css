@@ -178,7 +178,7 @@
 }
 :root[data-theme='gsmart']:not([data-dark='true']) {
   --mic-h1: #1F6FD0;
-  --mic-h2: #0B7D70;
+  --mic-h2: #0A6A5F;
   --mic-h3: #106C98;
   --mic-h4: color-mix(in srgb, #0B7D70 80%, var(--mic-text-primary));
   --mic-h5: color-mix(in srgb, #1F6FD0 60%, var(--mic-text-primary));
