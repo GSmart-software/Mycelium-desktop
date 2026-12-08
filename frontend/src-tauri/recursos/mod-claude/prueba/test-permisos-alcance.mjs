@@ -115,6 +115,7 @@ test("adjuntos: las notas como menciones, lo pegado con su ruta absoluta en una 
   const { textoConAdjuntos } = await import(`../hooks/adaptador.js?v=${Math.random()}`);
   assert.equal(textoConAdjuntos("hola", []), "hola");
   assert.equal(textoConAdjuntos("hola", ["notas/a.md", "b.md"]), "hola\n\n@notas/a.md @b.md");
+  assert.equal(textoConAdjuntos("hola", ["Mis notas/Plan de riego.md", "b.md"]), 'hola\n\n@"Mis notas/Plan de riego.md" @b.md');
   assert.equal(
     textoConAdjuntos("mira", ["a.md", "C:\\Users\\ana\\Capturas de pantalla\\c 1.png"]),
     "mira\n\n@a.md\n\nArchivos adjuntos (léelos con Read; las imágenes se ven así):\n- C:/Users/ana/Capturas de pantalla/c 1.png",

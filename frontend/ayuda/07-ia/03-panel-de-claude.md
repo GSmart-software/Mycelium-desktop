@@ -148,7 +148,10 @@ trabaja) y tus pendientes.
   conversación te avisa para que lo respondas allí. El modelo se cambia con el selector de la
   cabecera, no con `/model`.
 - **Adjuntar**: suelta en el campo una nota del explorador, una pestaña o un enlace, o escribe
-  `@` y elige una nota: queda como un chip y va con el mensaje. Con una **imagen** en el
+  `@` y elige una nota: queda como un chip y va con el mensaje. El título se puede escribir con
+  espacios (`@plan de riego`) o entre comillas (`@"plan de riego"`). En Windows también puedes
+  **arrastrar archivos desde fuera de Mycelium** (el Explorador, el escritorio) y soltarlos en
+  cualquier parte de la pestaña. Con una **imagen** en el
   portapapeles —una captura con **Win+Shift+S**, una imagen copiada de Paint o del navegador— o
   con **archivos copiados** en el Explorador de Windows, **Ctrl+V** los adjunta igual, y Claude
   los lee (una imagen la ve como imagen). Si la imagen es una captura que Windows acaba de
