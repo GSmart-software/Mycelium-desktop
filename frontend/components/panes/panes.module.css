@@ -172,6 +172,13 @@
   color: var(--mic-text-primary);
 }
 
+/* En claro la activa es del color de la nota (`DEF-244`): oscurecida parecía
+   apagada, al revés de lo que es. */
+:global(:root:not([data-dark='true'])) .tabActive {
+  background-color: var(--mic-bg-canvas);
+  box-shadow: 0 0 0 1px var(--mic-border);
+}
+
 /* Pestaña de preview (efímera): título en cursiva, como Obsidian/VSCode */
 .tabPreview .tabTitle {
   font-style: italic;
@@ -521,9 +528,7 @@
   inset: 0;
   pointer-events: none;
   z-index: 1;
-  background:
-    radial-gradient(ellipse 60% 55% at 0% 0%, rgba(58, 184, 216, 0.13), transparent 70%),
-    radial-gradient(ellipse 60% 55% at 100% 100%, rgba(116, 68, 228, 0.16), transparent 70%);
+  background: var(--arrecife-brillo-lienzo);
 }
 
 /* GSmart (`FUN-M-52`): la pestaña activa, con la selección suave de la marca y

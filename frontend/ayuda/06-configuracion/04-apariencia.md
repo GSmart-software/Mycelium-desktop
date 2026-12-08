@@ -33,7 +33,7 @@ Para cambiar la atmósfera del modo que estás usando sin abrir Configuración, 
 |---|---|
 | **Abisal** | Marco profundo y brillos del tema en los títulos y en lo activo. |
 | **Niebla** | Sobria, en grises fríos; la nota es lo más claro de la pantalla. Es la de modo oscuro de fábrica. |
-| **Bosque** | El color del tema en el marco, con cuerpo; la nota, en calma. Es la de modo claro de fábrica. |
+| **Bosque** | El color del tema en el marco —con cuerpo en oscuro, suave en claro—; la nota, en calma. Es la de modo claro de fábrica. |
 | **Papel** | Editorial y cálida, casi sin color: se lee como un libro. |
 | **Aurora** | Degradados y luces con los colores del tema: botones, títulos, pestañas y etiquetas. |
 

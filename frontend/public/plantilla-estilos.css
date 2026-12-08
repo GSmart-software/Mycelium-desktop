@@ -201,6 +201,9 @@
      --mic-marco-glow      íconos y logo sobre el marco de la ventana
      --mic-marco-acento    segundo color del logo
      --mic-marco-texto     texto sobre el marco (barra de estado)
+     --mic-marco-aviso     avisos de la barra de estado, en modo claro
+     --mic-titulo-degradado  el degradado del título de la nota
+     --mic-grafo-fondo     el fondo del grafo
      --mic-marco-inactivo  opacidad de un ícono del marco en reposo (0 a 1)
    ========================================================================== */
 
@@ -1009,7 +1012,8 @@
    ayuda no tienen clases estables: sus clases internas cambian en cada
    versión. Se estilan con las variables de las secciones 1 a 5, que todos
    ellos usan.
-   - El grafo toma --mic-glow y --mic-accent para los nodos.
+   - El grafo toma --mic-glow y --mic-accent para los nodos (en claro, al
+     revés) y --mic-grafo-fondo para el fondo.
    - Los colores de las tarjetas de un lienzo (rojo, naranja...) son los del
      formato JSON Canvas y no se cambian por CSS.
    - La ayuda integrada usa la vista de lectura (.mic-preview): lo que cambies

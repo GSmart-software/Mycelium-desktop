@@ -84,6 +84,9 @@
 
 /* Los títulos de la nota: cian y violeta alternados, no mezclados con el texto. */
 :root[data-theme='arrecife'][data-dark='true'] {
+  --arrecife-brillo-lienzo:
+    radial-gradient(ellipse 60% 55% at 0% 0%, rgba(58, 184, 216, 0.13), transparent 70%),
+    radial-gradient(ellipse 60% 55% at 100% 100%, rgba(116, 68, 228, 0.16), transparent 70%);
   --mic-h1: #3AB8D8;
   --mic-h2: #9B7AEB;
   --mic-h3: #5FC6E0;
@@ -91,6 +94,10 @@
   --mic-h5: color-mix(in srgb, #3AB8D8 55%, var(--mic-text-primary));
 }
 :root[data-theme='arrecife']:not([data-dark='true']) {
+  /* Va encima del texto: en claro, apenas (`DEF-244`). */
+  --arrecife-brillo-lienzo:
+    radial-gradient(ellipse 60% 55% at 0% 0%, rgba(58, 184, 216, 0.05), transparent 70%),
+    radial-gradient(ellipse 60% 55% at 100% 100%, rgba(116, 68, 228, 0.05), transparent 70%);
   --mic-h1: #2A6D82;
   --mic-h2: #7444E4;
   --mic-h3: #2A6D82;

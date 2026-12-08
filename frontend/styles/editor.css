@@ -609,7 +609,7 @@
 .cm-editor .mic-em-cm-tri * {
   font-style: normal;
   font-weight: 700;
-  background: linear-gradient(90deg, var(--mic-glow), var(--mic-accent));
+  background: var(--mic-titulo-degradado);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -650,7 +650,7 @@
    relleno. */
 .mic-doc-title-texto,
 .mic-doc-title-campo {
-  background: linear-gradient(90deg, var(--mic-glow), var(--mic-accent));
+  background: var(--mic-titulo-degradado);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -998,7 +998,7 @@
 .mic-preview strong.mic-em-us-tri {
   font-weight: 700;
   font-style: normal;
-  background: linear-gradient(90deg, var(--mic-glow), var(--mic-accent));
+  background: var(--mic-titulo-degradado);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
