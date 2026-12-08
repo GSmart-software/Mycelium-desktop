@@ -147,10 +147,14 @@ export type IndiceImagenes = {
 };
 
 export function indexarImagenes(rutas: readonly string[]): IndiceImagenes {
+  return indexarArchivos(rutas.filter((r) => EMBEBIBLES.has(extension(r))));
+}
+
+/** Lo mismo con cualquier archivo, también los que no son imágenes (`FUN-S-56`). */
+export function indexarArchivos(rutas: readonly string[]): IndiceImagenes {
   const porRuta = new Map<string, string>();
   const porNombre = new Map<string, string[]>();
   for (const ruta of rutas) {
-    if (!EMBEBIBLES.has(extension(ruta))) continue;
     porRuta.set(ruta.toLowerCase(), ruta);
     const nombre = ruta.slice(ruta.lastIndexOf("/") + 1).toLowerCase();
     const lista = porNombre.get(nombre);
