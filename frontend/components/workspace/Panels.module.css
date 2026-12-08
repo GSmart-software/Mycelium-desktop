@@ -1,6 +1,7 @@
 .panel {
+  /* Sin `overflow: hidden`: cortaba por la mitad el separador, que va a caballo
+     del borde (`FUN-S-55`). Lo que desborda lo recorta .panelContent. */
   position: relative;
-  overflow: hidden;
   background: var(--mic-bg-surface);
   height: 100%;
   min-height: 0;
