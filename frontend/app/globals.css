@@ -37,6 +37,13 @@ body.mic-redimensionando * {
    tema, y al salir se recoge. La espera corta evita que destelle al cruzarlo de
    paso. Dónde va cada uno y cuánto mide (9px de agarre) lo dice su módulo; acá,
    cómo se ve. */
+/* Cuánto se ven las puntas del trazo: enteras en reposo, desvanecidas al crecer.
+   Registrada, porque una máscara con degradado no se anima sola. */
+@property --separador-puntas {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
 :where([data-separador]) {
   position: relative;
 }
@@ -54,15 +61,16 @@ body.mic-redimensionando * {
 }
 [data-separador]::after {
   border-radius: 999px;
-  background-color: color-mix(in srgb, var(--mic-text-muted) 60%, var(--mic-bg-surface));
-  transition: height 260ms cubic-bezier(0.4, 0, 0.2, 1), width 260ms cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 200ms ease;
+  background-color: color-mix(in srgb, var(--mic-text-muted) 80%, var(--mic-bg-surface));
+  transition: height 200ms cubic-bezier(0.4, 0, 0.2, 1), width 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 160ms ease, --separador-puntas 160ms ease;
 }
 [data-separador]:is(:hover, :active, :focus-visible)::after {
+  --separador-puntas: 0;
   background-color: var(--mic-separador-activo);
-  transition-duration: 340ms, 340ms, 200ms;
-  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1), cubic-bezier(0.16, 1, 0.3, 1), ease;
-  transition-delay: 70ms;
+  transition-duration: 270ms, 270ms, 160ms, 160ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1), cubic-bezier(0.16, 1, 0.3, 1), ease, ease;
+  transition-delay: 50ms;
 }
 [data-separador][aria-orientation='vertical']::before {
   width: 1px;
@@ -71,8 +79,8 @@ body.mic-redimensionando * {
 [data-separador][aria-orientation='vertical']::after {
   width: 3px;
   height: 36px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
 }
 [data-separador][aria-orientation='vertical']:is(:hover, :active, :focus-visible)::after {
   height: 100%;
@@ -84,8 +92,8 @@ body.mic-redimensionando * {
 [data-separador][aria-orientation='horizontal']::after {
   height: 3px;
   width: 36px;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 30%, #000 70%, transparent);
-  mask-image: linear-gradient(to right, transparent, #000 30%, #000 70%, transparent);
+  -webkit-mask-image: linear-gradient(to right, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
+  mask-image: linear-gradient(to right, rgb(0 0 0 / var(--separador-puntas)), #000 30%, #000 70%, rgb(0 0 0 / var(--separador-puntas)));
 }
 [data-separador][aria-orientation='horizontal']:is(:hover, :active, :focus-visible)::after {
   width: 100%;
