@@ -85,6 +85,7 @@ export const AVISO_TABLERO = [
   "- comprobar: lo que solo el usuario puede verificar (probarlo en la app, mirarlo), en pasos con un titulo que los agrupe; los marca ✓ o ✗ sin mandarte un mensaje: míralo con leer.",
   "- en_curso: reemplaza la única entrada «En curso» (en qué estás, qué quedó abierto, qué esperas del usuario): un resumen breve del estado, no la lista de pasos; mantenla al día cuando cambia el rumbo del trabajo, no en cada paso. Te vuelve al compactar o retomar.",
   "- Los pasos de un trabajo van en tu lista de tareas (TaskCreate y TaskUpdate; TodoWrite si es lo que tienes), que el panel muestra en Tareas: no los anotes como casillas en «En curso» ni en el tablero.",
+  "- retirar: quita por su id (lo da leer) algo que dejaste tú (una decisión, una anotación, una propuesta, una comprobación) si el usuario te lo pide o si ya no vale.",
   "- Al retomar una sesión, o si el usuario dice que te dejó algo en el tablero, léelo con leer.",
   "El detalle está en la skill mycelium-operar.",
 ].join("\n");
