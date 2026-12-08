@@ -31,9 +31,9 @@ body.mic-redimensionando * {
   user-select: none !important;
 }
 
-/* Los separadores que se arrastran (`FUN-S-55`): una línea fina con una píldora
-   en el centro, que dice que se puede agarrar. Al pasar, enfocar o arrastrar se
-   iluminan. Nació en el panel de Claude, entre sesiones y subagentes. Dónde va
+/* Los separadores que se arrastran (`FUN-S-55`): en reposo, una línea fina que se
+   engrosa en el centro, para que se note que se puede agarrar; al pasar, enfocar
+   o arrastrar, la línea entera se enciende y se apaga hacia las puntas. Dónde va
    cada uno y cuánto mide (9px de agarre) lo dice su módulo; acá, cómo se ve. */
 :where([data-separador]) {
   position: relative;
@@ -51,32 +51,35 @@ body.mic-redimensionando * {
   background: var(--mic-separador);
 }
 [data-separador]::after {
-  border: 1px solid var(--mic-separador);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--mic-separador) 40%, var(--mic-bg-surface));
+  background: color-mix(in srgb, var(--mic-text-muted) 60%, var(--mic-bg-surface));
+}
+[data-separador]:is(:hover, :active, :focus-visible)::after {
+  opacity: 0;
 }
 [data-separador][aria-orientation='vertical']::before {
   width: 1px;
   height: 100%;
 }
 [data-separador][aria-orientation='vertical']::after {
-  width: 5px;
-  height: 26px;
+  width: 3px;
+  height: 30px;
+}
+[data-separador][aria-orientation='vertical']:is(:hover, :active, :focus-visible)::before {
+  width: 3px;
+  background: linear-gradient(to bottom, transparent, var(--mic-separador-activo) 30%, var(--mic-separador-activo) 70%, transparent);
 }
 [data-separador][aria-orientation='horizontal']::before {
-  width: 100%;
   height: 1px;
+  width: 100%;
 }
 [data-separador][aria-orientation='horizontal']::after {
-  width: 26px;
-  height: 5px;
+  height: 3px;
+  width: 30px;
 }
-[data-separador]:is(:hover, :active, :focus-visible)::before {
-  background: var(--mic-separador-activo);
-}
-[data-separador]:is(:hover, :active, :focus-visible)::after {
-  border-color: var(--mic-separador-activo);
-  background: var(--mic-separador-activo);
+[data-separador][aria-orientation='horizontal']:is(:hover, :active, :focus-visible)::before {
+  height: 3px;
+  background: linear-gradient(to right, transparent, var(--mic-separador-activo) 30%, var(--mic-separador-activo) 70%, transparent);
 }
 
 /* La ventana que no se ve —minimizada u oculta— no anima nada
