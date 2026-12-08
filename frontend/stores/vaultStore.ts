@@ -97,7 +97,9 @@ type RawPapeleraItem = {
 
 type LastMove =
   | { type: "nota"; id: string; prevParentId: string | null }
-  | { type: "carpeta"; id: string; prevParentId: string | null };
+  | { type: "carpeta"; id: string; prevParentId: string | null }
+  /** Una imagen, un PDF…: su `id` es la ruta (`FUN-S-56`). */
+  | { type: "otro"; id: string; prevParentId: string | null };
 
 /** Lo que devuelve renombrar: el id (ruta) nuevo y qué pasó con los enlaces entrantes. */
 export type ResultadoRenombrar = Reparacion & { id: string };
@@ -771,6 +773,15 @@ export const useVaultStore = create<VaultState>()(
         const move = get().lastMove;
         if (!move) return;
         set({ lastMove: null });
+        if (move.type === "otro") {
+          const otro = get().otros.find((o) => o.ruta === move.id);
+          if (!otro) return;
+          // Perezoso: ese módulo importa este store.
+          const { moverOtro } = await import("@/lib/accionesOtroArchivo");
+          const { getVaultActual } = await import("@/lib/db/vaultContext");
+          await moverOtro(getVaultActual(), otro, move.prevParentId, false);
+          return;
+        }
         // Con la misma reparación que el movimiento: si no, los enlaces que se
         // pasaron a la ruta nueva quedarían apuntando a donde ya no está.
         const r = await moverConReparacion(move.type, move.id, move.prevParentId, get().notas, get().vaultId!);

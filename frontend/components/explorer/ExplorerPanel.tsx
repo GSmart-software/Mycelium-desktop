@@ -198,6 +198,8 @@ export function ExplorerPanel() {
     crearCarpeta,
     moverNota,
     moverCarpeta,
+    moverOtroArchivo,
+    pedirMoverOtro,
     pedirMoverNota,
     pedirMoverCarpeta,
     eliminarNota,
@@ -672,6 +674,7 @@ export function ExplorerPanel() {
     mover(sel: SeleccionArbol) {
       if (sel.tipo === "nota") pedirMoverNota(sel.nota);
       else if (sel.tipo === "carpeta") pedirMoverCarpeta(sel.carpeta);
+      else pedirMoverOtro(sel.otro);
     },
     duplicar(sel: SeleccionArbol) {
       if (sel.tipo === "nota") {
@@ -722,6 +725,7 @@ export function ExplorerPanel() {
         onRenameCommit={commitRename}
         onRenameCancel={() => setRenaming(null)}
         onOpen={() => abrirOtro(otro)}
+        onDragEnd={() => setOsDropTarget(undefined)}
         onContextMenu={(e) => archivo.abrirMenu(e, archivo.otroMenu(otro))}
         onDoubleClick={() =>
           setRenaming({ type: "otro", id: otro.ruta, valor: nombreSinExtension(otro) })
@@ -832,7 +836,14 @@ export function ExplorerPanel() {
   // ignorando dónde se soltó. Entra **cualquier** archivo y carpeta, como en
   // Obsidian (`FUN-S-26`): antes solo pasaban los `.md` y el resto se descartaba
   // sin aviso. El original queda donde estaba.
+  // Y si lo que se suelta es una fila del árbol que no es nota —una imagen, un
+  // PDF—, se mueve ahí (`FUN-S-56`).
   const importarSoltados = (dataTransfer: DataTransfer, targetId: string | null) => {
+    const ruta = dataTransfer.getData(MIME_RUTA_VAULT);
+    if (ruta) {
+      moverOtroArchivo(ruta, targetId);
+      return;
+    }
     void collectFromDataTransfer(dataTransfer)
       .then((files) => {
         if (files.length > 0) {
@@ -881,7 +892,7 @@ export function ExplorerPanel() {
     <div
       className={`${styles.explorer} ${osDropTarget === null ? styles.osDragOver : ""}`}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("Files")) {
+        if (seSueltaEnElArbol(e.dataTransfer)) {
           e.preventDefault();
           // Raíz: si el cursor está sobre una carpeta, ese div hace stopPropagation
           // y fija su propio destino; aquí solo llega el área vacía/raíz.
@@ -892,7 +903,7 @@ export function ExplorerPanel() {
         if (e.currentTarget === e.target) setOsDropTarget(undefined);
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!seSueltaEnElArbol(e.dataTransfer)) return;
         e.preventDefault();
         const dt = e.dataTransfer;
         setOsDropTarget(undefined);
@@ -1053,13 +1064,19 @@ export function SectionHeader({
   );
 }
 
+/** ¿Lo que se arrastra es algo que el árbol recibe? Archivos del SO, o una fila que no es nota. */
+function seSueltaEnElArbol(dt: DataTransfer): boolean {
+  return dt.types.includes("Files") || dt.types.includes(MIME_RUTA_VAULT);
+}
+
 // ── Filas ────────────────────────────────────────────────────────
 
 /**
  * Zona de drop de una carpeta: cubre su fila Y su contenido expandido, así
  * soltar en cualquier parte del área de la carpeta la toma como destino (antes
  * solo la fila era droppable y soltar en el hueco de los hijos caía en la raíz).
- * También recibe los archivos arrastrados desde el SO (DEF-036).
+ * También recibe los archivos arrastrados desde el SO (DEF-036) y las filas del
+ * árbol que no son notas (`FUN-S-56`).
  */
 function FolderDropZone({
   carpetaId,
@@ -1077,14 +1094,14 @@ function FolderDropZone({
     <div
       ref={drop.setNodeRef}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("Files")) {
+        if (seSueltaEnElArbol(e.dataTransfer)) {
           e.preventDefault();
           e.stopPropagation(); // la carpeta más interna bajo el cursor gana
           onOsOver();
         }
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!seSueltaEnElArbol(e.dataTransfer)) return;
         e.preventDefault();
         e.stopPropagation();
         onOsFiles(e.dataTransfer);
@@ -1292,11 +1309,13 @@ function OtroRow({
   onOpen,
   onContextMenu,
   onDoubleClick,
+  onDragEnd,
   ...rename
 }: {
   otro: OtroArchivo;
   nivel: number;
   onOpen: () => void;
+  onDragEnd: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onDoubleClick: () => void;
 } & RowRenameProps) {
@@ -1305,14 +1324,15 @@ function OtroRow({
       className={`${styles.row} ${styles.rowHoja} ${styles.rowOtro}`}
       title={otro.ruta}
       // Arrastrarlo a una consola escribe su ruta (`FUN-S-43`): una imagen para
-      // la IA es el caso de uso. Arrastre HTML5 con un tipo propio, que solo
-      // entiende la consola: el árbol no lo mueve (estas filas nunca se
-      // movieron arrastrando) y el editor no lo inserta como texto.
+      // la IA es el caso de uso. Y a una carpeta, lo mueve (`FUN-S-56`). Arrastre
+      // HTML5 con un tipo propio: el editor no lo inserta como texto.
       draggable={!rename.renaming}
       onDragStart={(e) => {
         e.dataTransfer.setData(MIME_RUTA_VAULT, otro.ruta);
-        e.dataTransfer.effectAllowed = "copy";
+        e.dataTransfer.effectAllowed = "copyMove";
       }}
+      // Soltado fuera de todo destino, el resaltado de la carpeta no queda puesto.
+      onDragEnd={onDragEnd}
       {...atributosDeFila(nivel)}
       data-arbol-id={`otro:${otro.ruta}`}
       onClick={() => !rename.renaming && onOpen()}

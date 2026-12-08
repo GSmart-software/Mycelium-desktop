@@ -66,7 +66,7 @@ type Def = {
 
 const DEFS: readonly Def[] = [
   { id: "explorador.renombrar", accion: "Renombrar", icono: Pencil, tipos: ["nota", "carpeta", "otro"], hacer: (a) => a.renombrar() },
-  { id: "explorador.mover", accion: "Mover a…", icono: FolderInput, tipos: ["nota", "carpeta"], hacer: (a) => a.mover() },
+  { id: "explorador.mover", accion: "Mover a…", icono: FolderInput, tipos: ["nota", "carpeta", "otro"], hacer: (a) => a.mover() },
   { id: "explorador.duplicar", accion: "Duplicar", icono: Copy, tipos: ["nota", "otro"], hacer: (a) => a.duplicar() },
   { id: "explorador.copiar-enlace", accion: "Copiar el enlace a", icono: Link2, tipos: ["nota"], hacer: (a) => a.copiarEnlace() },
   { id: "explorador.abrir-al-lado", accion: "Abrir al lado", icono: Columns2, tipos: ["nota", "otro"], hacer: (a) => a.abrirAlLado() },
