@@ -12,6 +12,9 @@
  * - **Termina**: el aviso que el motor le manda a Claude
  *   (`<task-notification>` con `<task-id>` y `<status>`), o la herramienta que
  *   la detiene (`TaskStop`, `KillShell`).
+ *   Ese aviso espera a que el turno siga: con la sesión detenida en una pregunta
+ *   o en un comando largo no llega (`DEF-239`). Por eso, mientras hay tareas, se
+ *   lee también la transcripción, donde el motor lo anota al encolarlo.
  * - **Se concilia** al final de cada turno: `classic.Stop` y
  *   `classic.SubagentStop` traen `background_tasks`, lo que sigue en vuelo.
  *   Lo que no está ahí terminó; lo que está y no se conocía (porque el aviso o
@@ -78,6 +81,29 @@ export function finDeAviso(t) {
   const estado = /<status>\s*([^<\s]+)\s*<\/status>/.exec(t)?.[1];
   if (!id || !estado || SIGUE.test(estado)) return null;
   return { id, estado };
+}
+
+/**
+ * Los fines anotados en un trozo de la transcripción (`DEF-239`): las líneas
+ * `queue-operation` con las que el motor encola un `<task-notification>`, que
+ * se escriben apenas termina la tarea aunque el turno esté detenido. Devuelve
+ * los ids y el resto: la última línea, si todavía no está completa.
+ */
+export function finesEnTranscripcion(trozo) {
+  const lineas = trozo.split("\n");
+  const resto = lineas.pop();
+  const ids = [];
+  for (const l of lineas) {
+    if (!l.includes('"queue-operation"') || !l.includes("<task-notification>")) continue;
+    try {
+      const e = JSON.parse(l);
+      const fin = e.type === "queue-operation" && e.operation === "enqueue" ? finDeAviso(e.content) : null;
+      if (fin) ids.push(fin.id);
+    } catch {
+      // Una línea cortada: no es un aviso entero.
+    }
+  }
+  return { ids, resto };
 }
 
 /** Los tipos de `background_tasks` que son subagentes: esos no son tareas de esta lista. */
