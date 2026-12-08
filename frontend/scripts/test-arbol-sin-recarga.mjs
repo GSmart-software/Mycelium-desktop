@@ -59,7 +59,9 @@ const STUB = {
     export const leerPrevia = () => {}; export const movidosPorCarpeta = () => []; export const repararTrasOperacion = () => {};
     export const tituloDeRuta = () => ""; export const coincidencias = () => []; export const textoAviso = () => null;
     export const trasTraslados = () => []; export const avisoCaracteresReemplazados = () => null; export const sanearNombre = (x) => x;
-    export const avisar = () => {}; export const TITULO_POR_DEFECTO = {};`),
+    export const avisar = () => {}; export const TITULO_POR_DEFECTO = {};
+    export const vaciarGuardadosPendientes = async () => {}; export const rutasMovidas = () => new Map();
+    export const repararReferenciasEnVault = async () => ({ reescritas: [], fallidas: [] });`),
   // La Bandeja (`FUN-L-33`): la protección y la preferencia, que acá no importan.
   bandeja: aUrl(`export const rutaTrasMoverCarpeta = () => null;
     export const protegerBandeja = () => {}; export const protegerCarpetaConBandeja = () => {};
@@ -107,6 +109,9 @@ const VAULT_STORE = await fuente("../stores/vaultStore.ts", {
   "@/lib/api": STUB.api,
   "@/lib/eventos": EVENTOS,
   "@/lib/repararEnlaces": STUB.vacio,
+  "@/lib/guardadoPendiente": STUB.vacio,
+  "@/lib/referenciasArchivo": STUB.vacio,
+  "@/lib/repararReferencias": STUB.vacio,
   "@/lib/homonimos": STUB.vacio,
   "@/lib/db/nombres": STUB.vacio,
   "@/stores/avisosStore": STUB.vacio,

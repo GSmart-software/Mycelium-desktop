@@ -54,6 +54,8 @@ import {
   type Movido,
   type Reparacion,
 } from "@/lib/repararEnlaces";
+import { rutasMovidas } from "@/lib/referenciasArchivo";
+import { repararReferenciasEnVault } from "@/lib/repararReferencias";
 import { motivoNombreInvalido } from "@/lib/tituloEditable";
 import { avisarRecarga } from "@/lib/eventos";
 import { carpetaConBandeja, esBandeja, rutaBandeja } from "@/lib/bandejaRuta";
@@ -170,12 +172,18 @@ type Plan = {
  * renombrada o la movida, y que pasarían a llevar la ruta, también cuentan.
  */
 async function alcance(plan: Plan): Promise<string[]> {
-  const { vaultId, notas } = useVaultStore.getState();
+  const { vaultId, notas, otros } = useVaultStore.getState();
   if (vaultId === null) return [];
   const antes = notas.map((n) => ({ id: n.id, titulo: n.titulo, tipo: n.tipo, aliases: n.aliases }));
   const titulos = plan.movidos.map((m) => m.cambio.tituloNuevo);
   const previa = await leerPrevia(antes, plan.afectadas, titulos, vaultId, token());
-  return (await repararTrasOperacion(previa, plan.movidos, [], token(), true)).reescritas;
+  const enlaces = (await repararTrasOperacion(previa, plan.movidos, [], token(), true)).reescritas;
+  // Y las que muestran o enlazan un archivo que cambia de ruta (`DEF-247`).
+  const rutasNotas = notas.map((n) => n.id);
+  const rutasOtros = otros.map((o) => o.ruta);
+  const movidos = rutasMovidas(plan.id, plan.idNuevo, [...rutasNotas, ...rutasOtros]);
+  const archivos = (await repararReferenciasEnVault(movidos, rutasNotas, rutasOtros, true)).reescritas;
+  return [...new Set([...enlaces, ...archivos])];
 }
 
 /**

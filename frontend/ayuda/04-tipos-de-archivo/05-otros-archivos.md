@@ -46,7 +46,8 @@ explorador** y **Eliminar**.
 
 Para cambiarlo de carpeta también puedes **arrastrarlo** en el explorador, y **Ctrl+Z** lo
 devuelve. Al moverlo o renombrarlo, Mycelium actualiza las notas y los lienzos que lo muestran
-o lo enlazan, para que nada quede roto.
+o lo enlazan, para que nada quede roto. Lo mismo al mover o renombrar una **carpeta** con
+archivos adentro, o una **nota** que los usa.
 
 **Abrir con la aplicación predeterminada** no abre programas ni scripts (`.exe`, `.bat`,
 `.cmd`, `.ps1`, `.lnk`, `.msi` y parecidos): abrirlos sería ejecutarlos. Para esos, **Mostrar

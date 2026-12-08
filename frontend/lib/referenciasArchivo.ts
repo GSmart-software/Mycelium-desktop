@@ -1,6 +1,6 @@
 /**
- * Las referencias de una nota a los archivos que no son notas —imágenes, PDF…—
- * cuando uno de ellos cambia de ruta (`FUN-S-56`): `![[foto.png]]`,
+ * Las referencias de una nota a los archivos que no son Markdown —imágenes, PDF,
+ * dibujos, diagramas…— cuando cambian de ruta ellos, la nota o su carpeta (`FUN-S-56`): `![[foto.png]]`,
  * `![](Adjuntos/foto.png)`, `[el informe](informe.pdf)`, y las tarjetas de un
  * lienzo. Módulo **puro**; leer y escribir las notas es de
  * `lib/repararReferencias.ts`.
@@ -13,19 +13,68 @@
  */
 import {
   esUrlExterna,
+  indexarArchivos,
   limpiarRutaMarkdown,
   resolverEmbedImagen,
   resolverRutaImagen,
   type IndiceImagenes,
 } from "./imagenes";
 
+type AntesYDespues = { antes: IndiceImagenes; despues: IndiceImagenes };
+
 export type Traslado = {
-  de: string;
-  a: string;
-  /** Los archivos del vault, antes y después (`indexarArchivos`). */
-  antes: IndiceImagenes;
-  despues: IndiceImagenes;
+  /** Ruta de antes → ruta de ahora, de todo lo que se movió (notas incluidas). */
+  movidos: ReadonlyMap<string, string>;
+  /** Lo que busca `[[…]]`: los archivos que no se indexan. Los enlaces a notas, dibujos y lienzos los repara `repararEnlaces.ts`. */
+  wiki: AntesYDespues;
+  /** Lo que busca `[](…)`: todo lo que no es Markdown. */
+  rutas: AntesYDespues;
 };
+
+const esMarkdown = (ruta: string) => ruta.toLowerCase().endsWith(".md");
+const carpetaDe = (ruta: string) => (ruta.includes("/") ? ruta.slice(0, ruta.lastIndexOf("/")) : null);
+
+/** `otros` y `notas`: las rutas del vault **antes** del cambio. */
+export function crearTraslado(
+  movidos: ReadonlyMap<string, string>,
+  otros: readonly string[],
+  notas: readonly string[],
+): Traslado {
+  const par = (rutas: readonly string[]): AntesYDespues => ({
+    antes: indexarArchivos(rutas),
+    despues: indexarArchivos(rutas.map((r) => movidos.get(r) ?? r)),
+  });
+  return { movidos, wiki: par(otros), rutas: par([...otros, ...notas.filter((n) => !esMarkdown(n))]) };
+}
+
+/** Lo que cambia de ruta cuando `de` (un archivo, o una carpeta con todo lo suyo) pasa a `a`. */
+export function rutasMovidas(de: string, a: string, rutas: Iterable<string>): Map<string, string> {
+  const mapa = new Map<string, string>();
+  for (const r of rutas) {
+    if (r === de) mapa.set(r, a);
+    else if (r.startsWith(`${de}/`)) mapa.set(r, a + r.slice(de.length));
+  }
+  return mapa;
+}
+
+/**
+ * Qué archivos de texto hay que mirar: si se movió algo que no es Markdown,
+ * cualquiera puede usarlo; si solo se movieron notas, bastan ellas (sus rutas
+ * relativas) y los lienzos (sus tarjetas). Así mover una nota no lee el vault.
+ */
+export function porRevisar(movidos: ReadonlyMap<string, string>, notas: readonly string[]): string[] {
+  const todas = [...movidos.keys()].some((r) => !esMarkdown(r));
+  return notas.filter((n) => n.toLowerCase().endsWith(".canvas") || (esMarkdown(n) && (todas || movidos.has(n))));
+}
+
+/** Repara el texto de `id` (su ruta de **antes**), nota o lienzo. */
+export function repararArchivo(id: string, texto: string, t: Traslado): { texto: string; cambios: number } {
+  const antes = carpetaDe(id);
+  const despues = carpetaDe(t.movidos.get(id) ?? id);
+  return id.toLowerCase().endsWith(".canvas")
+    ? repararLienzo(texto, antes, despues, t)
+    : repararReferencias(texto, antes, despues, t);
+}
 
 const nombreDe = (ruta: string) => ruta.slice(ruta.lastIndexOf("/") + 1);
 
@@ -38,11 +87,10 @@ function tramosDeCodigo(texto: string): [number, number][] {
 }
 
 /** A qué archivo tiene que seguir llevando, o `null` si no hay que tocarla. */
-function destinoPerdido(resolver: (i: IndiceImagenes) => string | null, t: Traslado): string | null {
-  const antes = resolver(t.antes);
+function destinoPerdido(antes: string | null, despues: string | null, t: Traslado): string | null {
   if (antes === null) return null;
-  const esperado = antes === t.de ? t.a : antes;
-  return resolver(t.despues) === esperado ? null : esperado;
+  const esperado = t.movidos.get(antes) ?? antes;
+  return despues === esperado ? null : esperado;
 }
 
 /** Prueba la referencia entera y, si no lleva a nada, sin su `#ancla` (`informe.pdf#page=2`). */
@@ -71,22 +119,25 @@ function escribirUrl(ruta: string, entreAngulos: boolean): string {
   return ruta.replace(/%/g, "%25").replace(/ /g, "%20");
 }
 
-/** Reescribe las referencias de una nota Markdown. `carpeta` es la de la nota. */
+/** Reescribe las referencias de una nota Markdown, que estaba en `carpetaAntes` y ahora está en `carpeta`. */
 export function repararReferencias(
   texto: string,
+  carpetaAntes: string | null,
   carpeta: string | null,
   t: Traslado,
 ): { texto: string; cambios: number } {
   let cambios = 0;
   const reemplazar = (entrada: string, re: RegExp, hacer: (m: RegExpMatchArray) => string | null): string => {
-    const codigo = tramosDeCodigo(entrada);
+    // Recién al encontrar algo que cambiar: se miran muchas notas y casi ninguna cambia.
+    let codigo: [number, number][] | null = null;
     let salida = "";
     let ultimo = 0;
     for (const m of entrada.matchAll(re)) {
       const i = m.index ?? 0;
-      if (codigo.some(([a, b]) => i >= a && i < b)) continue;
       const nuevo = hacer(m);
       if (nuevo === null) continue;
+      codigo ??= tramosDeCodigo(entrada);
+      if (codigo.some(([a, b]) => i >= a && i < b)) continue;
       cambios++;
       salida += entrada.slice(ultimo, i) + nuevo;
       ultimo = i + m[0].length;
@@ -99,10 +150,10 @@ export function repararReferencias(
     const sep = /\\?\|/.exec(m[2]);
     const destino = sep ? m[2].slice(0, sep.index) : m[2];
     const nuevo = conAncla(destino.trim(), (base) => {
-      const esperado = destinoPerdido((i) => resolverEmbedImagen(base, i), t);
+      const esperado = destinoPerdido(resolverEmbedImagen(base, t.wiki.antes), resolverEmbedImagen(base, t.wiki.despues), t);
       if (esperado === null) return null;
       const nombre = nombreDe(esperado);
-      return !base.includes("/") && resolverEmbedImagen(nombre, t.despues) === esperado ? nombre : esperado;
+      return !base.includes("/") && resolverEmbedImagen(nombre, t.wiki.despues) === esperado ? nombre : esperado;
     });
     return nuevo === null ? null : `${m[1]}[[${nuevo}${sep ? m[2].slice(sep.index) : ""}]]`;
   });
@@ -114,12 +165,16 @@ export function repararReferencias(
     if (esUrlExterna(url)) return null;
     let ancla = "";
     const ruta = conAncla(url, (base) => {
-      const esperado = destinoPerdido((i) => resolverRutaImagen(base, carpeta, i), t);
+      const esperado = destinoPerdido(
+        resolverRutaImagen(base, carpetaAntes, t.rutas.antes),
+        resolverRutaImagen(base, carpeta, t.rutas.despues),
+        t,
+      );
       if (esperado === null) return null;
       if (base !== url) ancla = url.slice(base.length);
       if (limpiarRutaMarkdown(base).startsWith("/")) return `/${esperado}`;
       const relativa = rutaRelativa(carpeta, esperado);
-      return resolverRutaImagen(escribirUrl(relativa, false), carpeta, t.despues) === esperado ? relativa : `/${esperado}`;
+      return resolverRutaImagen(escribirUrl(relativa, false), carpeta, t.rutas.despues) === esperado ? relativa : `/${esperado}`;
     });
     if (ruta === null) return null;
     const limpia = ancla ? ruta.slice(0, -ancla.length) : ruta;
@@ -131,22 +186,29 @@ export function repararReferencias(
 }
 
 /**
- * Las tarjetas de archivo de un `.canvas`: `"file": "ruta"`. Se cambia solo ese
- * valor en el texto, sin volver a escribir el JSON, para no tocar su formato.
+ * Un `.canvas`: las tarjetas de archivo (`"file": "ruta"`, también las de notas)
+ * y lo que muestran sus tarjetas de texto. Se cambia solo ese valor en el
+ * texto, sin volver a escribir el JSON, para no tocar su formato.
  */
-export function repararLienzo(texto: string, de: string, a: string): { texto: string; cambios: number } {
+function repararLienzo(
+  texto: string,
+  carpetaAntes: string | null,
+  carpeta: string | null,
+  t: Traslado,
+): { texto: string; cambios: number } {
   let cambios = 0;
-  const r = texto.replace(/("file"\s*:\s*)("(?:[^"\\]|\\.)*")/g, (todo, clave: string, valor: string) => {
-    let ruta: unknown;
+  const r = texto.replace(/("(file|text)"\s*:\s*)("(?:[^"\\]|\\.)*")/g, (todo, clave: string, campo: string, crudo: string) => {
+    let valor: string;
     try {
-      ruta = JSON.parse(valor);
+      valor = JSON.parse(crudo) as string;
     } catch {
       // esperado: un lienzo a medio escribir. Se deja como está.
       return todo;
     }
-    if (ruta !== de) return todo;
+    const nuevo = campo === "file" ? (t.movidos.get(valor) ?? valor) : repararReferencias(valor, carpetaAntes, carpeta, t).texto;
+    if (nuevo === valor) return todo;
     cambios++;
-    return clave + JSON.stringify(a);
+    return clave + JSON.stringify(nuevo);
   });
   return { texto: r, cambios };
 }

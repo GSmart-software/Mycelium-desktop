@@ -860,12 +860,14 @@ export const useTabsStore = create<TabsState>()(
 
   remapCarpeta(oldPrefix, newPrefix) {
     if (oldPrefix === newPrefix) return;
-    const map = (id: string) =>
-      id === oldPrefix
-        ? newPrefix
-        : id.startsWith(`${oldPrefix}/`)
-          ? newPrefix + id.slice(oldPrefix.length)
-          : id;
+    const map = (id: string) => {
+      if (id === oldPrefix) return newPrefix;
+      // Las pestañas de imágenes, PDF… llevan `archivo:` delante de la ruta (`DEF-247`).
+      const previo = id.startsWith("archivo:") ? "archivo:" : "";
+      return id.startsWith(`${previo}${oldPrefix}/`)
+        ? previo + newPrefix + id.slice(previo.length + oldPrefix.length)
+        : id;
+    };
     set({
       root: mapTree(get().root, (leaf) => ({
         ...leaf,
