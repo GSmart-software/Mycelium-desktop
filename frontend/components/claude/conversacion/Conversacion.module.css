@@ -455,7 +455,7 @@ button.lin:hover { background: var(--mic-bg-hover); }
 
 /* Chinchetas (FUN-XL-06 § 5.5): aparecen al pasar o con el foco. */
 .chincheta { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--mic-text-muted); cursor: pointer; opacity: 0; }
-.chincheta:hover { background: var(--mic-bg-hover); color: var(--mic-text); }
+.chincheta:hover { background: var(--mic-bg-hover); color: var(--mic-text-primary); }
 .chincheta:focus-visible { opacity: 1; outline: 2px solid var(--mic-accent); outline-offset: 1px; }
 .globo:hover > .chincheta, .globo:focus-within > .chincheta, .paso:hover > .chincheta, .sub:hover > .chincheta { opacity: 1; }
 .chinchetaFija { opacity: 1; color: var(--mic-enlace); }
