@@ -208,14 +208,16 @@ const SUGERENCIAS = [
 /** La pantalla de sesión nueva: «¿Qué hacemos hoy en el vault?» y un campo para empezar. */
 function SesionNueva({ sesion, navegar }: { sesion: IdSesion; navegar?: Navegar }) {
   const [texto, setTexto] = useState("");
+  const [nombre, setNombre] = useState("");
   const [enviando, setEnviando] = useState(false);
   const campo = useRef<HTMLTextAreaElement>(null);
   const vault = vaultActual();
   const nombreVault = vault ? vault.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "tu vault";
+  // Con nombre, con mensaje o con los dos (`FUN-S-53`).
   const enviar = () => {
-    if (!texto.trim() || enviando) return;
+    if ((!texto.trim() && !nombre.trim()) || enviando) return;
     setEnviando(true);
-    void lanzarSesion(sesion, texto, [], navegar).finally(() => setEnviando(false));
+    void lanzarSesion(sesion, texto, [], navegar, nombre).finally(() => setEnviando(false));
   };
   return (
     <>
@@ -226,6 +228,29 @@ function SesionNueva({ sesion, navegar }: { sesion: IdSesion; navegar?: Navegar 
           Claude lee y edita las notas de <strong>{nombreVault}</strong>. Cada nota que toque será un enlace, y nada
           se ejecuta sin tu permiso.
         </p>
+        <form
+          className={styles.nombreNueva}
+          onSubmit={(e) => {
+            e.preventDefault();
+            // Sin nombre, Enter pasa al mensaje.
+            if (nombre.trim()) enviar();
+            else campo.current?.focus();
+          }}
+        >
+          <input
+            data-nombre-sesion=""
+            autoFocus
+            value={nombre}
+            maxLength={200}
+            placeholder="Nombre de la sesión (opcional)"
+            aria-label="Nombre de la sesión"
+            onChange={(e) => setNombre(e.target.value)}
+          />
+          <button type="submit" className={`${styles.btn} ${styles.prim}`} disabled={!nombre.trim() || enviando}>
+            Crear sesión
+          </button>
+        </form>
+        <p>O escribe tu primer mensaje abajo.</p>
         <div className={styles.sugs}>
           {SUGERENCIAS.map((s) => (
             <button

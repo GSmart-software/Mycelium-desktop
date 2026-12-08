@@ -797,8 +797,14 @@ export function iniciarEscuchaPanelClaude(): Promise<void> {
       }
       useClaudeUi.getState().setTituloResumen(payload.sesion, payload.titulo);
     });
-    await ventana.listen<{ sesion: IdSesion; codigo?: number | null } & ConClave>(EVENTO_TAURI_FIN, ({ payload }) => {
+    await ventana.listen<{ sesion: IdSesion; codigo?: number | null; descartada?: boolean } & ConClave>(EVENTO_TAURI_FIN, ({ payload }) => {
       if (payload?.clave !== clave || !payload.sesion) return;
+      // Nadie escribió nada en ella: no queda guardada (`FUN-S-53`).
+      if (payload.descartada) {
+        const { sesion } = payload;
+        void import("@/lib/claude/acciones").then((a) => a.olvidarSinUsar(sesion));
+        return;
+      }
       const v = usePanelClaude.getState().sesiones[payload.sesion];
       if (v?.estado === "terminada") return;
       const motivo = payload.codigo === undefined || payload.codigo === null ? undefined : `Claude Code se cerró (código ${payload.codigo}).`;

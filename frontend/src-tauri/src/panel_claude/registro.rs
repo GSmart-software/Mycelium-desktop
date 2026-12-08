@@ -220,6 +220,48 @@ pub fn borrar_archivos(dir: &Path, proyecto: Option<&Path>, vault: &str, sesion:
     Ok(())
 }
 
+// ── Sesiones que no se usaron (`FUN-S-53`) ──────────────────────────────────
+
+/// Los eventos que dicen que en la sesión pasó algo: alguien escribió o Claude trabajó.
+const DE_USO: [&str; 3] = ["mensaje_usuario", "turno_inicio", "paso_inicio"];
+
+/// Si el registro de la sesión tiene algo de uso. Si no se puede leer, se da
+/// por usada: de una duda no se borra nada.
+fn registro_con_uso(dir: &Path, sesion: &str) -> bool {
+    let f = match std::fs::File::open(ruta_registro(dir, sesion)) {
+        Ok(f) => f,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    for linea in BufReader::new(f).lines() {
+        let Ok(l) = linea else { return true };
+        let Ok(e) = serde_json::from_str::<Value>(&l) else { continue };
+        if e.get("tipo").and_then(Value::as_str).is_some_and(|t| DE_USO.contains(&t)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Si una sesión del panel se abrió y nunca se usó: Claude Code no la guardó
+/// (no hay transcripción suya) y en su registro nadie escribió nada. Las dos
+/// cosas: Claude Code borra las transcripciones viejas, y esas conversaciones
+/// siguen en el registro.
+pub fn sin_usar(dir: &Path, proyecto: Option<&Path>, vault: &str, sesion: &str, e: &Entrada) -> bool {
+    e.panel
+        && e.retomada.is_none()
+        && super::proyectos::es_uuid(sesion)
+        && !proyecto.is_some_and(|p| super::proyectos::es_del_vault(&p.join(format!("{sesion}.jsonl")), vault))
+        && !registro_con_uso(dir, sesion)
+}
+
+/// Borra lo que Mycelium guardó de una sesión sin usar (ver [`sin_usar`]): el
+/// registro y el tablero. De Claude Code no se toca nada. La entrada del
+/// índice la quita quien llama.
+pub fn descartar(dir: &Path, vault: &str, sesion: &str) -> Result<(), String> {
+    borrar_ruta(&ruta_registro(dir, sesion))?;
+    crate::tablero_claude::borrar_tablero_en(dir, vault, sesion)
+}
+
 /// Cuánto se espera a que el proceso de una sesión viva termine antes de borrar.
 const ESPERA_FIN: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -348,6 +390,37 @@ mod tests {
         let largo = "a".repeat(100);
         assert_eq!(titulo_del_lote(&[msg(&largo)], None).unwrap().chars().count(), 80);
     }
+    #[test]
+    fn una_sesion_sin_usar_se_reconoce_y_se_descarta() {
+        let base = std::env::temp_dir().join(format!("mic-panel-sin-usar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (d, p) = (base.join("datos"), base.join("proyecto"));
+        std::fs::create_dir_all(&p).unwrap();
+        let vault = base.join("V").to_string_lossy().to_string();
+        let s = "86a374ba-7ad8-4841-98c8-827c90671dac";
+        let e = Entrada { vault: vault.clone(), panel: true, creada: 1, ..Default::default() };
+        // Sin registro, o con uno que solo saluda.
+        assert!(sin_usar(&d, Some(&p), &vault, s, &e));
+        agregar(&d, s, &[json!({"tipo":"hola"}), json!({"tipo":"consumo"}), json!({"tipo":"chau"})]).unwrap();
+        assert!(sin_usar(&d, Some(&p), &vault, s, &e) && sin_usar(&d, None, &vault, s, &e));
+        // Retomada, o que el panel no lanzó: no.
+        assert!(!sin_usar(&d, Some(&p), &vault, s, &Entrada { retomada: Some(1), ..e.clone() }));
+        assert!(!sin_usar(&d, Some(&p), &vault, s, &Entrada { panel: false, ..e.clone() }));
+        // Claude Code la guardó: no.
+        let t = p.join(format!("{s}.jsonl"));
+        std::fs::write(&t, format!("{{\"cwd\":{}}}\n", json!(vault))).unwrap();
+        assert!(!sin_usar(&d, Some(&p), &vault, s, &e));
+        // Solo el nombre, sin ningún mensaje: es como si no estuviera.
+        std::fs::write(&t, "{\"type\":\"custom-title\",\"customTitle\":\"X\"}\n").unwrap();
+        assert!(sin_usar(&d, Some(&p), &vault, s, &e));
+        descartar(&d, &vault, s).unwrap();
+        assert!(!ruta_registro(&d, s).exists() && t.exists(), "de Claude Code no se toca nada");
+        // Con conversación, aunque Claude Code ya haya borrado la suya: no.
+        agregar(&d, s, &[json!({"tipo":"hola"}), json!({"tipo":"mensaje_usuario","texto":"a"})]).unwrap();
+        assert!(!sin_usar(&d, Some(&p), &vault, s, &e));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     #[test]
     fn borrar_una_sesion_se_lleva_su_registro_y_su_transcripcion() {
         let base = std::env::temp_dir().join(format!("mic-panel-borrar-{}", std::process::id()));

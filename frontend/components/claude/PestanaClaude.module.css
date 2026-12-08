@@ -517,6 +517,34 @@
   border-style: dashed;
 }
 
+/* El nombre de la sesión nueva, para crearla sin mensaje (`FUN-S-53`). */
+.nombreNueva {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+}
+.nombreNueva input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  color: var(--mic-text-primary);
+  background: var(--mic-bg-surface);
+  border: 1px solid var(--mic-border);
+  border-radius: 18px;
+  padding: 7px 14px;
+}
+.nombreNueva input::placeholder {
+  color: var(--mic-claude-tenue);
+}
+.nombreNueva button:disabled {
+  background: var(--mic-claude-tinta-suave) !important;
+  color: var(--mic-claude-tenue) !important;
+  border-color: transparent;
+  cursor: default;
+}
+
 /* El compositor mínimo de la sesión nueva (antes de que exista la sesión). */
 .compNueva {
   flex: none;
