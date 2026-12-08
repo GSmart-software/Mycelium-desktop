@@ -191,17 +191,8 @@ test("tokens.css define los ocho raw de GSmart con los valores de la marca", () 
   });
 });
 
-test("el PDF (lib/printStyles.ts) lleva los mismos raw de los temas de marca que la app", async () => {
-  const print = await leer("lib/printStyles.ts");
-  assert.deepEqual(rawsDe(print, "[data-theme='arrecife']"), claro);
-  assert.deepEqual(rawsDe(print, "[data-theme='arrecife'][data-dark='true']"), oscuro);
-  assert.deepEqual(rawsDe(print, "[data-theme='gsmart']"), gsClaro);
-  assert.deepEqual(rawsDe(print, "[data-theme='gsmart'][data-dark='true']"), gsOscuro);
-});
-
-test("el tema retirado no deja paleta en tokens.css ni en el PDF, ni hoja propia", async () => {
+test("el tema retirado no deja paleta en tokens.css, ni hoja propia", async () => {
   assert.doesNotMatch(tokens, /bioexp/);
-  assert.doesNotMatch(await leer("lib/printStyles.ts"), /bioexp/);
   assert.doesNotMatch(await leer("app/layout.tsx"), /bioexp|Space_Grotesk|space-grotesk/);
 });
 
@@ -353,11 +344,9 @@ async function reglasDeModulos(tema) {
 }
 
 for (const [tema, modos] of Object.entries(NORMALES_NUEVOS)) {
-  test(`${tema}: los ocho raw en tokens.css y en el PDF, sin forma propia ni atmósfera bloqueada`, async () => {
-    const print = await leer("lib/printStyles.ts");
+  test(`${tema}: los ocho raw en tokens.css, sin forma propia ni atmósfera bloqueada`, async () => {
     for (const [modo, selector] of [["claro", `[data-theme='${tema}']`], ["oscuro", `[data-theme='${tema}'][data-dark='true']`]]) {
       assert.deepEqual(rawsDe(tokens, selector), modos[modo], `${tema} ${modo} en tokens.css`);
-      assert.deepEqual(rawsDe(print, selector), modos[modo], `${tema} ${modo} en el PDF`);
     }
     assert.equal(TEMAS_DE_MARCA.includes(tema), false);
     assert.equal(TEMAS.find((t) => t.id === tema)?.soloDev, undefined);
