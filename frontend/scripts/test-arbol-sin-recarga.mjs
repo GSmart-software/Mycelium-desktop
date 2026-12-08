@@ -98,7 +98,10 @@ const ZUSTAND_CREATE = aUrl(`import { createStore } from "${ZUSTAND}"; export co
 
 const EVENTOS = await fuente("../lib/eventos.ts");
 const ARBOL_VIVO = await fuente("../lib/arbolVivo.ts");
+// Avisar un cambio de ruta (`FUN-XL-06`): el de verdad, no tiene dependencias.
+const SEGUIR_RUTAS = await fuente("../lib/seguirRutas.ts");
 const VAULT_STORE = await fuente("../stores/vaultStore.ts", {
+  "@/lib/seguirRutas": SEGUIR_RUTAS,
   zustand: ZUSTAND_CREATE,
   "zustand/middleware": ZUSTAND_MW,
   "@/lib/api": STUB.api,

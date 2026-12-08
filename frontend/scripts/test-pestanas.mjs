@@ -46,10 +46,16 @@ const PREFS = aUrl(`
 export const prefs = { previewTabs: false };
 export const usePreferencesStore = { getState: () => ({ prefs }) };`);
 
+// La pestaña de Claude (`FUN-XL-06`): sus ids, los de verdad; el ícono, de mentira.
+const CLAUDE = await fuente("../lib/claude/pestana.ts");
+const ICONO_CLAUDE = aUrl("export const IconoClaude = {};");
+
 const PESTANAS = await fuente("../lib/pestanas.ts", {
   "@/lib/iconosDeTipo": ICONOS,
   "@/lib/otrosArchivos": OTROS,
   "@/lib/terminalBase": TERMINAL,
+  "@/lib/claude/pestana": CLAUDE,
+  "@/lib/claude/icono": ICONO_CLAUDE,
 });
 const HISTORIAL = await fuente("../lib/historialPestana.ts");
 const STORE = await fuente("../stores/tabsStore.ts", {
